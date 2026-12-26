@@ -31,6 +31,7 @@ Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks. Th
 | Waking the orchestrator | The waiter (`asyncRewake`) | **No waiter** (Codex ignores `asyncRewake`). The push of the Herdr plugin wakes it | The waiter, run by the OpenCode plugin. It sends the message through the API of OpenCode |
 | The chat rules with the next message of the orchestrator | `UserPromptSubmit` hook | The same hook | `chat.message` |
 | A foreground wait of 5 s or more in the orchestrator's chat is stopped | `PreToolUse` hook, exit 2. The way out: `run_in_background: true` | The same hook. Codex gives the hook the command only, so the hook cannot see a background terminal and stops each such wait. The way out: end the turn, or `CMD >FILE 2>&1 &` | `tool.execute.before` throws. The way out: `background: true`, where the shell tool has it, or end the turn |
+| A step that only the user can do | `terminal.sh` opens a pane of Herdr below the chat. The tool hook (`PreToolUse`) keeps each agent out of that pane | The same script and the same hook | The same script; the plugin runs the same check before each tool call |
 | The resume block after a compaction | `PreCompact`, `SessionStart` hooks | The same hooks | The compaction events |
 | Asking you (TL;DR first: a short question, the detail one step away) | `AskUserQuestion`, with the detail in the preview of each option | A numbered block that ends the turn, with the detail in a details file that it names | `question`, with the detail in a details file that it names |
 

@@ -368,7 +368,7 @@ scan() { # session, full
     local ask=false needs='[]'
     if autoask_active "$s"; then
         ask=true
-        # not the item of a prepared terminal: the user acts in its tab, and a dialog would only stop the chat
+        # not the item of a prepared terminal: the user acts in its pane, and a dialog would only stop the chat
         needs="$(session_json "$s" | jq -c '[(.needs // [])[] | select(.terminal == null) | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
             node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
     fi

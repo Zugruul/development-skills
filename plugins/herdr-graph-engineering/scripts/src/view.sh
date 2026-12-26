@@ -522,6 +522,14 @@ names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its 
     return "$rc"
 }
 
+# open_terminals_json: the steps of the user that wait or run (terminal.sh), as an array
+open_terminals_json() {
+    local f out=""
+    f="$(state_root)/terminals.json"
+    [ ! -e "$f" ] || out="$(jq -c '[.terminals[]? | select(.state | IN("waiting", "running")) | {id, repo, lane, node}]' "$f" 2>/dev/null)"
+    printf '%s' "${out:-[]}"
+}
+
 # view_agents: sets a (the agent list), agents (its short form) and have_agents (1 when Herdr gave it)
 # shellcheck disable=SC2034  # they are locals of view_build
 view_agents() {
@@ -691,9 +699,9 @@ view_build() {
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s,"terms":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)" "$(open_terminals_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -899,8 +907,11 @@ view_build() {
               | (if ($said.kind // "" | IN("pass", "fail", "changes", "result-blocked", "result-skipped", "stopped")) and $settled
                  then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
+              # the step of the user that this node waits for (terminal.sh): its agent did not stop
+              | ([$terms[] | select(.repo == $l.root and .lane == $l.lane and .node == $n) | .id][0]) as $term
               # a "stopped" nobody judged yet is not said either: its screen may show a background shell
-              | (if $bgkey != "" and $said.kind == "stopped" and (($verdict.busy // false) or $verdict == null)
+              | (if $term != null and ($said.kind // "") == "stopped" then null
+                 elif $bgkey != "" and $said.kind == "stopped" and (($verdict.busy // false) or $verdict == null)
                  then null
                  elif ($said.kind // "") == "stopped" and $resumed then null
                  elif ($said.kind // "") == "stopped" and $rf != null then
@@ -915,7 +926,7 @@ view_build() {
               | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
                  needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
                  agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
-                 run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
+                 run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl, terminal: $term,
                  max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
                  # a gate that runs points at its own run'"'"'s log, never at the last finished run'"'"'s
                  human: ($g.human // null), ref: (if $gt != null and ($gt.finished | not) and ($gt.log // "") != "" then $gt.log else ($s.ref // "") end), summary: ($s.summary // ""), gate: $gt,

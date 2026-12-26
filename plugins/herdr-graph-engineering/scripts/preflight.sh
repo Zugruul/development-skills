@@ -44,12 +44,14 @@ plugin_installed() { # name
 }
 
 needs_you() { # tool plugin command
-    local title="Install $1 for the $2 hub"
+    local title="Install $1 for the $2 hub" how=""
+    # the orchestrator prepares it: the user never copies a command (references/prepared-terminals.md)
+    case "$3" in *sudo*) how=" Only you can type the password for it. The orchestrator prepares it in a pane below the chat (terminal.sh add), then removes this item." ;; esac
     echo "PREFLIGHT NEEDS YOU $1 ($2): $3"
     bash "$HERE/session.sh" show --json --session "$session" 2>/dev/null \
         | jq -e --arg t "$title" 'any(.needs[]?; .title == $t)' >/dev/null 2>&1 && return 0
     bash "$HERE/session.sh" add --list needs --session "$session" --title "$title" \
-        --text "The $2 decision hub needs $1 to accept TCP (until then it falls back to node or python3, when one is installed). It could not be installed without a prompt. Run: $3" >/dev/null 2>&1 \
+        --text "The $2 decision hub needs $1 to accept TCP (until then it falls back to node or python3, when one is installed). It could not be installed without a prompt. Run: $3.$how" >/dev/null 2>&1 \
         || echo "PREFLIGHT could not add the NEEDS YOU item to session $session"
 }
 

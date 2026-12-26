@@ -194,6 +194,8 @@ export type Effect =
   | {readonly type: 'serverTick'; readonly server: Server; readonly item: number; readonly text: string; readonly on: boolean}
   /** [confirm deletion?] of a server: servers.sh del. */
   | {readonly type: 'serverDelete'; readonly server: Server}
+  /** [focus] of a prepared terminal: terminal.sh show opens its pane below the chat, or names the open one. */
+  | {readonly type: 'terminalShow'; readonly id: number; readonly title: string}
   /** x or [close] of a prepared terminal: terminal.sh close; running: the user confirmed that its command stops (--yes). */
   | {readonly type: 'terminalClose'; readonly id: number; readonly title: string; readonly running: boolean}
   /** s or [restage] of a failed or lost one: terminal.sh restage; the command waits for Enter again. */
@@ -496,6 +498,7 @@ export function effectTarget(e: Effect): string {
     case 'alertFix': return e.key;
     case 'serverTick': return `${serverRowId(e.server)}${ID_SEP}tick${e.item}`;
     case 'serverDelete': return `${serverRowId(e.server)}${ID_SEP}del`;
+    case 'terminalShow': return `${terminalRowId(e)}${ID_SEP}show`;
     case 'terminalClose': return `${terminalRowId(e)}${ID_SEP}close`;
     case 'terminalRestage': return `${terminalRowId(e)}${ID_SEP}restage`;
     case 'copyText': return 'copy';
@@ -709,6 +712,10 @@ function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelSta
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
 /** The effect of a [focus]: switch Herdr to that pane (effects.ts, the pane [go to]: herdr agent focus, else the pane's tab); it never types into it. */
 export const focusPaneOf = (pane: string): Effect => ({type: 'openUrl', url: PANE_LINK + pane});
+/** The [focus] of a NEEDS YOU title: the pane of its prepared terminal, which terminal.sh opens or finds, or the pane that it names; null: none. */
+export function focusOf(row: Extract<Row, {kind: 'title'}>): Effect | null {
+  return row.terminal !== undefined ? {type: 'terminalShow', id: row.terminal, title: row.title.replace(/^Your turn: /, '')} : row.pane ? focusPaneOf(row.pane) : null;
+}
 
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
@@ -735,8 +742,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
-    // a prepared terminal: the user acts in its tab, no orchestrator can
-    if (n.terminal !== undefined) return n.pane ? [state, focusPaneOf(n.pane)] : [{...state, message: 'no pane for this item'}, null];
+    // a prepared terminal: the user acts in its pane, no orchestrator can
+    if (n.terminal !== undefined) return [state, focusOf(row)];
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
@@ -1309,7 +1316,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'goTo': {
       // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
-      if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      const focus = row?.kind === 'title' ? focusOf(row) : null;
+      if (focus) return [state, focus];
       if (row?.kind === 'question' && row.ref?.kind === 'block') return [state, focusPaneOf(row.ref.agent)];
       if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
@@ -1471,6 +1479,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
     }
     case 'focus':
       if (m.request?.ref.kind === 'block') return [state, focusPaneOf(m.request.ref.agent)];
+      if (m.need?.terminal !== undefined) { const title = moveTitleRow(m); return [state, title?.kind === 'title' ? focusOf(title) : null]; }
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'no lane agent for this one'}, null];
     case 'dismiss': {
       const title = moveTitleRow(m);

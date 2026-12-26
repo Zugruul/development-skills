@@ -31,7 +31,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -363,7 +363,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
     // [focus], left of [start]: switch to the item's pane
-    if (target.pane && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focusPaneOf(target.pane)];
+    const focus = focusOf(target);
+    if (focus && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focus];
   }
   if (target.kind === 'lane') {
     const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);

@@ -331,6 +331,7 @@ def next:
           elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen and tell the user"
           elif ((.drift.kind // "") | startswith("step-")) then "\(.agent) step \(.drift.ref): check it, then lane.sh step --lane \($l.lane) --node \(.node)"
           elif .drift.kind == "refused" then "\(.agent): an action was refused: tell the user. Do not prompt the agent; only the user goes on with it, in its pane"
+          elif .terminal != null then "\(.agent) waits for terminal \(.terminal), a step of the user: do not prompt it. The end of the terminal comes as an event"
           elif .drift.kind == "stopped" then "\(.agent) stopped without a NODE \(.node) RESULT line: read its screen, prompt it to finish or record what it did"
           elif .agent == "" then "gate \(.node) is running: read its tab for the GATE line (gate.sh records it)"
           elif .live == "" then "\(.agent) is gone: check \(.node)'"'"'s checkout for its commits and its NODE RESULT, then record \(.node) or start it again"

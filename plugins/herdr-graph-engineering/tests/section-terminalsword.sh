@@ -20,7 +20,9 @@ else
     ekeys "yes"; ekey '\r'
     check_eq "another spelling starts nothing" waiting "$(ef '.terminals[0].state')"
     ekey 'YES\r'
+    sleep 1
     ekey 'YES'; ekey '\r'
+    sleep 1
     check_eq "a pasted word starts nothing" waiting "$(ef '.terminals[0].state')"
     ekeys "YES"; ekeys "x"; ekey '\r'
     check_eq "a longer word starts nothing" waiting "$(ef '.terminals[0].state')"
@@ -28,8 +30,7 @@ else
     ekeys "YES"; ekey '\r'
     euntil estate 1 "done"
     check_eq "the exact word and Enter start it" ran "$(kdid)"
-    ekey '\r'
-    eclose
+    eend
 
     echo "== terminals word: q declines =="
     : >"$E_TMP/did"
@@ -61,12 +62,12 @@ else
     printf 'echo three >>"%s"\n' "$E_TMP/did" >"$E_TMP/w.sh"
     ekey '\r'
     euntil eshows "echo three"
+    sleep 1.2
     check_eq "a change after the drawing: nothing ran" "" "$(cat "$E_TMP/did")"
     ekey '\r'
     euntil estate 4 "done"
     check_eq "the next Enter runs what is shown" three "$(kdid)"
-    ekey '\r'
-    eclose
+    eend
 
     echo "== terminals word: another computer =="
     : >"$E_TMP/did"
@@ -79,13 +80,13 @@ else
     echo "root other.example.test" >"$E_TMP/sshto"
     ekey '\r'
     euntil eshows "root@other.example.test"
+    sleep 1.2
     check_eq "another address at Enter: nothing ran" "" "$(cat "$E_TMP/did")"
     ekey '\r'
     euntil estate 5 "done"
     check_eq "through ssh, in the folder there, as it was shown" "ssh -t build-01|$E_TMP/far dir|it's sent" "$(kdid | paste -s -d '|' -)"
-    check_eq "sudo -k before and after, on that computer" 2 "$(sed '1,/^ssh/d' "$E_TMP/did" | grep -c '^sudo -k$')"
-    ekey '\r'
-    eclose
+    check_eq "sudo -k before and after on that computer, then on this one" 3 "$(sed '1,/^ssh/d' "$E_TMP/did" | grep -c '^sudo -k$')"
+    eend
     ex terminal add --title "Fifth" --why W --does D --cwd /no/such/folder --on build-01 --cmd "bash x.sh" >/dev/null
     check_eq "a folder on the other computer is not looked for here" waiting "$(ef '.terminals[-1].state')"
     eopen 6
@@ -111,7 +112,9 @@ else
     ekey 'some text\r'
     sleep 1
     check_eq "a pasted text that ends with Enter starts nothing" "" "$(cat "$E_TMP/did")"
+    sleep 1
     ekey '\033[200~\r\033[201~'
+    sleep 1
     check_eq "a pasted Enter starts nothing" waiting "$(ef '.terminals[-1].state')"
     ekey '\r'
     euntil eshows "[sudo] password"
@@ -132,8 +135,7 @@ else
     check "a failed one says that it stays open" "stays open" "$(cat "$E_TMP/scr")"
     ex terminal check >/dev/null
     check_eq "and it stays" failed "$(ef '.terminals[-1].state')"
-    ekey '\r'
-    eclose
+    eend
     check_eq "Enter ended the program, its result stays" "failed 0" "$(ef '.terminals[-1] | "\(.state) \(.pid)"')"
     ex terminal close --id 7 >/dev/null
 

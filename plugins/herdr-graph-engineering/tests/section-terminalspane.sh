@@ -117,6 +117,17 @@ check_rc "the data rules: exit 2" 2 "$rc"
 check "they see the computer" "build-01" "$(jq -r '.tool_input.command' "$E_TMP/guard.json")"
 check "and the text of the script" "echo hello" "$(jq -r '.tool_input.command' "$E_TMP/guard.json")"
 
+echo "== terminals: never a way around an action that a check refused =="
+# hook.sh denied keeps the hash of each refused command beside the claims of the lane (<node>.refused.json)
+mkdir -p "$E_REPO/.git/herdr-graph/claims/fix"
+esum() { printf '%s' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1; }
+jq -nc --arg a "$(esum "sudo rm -r /srv/old")" --arg b "$(esum "ssh build-01 'sudo reboot'")" '{kind: "refused", open: false, sums: [$a, $b]}' >"$E_REPO/.git/herdr-graph/claims/fix/impl.refused.json"
+eref "the refused command of an agent" "REFUSED BEFORE" 6 "${E_OK[@]}" --cmd "sudo rm -r /srv/old"
+eref "also on another computer" "REFUSED BEFORE" 6 "${E_OK[@]}" --cmd "sudo reboot" --on build-01
+eref "also with --again" "REFUSED BEFORE" 6 "${E_OK[@]}" --cmd "sudo rm -r /srv/old" --again
+printf 'sudo rm -r /srv/old' >"$E_TMP/way.sh"
+eref "also as a script" "REFUSED BEFORE" 6 "${E_OK[@]}" --script "$E_TMP/way.sh"
+
 echo "== terminals: control characters are cleaned from the words =="
 ex terminal add --title "$(printf 'A\033[31mred\007')" --why "$(printf 'one\ntwo')" --does "$(printf 'three\007')" --cwd "$E_REPO" --script "$E_TMP/s.sh" >/dev/null
 check_eq "no control character is stored" "none" "$(ef '.terminals[0] | [.title, .why, .does] | if any(.[]; test("[[:cntrl:]]")) then "some" else "none" end')"

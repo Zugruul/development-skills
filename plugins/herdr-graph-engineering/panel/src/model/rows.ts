@@ -432,7 +432,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
-        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {})});
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {}), ...(n.terminal !== undefined ? {terminal: n.terminal} : {})});
       rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
       const detail = n.session === 'graph' || n.alert ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {

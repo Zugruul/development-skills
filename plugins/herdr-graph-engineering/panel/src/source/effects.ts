@@ -100,8 +100,9 @@ function mockLine(effect: Effect): string {
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
       case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
-      case 'terminalClose': return `mock: terminal.sh close --id ${effect.id}${effect.running ? ' --yes' : ''}`;
-      case 'terminalRestage': return `mock: terminal.sh restage --id ${effect.id}`;
+      case 'terminalShow': return `mock: terminal.sh show --id ${effect.id} --panel`;
+      case 'terminalClose': return `mock: terminal.sh close --id ${effect.id} --panel${effect.running ? ' --yes' : ''}`;
+      case 'terminalRestage': return `mock: terminal.sh restage --id ${effect.id} --panel`;
       case 'copyText': return `mock: copy ${effect.text}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
@@ -282,6 +283,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
    * (a later one: exit 9, PLUGIN TOO OLD, no call) and runs herdr on the one endpoint hx picks.
    */
   const herdr = (args: readonly string[]): Promise<RunResult> => script('hx.sh', args);
+  /** Focus the agent in a pane, else the tab of the pane. */
+  const goToPane = async (pane: string): Promise<Outcome> => {
+    if ((await herdr(['agent', 'focus', pane])).code === 0) return ok(`focused ${pane}`);
+    const got = await herdr(['pane', 'get', pane]);
+    const tab = got.code === 0 ? /"tab_id"\s*:\s*"([^"]+)"/.exec(got.out)?.[1] : undefined;
+    if (!tab) return bad(`could not go to ${pane}: no such pane${fenced(got.code, got.out)}`);
+    const {code, out} = await herdr(['tab', 'focus', tab]);
+    return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
+  };
 
   /** Before anything opens on the user's screen: '' or why not (open-guard.ts). One per panel: it holds the limit. */
   const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
@@ -337,15 +347,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // a plan view: one stat; a missing file says so and starts no opener
           if (effect.missing !== undefined && !existsSync(effect.url)) return bad(effect.missing);
           // a pane's [go to]: focus the agent in it, else the pane's tab
-          if (effect.url.startsWith(PANE_LINK)) {
-            const pane = effect.url.slice(PANE_LINK.length);
-            if ((await herdr(['agent', 'focus', pane])).code === 0) return ok(`focused ${pane}`);
-            const got = await herdr(['pane', 'get', pane]);
-            const tab = got.code === 0 ? /"tab_id"\s*:\s*"([^"]+)"/.exec(got.out)?.[1] : undefined;
-            if (!tab) return bad(`could not go to ${pane}: no such pane${fenced(got.code, got.out)}`);
-            const {code, out} = await herdr(['tab', 'focus', tab]);
-            return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
-          }
+          if (effect.url.startsWith(PANE_LINK)) return goToPane(effect.url.slice(PANE_LINK.length));
           // a server's link: checked again here, and as an opener may get it
           const web = effect.web ? webUrl(effect.url) : null;
           if (effect.web && web === null) return bad(`could not open ${shownPath(effect.url)}: not a web link`);
@@ -540,14 +542,21 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('servers.sh', ['del', ...serverArgs(effect.server)]);
           return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(cleanText(out))}`);
         }
+        // OPENED: the new pane has the focus already; FOCUS: the pane that is open gets it
+        case 'terminalShow': {
+          const {code, out} = await script('terminal.sh', ['show', '--id', String(effect.id), '--panel']);
+          const pane = /^FOCUS ([A-Za-z0-9][A-Za-z0-9:_-]*)/m.exec(out)?.[1];
+          if (code === 0 && pane) return goToPane(pane);
+          return code === 0 ? ok(`opened "${effect.title}" below the chat`) : bad(lastLine(cleanText(out)) || `could not show "${effect.title}" (exit ${code})`);
+        }
         // terminal.sh is the only writer; it refuses a close without --yes when the command started since the screen was drawn
         case 'terminalClose': {
-          const {code, out} = await script('terminal.sh', ['close', '--id', String(effect.id), ...(effect.running ? ['--yes'] : [])]);
+          const {code, out} = await script('terminal.sh', ['close', '--id', String(effect.id), '--panel', ...(effect.running ? ['--yes'] : [])]);
           return code === 0 ? ok(`closed terminal "${effect.title}"`) : bad(`could not close terminal "${effect.title}" (exit ${code})${tail(cleanText(out))}`);
         }
         case 'terminalRestage': {
-          const {code, out} = await script('terminal.sh', ['restage', '--id', String(effect.id)]);
-          return code === 0 ? ok(`"${effect.title}" waits for your Enter again`) : bad(`could not stage "${effect.title}" again (exit ${code})${tail(cleanText(out))}`);
+          const {code, out} = await script('terminal.sh', ['restage', '--id', String(effect.id), '--panel']);
+          return code === 0 ? ok(`"${effect.title}" waits for you again`) : bad(`could not stage "${effect.title}" again (exit ${code})${tail(cleanText(out))}`);
         }
         case 'copyText': {
           const text = webUrl(effect.text);

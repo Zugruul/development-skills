@@ -169,7 +169,9 @@ test('its NEEDS YOU item: [focus], Enter, s and f show the pane below the chat; 
     const e = p.key(press[0], press[1]);
     assert.deepEqual(e, {type: 'terminalShow', id: 1, title: 'Install the tool'}, `key ${press[0] || 'Enter'}`);
   }
-  assert.match(frame(snap, 80), /Your turn: Install the tool +[focus] +[x]/, 'it has [focus], and no [start]');
+  const out = frame(snap, 80);
+  assert.match(out, /\[focus\] \[dismiss\]/);
+  assert.doesNotMatch(out, /\[start\]|You can start it/, 'no orchestrator can do it');
   const p = panel(snap);
   assert.equal(p.key('N'), null, 'address all leaves it to the user');
   assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', terminal: 7}, {id: 2, text: 't', terminal: '7'}]})).map((n) => n.terminal), [7, undefined]);
@@ -202,7 +204,7 @@ test('terminalShow: a pane that opens has the focus already; one that is open ge
   const calls = join(root, 'show-calls');
   const put = (name: string, body: string): string => { const f = join(scripts, name); writeFileSync(f, `#!/bin/bash\nprintf '%s ' ${name} "$@" >>"${calls}"\n${body}\n`); chmodSync(f, 0o755); return f; };
   put('terminal.sh', 'case "$3" in 1) echo "OPENED w1:p7 below the chat" ;; 2) echo "FOCUS w1:p2" ;; *) echo "not opened: terminal 1 (Install the tool) is open first" >&2; exit 6 ;; esac');
-  put('hx.sh', 'case "$1 $2" in "agent focus") exit 1 ;; "pane get") echo "{\"tab_id\": \"w1:t3\"}" ;; esac');
+  put('hx.sh', 'case "$1 $2" in "agent focus") exit 1 ;; "pane get") printf "%s" "\\"tab_id\\": \\"w1:t3\\"" ;; esac');
   const e = realEffects({scriptsDir: scripts, sessionDir: join(root, 'sessions')} as Parameters<typeof realEffects>[0]);
   const run = async (id: number): Promise<[boolean, string, string]> => {
     const r = await e.run({type: 'terminalShow', id, title: 'T'});

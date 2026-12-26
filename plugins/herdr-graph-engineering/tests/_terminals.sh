@@ -66,7 +66,20 @@ eopen() {
 ekey() { printf '%b' "$1" >&7; sleep 0.4; }
 # ekeys TEXT: key by key, as a person types
 ekeys() { local i; for ((i = 0; i < ${#1}; i++)); do ekey "${1:i:1}"; done; }
-eclose() { exec 7>&-; wait "$E_PID" 2>/dev/null; }
+# eclose: the keys end; a program that does not end in 10 s is hung up, so a test never waits for ever
+eclose() {
+    local i=0 p
+    exec 7>&-
+    while kill -0 "$E_PID" 2>/dev/null; do
+        i=$((i + 1))
+        [ "$i" -ne 50 ] || for p in $(ef '.terminals[].pid'); do ehup "$p"; done
+        [ "$i" -lt 100 ] || break
+        sleep 0.2
+    done
+    [ "$i" -ge 100 ] || wait "$E_PID" 2>/dev/null
+}
+# eend: the program shows the end of its step; Enter closes it. The first 0.7 s of keys never count
+eend() { euntil eshows "Enter closes it"; sleep 1.2; ekey '\r'; eclose; }
 # euntil COMMAND...: waits, 20 s at most, until the command holds
 euntil() { local i=0; while [ "$i" -lt 100 ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; i=$((i + 1)); done; return 1; }
 eshows() { grep -qaF -- "$1" "$E_TMP/scr"; }

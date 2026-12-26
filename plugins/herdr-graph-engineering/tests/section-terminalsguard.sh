@@ -23,7 +23,7 @@ l_agent idle
 ex drift --repo "$E_REPO" >/dev/null
 l_node() { ex status --json --repo "$E_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].nodes[] | select(.node == "investigate")'; }
 check_eq "the view names the terminal, and no stop" '[1,null]' "$(l_node | jq -c '[.terminal, .drift]')"
-check "the resume text says it" "waits for terminal 1" "$(ex resume --session graph)"
+check "the resume text says it" "waits for terminal 1, a step of the user" "$(ex resume --session graph)"
 check "and lists the terminal" "1  waiting  Install it" "$(ex resume --session graph)"
 eset '.terminals[0] += {state: "failed", exit: 1}'
 check_eq "ended: stopped again" '[null,"stopped"]' "$(l_node | jq -c '[.terminal, .drift.kind]')"

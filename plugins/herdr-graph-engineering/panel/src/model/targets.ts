@@ -180,7 +180,8 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
   // a panel alert is information: nothing to start
   if (row.dismiss.kind === 'orch' && row.dismiss.alert) return [{text: DISMISS_MARK, intent: {type: 'close'}}];
-  // an agent that waits in its own pane: only its [focus] (ui/RowView.tsx)
+  // a prepared terminal, and an agent that waits in its own pane: only its [focus] (ui/RowView.tsx)
+  if (row.kind === 'title' && row.terminal !== undefined) return [];
   if (row.ref?.kind === 'block') return [];
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it

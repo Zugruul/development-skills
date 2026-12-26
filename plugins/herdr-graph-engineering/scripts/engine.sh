@@ -1472,14 +1472,14 @@ post_check_do() {
 }
 
 # terminal_waits REPO LANE NODE: the number of a prepared terminal (terminal.sh) that this node waits for: it
-# waits for the user's Enter, or it runs. Nothing (exit 1) when there is none
+# waits for the user, or it runs. Nothing (exit 1) when there is none
 terminal_waits() {
     local tf
     tf="$(state_root)/terminals.json"
     [ -f "$tf" ] || return 1
     jq -er --arg r "$1" --arg l "$2" --arg n "$3" '[.terminals[]? | select(.repo == $r and .lane == $l and .node == $n and (.state | IN("waiting", "running"))) | .id][0] // empty' "$tf" 2>/dev/null
 }
-# terminals_ask REPO LANE WORD: nothing closes the tab of a prepared terminal that runs: the user is asked
+# terminals_ask REPO LANE WORD: nothing closes a prepared terminal that runs: the user is asked
 # first, also for a force close. WORD: what is refused
 terminals_ask() {
     local out
@@ -1530,7 +1530,7 @@ nudge_stopped() {
             printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
         fi
     done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
-        | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
+        | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and ((.drift.kind // "") == "stopped" or (.terminal != null and (.live | IN("idle", "done")))))
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }
 
@@ -3342,7 +3342,7 @@ loop() {
             # the state of the servers in the graph panel (servers.sh check): only when there is one, in the
             # background, before the steps that can fail. It asks an address at most once in 60 s
             [ ! -e "$LOOP_STATE/servers.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &)
-            # a prepared terminal whose program is gone is lost (terminal.sh check): it can raise an event
+            # the prepared terminals (terminal.sh check): one whose program is gone is lost, a reported one closes, the next one opens
             [ ! -e "$LOOP_STATE/terminals.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/terminal.sh" check </dev/null >/dev/null 2>&1 &)
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
             loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
@@ -5595,7 +5595,7 @@ close_lane() {
     while IFS= read -r path; do
         [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
     done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
-    # its prepared terminals that do not run leave first, so the end of their tab is no lost terminal
+    # its prepared terminals that do not run leave first, so the end of their pane is no lost terminal
     [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$r" --lane "$n" >/dev/null 2>&1
     release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then

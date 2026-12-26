@@ -181,7 +181,7 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header and on the card (or `N`) hands every open item to its orchestrator in one message; the card shows it at the right of its `also:` line with 2 or more items.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
-- **TERMINALS**: the commands that you started in their own tab ([Prepared terminals](#prepared-terminals)).
+- **TERMINALS**: the steps that you started below the chat ([Prepared terminals](#prepared-terminals)).
 - **SERVERS**: the servers that you can test, with their state and test list ([Servers](#servers)).
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
@@ -195,17 +195,20 @@ Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.
 
 ## Prepared terminals
 
-Some commands need your own password, for example `sudo`. An agent cannot type it. For such a command, and **only when it is strictly necessary**, the orchestrator prepares a tab: you read the command there, press Enter, and type your password at its prompt.
+Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES before a change that cannot be undone. An agent cannot do them. For such a step, and **only when it is strictly necessary**, the orchestrator opens a pane directly below the chat. You read it, start it, and type there.
 
-- **It does not interrupt you.** The tab opens in the background. A NEEDS YOU item with `[focus]` and one notification tell you about it. The orchestrator and the lanes go on with their work.
-- **Nothing runs before your Enter.** The tab shows the title, the reason, the folder and the full command. `q` declines, and the orchestrator does not ask for that command again. A pasted text starts nothing. AFK mode never presses Enter.
-- **The end** wakes the orchestrator with the exit code. It reads the last lines of the tab, with the secrets that it finds masked, and checks what the command changed. Then it tells you in the chat, in one or two lines, what happened and what comes next.
-- **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled and the terminal is closed.
-- **The section TERMINALS** of the panel lists the commands that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its tab was closed). Enter or `f` shows the tab, `x` closes it (twice while it runs), and `s` lets a failed or lost command wait for your Enter again.
-- **What is kept**: the command, its state and its exit code. No output and no typed text is stored or recorded. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay in that tab.
+- **The pane says all that you need**: why, what will happen, on which computer, in which folder, what you type, and the full command.
+- **Nothing runs before you start it.** Enter starts a normal step. A step that cannot be undone starts only when you type its exact word, for example YES. `q` declines, and the orchestrator does not ask for that step again. A pasted text starts nothing. A file that changed is shown again.
+- **One at a time.** A second step waits until the first is finished. In a small window the pane is a tab.
+- **When you are away (AFK), nothing opens.** The step waits under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
+- **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself. After a failure it stays open for you to read.
+- **No agent types there**, and none reads the pane while the step runs. Only the orchestrator of the session can make one. An action that a check refused cannot come back in this way.
+- **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled.
+- **The section TERMINALS** of the panel lists the steps that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its pane was closed). Enter or `f` shows the pane, `x` closes it (twice while it runs), and `s` lets a failed or lost step wait for you again.
+- **What is kept**: the command, its state and its exit code. No output and no typed text is stored or recorded. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay.
 - **A running command is never stopped without your word**, also not when its lane closes.
 
-This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr tab.
+This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr pane.
 
 ## Servers
 
@@ -276,7 +279,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
-| Prepare one command that needs your own password, only when strictly necessary (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
+| Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |

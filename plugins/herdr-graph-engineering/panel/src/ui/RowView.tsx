@@ -104,7 +104,7 @@ function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: 
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
   const button = row.dismiss.kind === 'none' ? ' '.repeat(DISMISS_MARK.length) : dismissButton(mark);
   // [focus] left of [start]: the item points at a pane the user must act in
-  const focus = row.pane ? FOCUS_MARK : '';
+  const focus = row.pane || row.terminal !== undefined ? FOCUS_MARK : '';
   const buttons = (focus ? focus.length + 1 : 0) + start.length + 1 + button.length;
   const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;

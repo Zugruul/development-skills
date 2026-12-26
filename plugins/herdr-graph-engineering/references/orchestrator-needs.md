@@ -12,7 +12,7 @@ Say it TL;DR first: one line with what to do and why; the long reason goes in `-
 
 It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (one line) that say what to do; the `--text` stays below it as the detail (TL;DR first). Give one `--prompt` for each text the user has to enter, in order, exactly as your client takes it (one line each, never starting with `-`). Enter (or a second click) on a prompt line clears your input box and puts that text there; the user presses Enter. It works only while this session's `pane` is recorded (`session.sh set --key pane`) and you are idle or done. A lane's question stays on its lane (`lane.sh ask`), not here.
 
-For one command that needs the user's own credentials at a prompt (`sudo`), and only when strictly necessary, make a prepared terminal: [prepared-terminals](prepared-terminals.md). It writes and removes its own entry here.
+**A step that only the user can do in a terminal** (a password, a secret, a sign-in, their own YES before a change that cannot be undone): never write "run this command". Make a prepared terminal, which opens below your chat: [prepared-terminals](prepared-terminals.md). It writes and removes its own entry here. Never for what you or an agent may do, and never for an action that a check or the user refused.
 
 When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 

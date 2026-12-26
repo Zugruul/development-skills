@@ -88,11 +88,11 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 
 ## The prepared terminals
 
-The commands that wait for your Enter ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
+The steps that wait for you ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
 
-- It holds the title, the reason, the folder, the command, the state and the exit code. It never holds output or typed text.
+- It holds the texts that you read, the computer, the folder, the command, the state, the exit code and the times. Of a declined step it keeps a hash. It never holds output or typed text.
 - The lock folder is `terminals/`.
-- Close the terminals with `terminal.sh close` before you delete the file. A tab whose entry is gone starts nothing.
+- Close the terminals with `terminal.sh close` before you delete the file. A pane whose entry is gone starts nothing.
 
 ## Surviving a compaction
 
