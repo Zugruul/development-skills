@@ -207,7 +207,7 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 
 ## Data streams (the data pane)
 
-A monitor may push the numbers, logs and tables it reads to **data streams**. The data pane (a Herdr pane beside the graph panel; `D` on a monitor row) shows them. `monitor.sh streams` lists and shows them too. The writer and its rules are in `scripts/src/stream.sh`.
+A monitor may push the numbers, logs and tables it reads to **data streams**. The data pane (a Herdr pane beside the graph panel; `D` on a monitor row) shows them. `monitor.sh streams` lists and shows them too, but never the text of a locked stream ([data-rules.md](data-rules.md), "The data pane"). The writer and its rules are in `scripts/src/stream.sh`.
 
 ### Storage
 
@@ -215,7 +215,7 @@ A monitor may push the numbers, logs and tables it reads to **data streams**. Th
 
 | File | Holds | Written by |
 | --- | --- | --- |
-| `class.json` | Only in a marked lane: the data rules class and its tags | A temporary file and a rename, before the other files |
+| `class.json` | Only in a marked lane: the data rules class, its tags, and the creation time of the lane that wrote it | A temporary file and a rename, before the other files |
 | `meta.json` | The stream's meta record: kind, title, unit, series, style, retention, `created` | A temporary file and a rename |
 | `state.json` | The latest state record | A temporary file and a rename |
 | `active.jsonl` | Appended records, one a line | One append a push |

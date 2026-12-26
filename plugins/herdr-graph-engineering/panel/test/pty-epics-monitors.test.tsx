@@ -3,7 +3,7 @@
 // This file runs itself as the panel (PTY_MONITORS). Skipped where `script` is missing.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {appendFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -33,6 +33,8 @@ if (DIR) {
         appendFileSync(join(at, 'active.jsonl'), `${JSON.stringify({t: 'log', ts: Date.parse(NOW), level: 'info', msg})}\n`);
       };
       put('the soil is dry today');
+      // the view of plain lanes: without one no mark is known, and every stream is locked
+      writeFileSync(join(dir, 'herdr-graph', 'view.json'), JSON.stringify([{view_version: 1, lane: 'watch-soil', section: 'monitoring', created: '2026-12-04T10:00:00Z', data: null}]));
       const child = spawn('script', ['-qfc', `stty cols ${columns} rows 50; exec env PTY_MONITORS=${dir} XDG_STATE_HOME=${dir} node ${fileURLToPath(import.meta.url)}`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
       let out = '';
       child.stdout.setEncoding('utf8');

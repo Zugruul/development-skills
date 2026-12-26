@@ -92,7 +92,7 @@ tick_gate() { # engine.sh's arguments
     while IFS= read -r d; do
         [ -n "$d" ] || continue
         [ -n "$lane" ] || : >"$d/.tick-again-all"
-        : >"$d/.tick-again"
+        printf '%s\n' "$lane" >>"$d/.tick-again" # the lane, as tick_request (src/ticklock.sh) writes it
         tick_gate_busy "$d" || busy=0
     done <<<"$dirs"
     if [ "$busy" -eq 1 ]; then
