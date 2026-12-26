@@ -61,7 +61,7 @@ else
 
     echo "== terminals: text that the user typed for the chat starts and declines nothing =="
     : >"$E_TMP/did"
-    eadd "Fifth" "echo ran >>'$E_TMP/did'" >/dev/null
+    eadd "Fifth" "echo five >>'$E_TMP/did'" >/dev/null
     eopen 4
     ekeys "logs"
     sleep 1.5

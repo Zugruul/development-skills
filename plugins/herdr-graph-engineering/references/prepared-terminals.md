@@ -48,6 +48,8 @@ bash "../../scripts/terminal.sh" add --title "Migrate the live database" --why "
 | `QUEUED N` | Another one is open first. This one opens by itself after it |
 | `HELD N` | AFK is on, or no pane could open. It waits under NEEDS YOU, and `[focus]` opens it. AFK never starts one |
 
+The focus moves when the step is on the screen. A text that the user types for you at that moment starts nothing. The pane then says that text was typed there, and the user presses Enter once to go on.
+
 Say in one line in the chat what waits and why. Then **go on with other work, or end your turn**. The end wakes you with an event, so never wait in a loop, and open no question dialog for it.
 
 **The pane belongs to the user.** Never send a key or a text to it. Never read it while the command runs: the user can be at a password prompt. A hook refuses both.

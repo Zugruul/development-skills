@@ -60,10 +60,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 epoch_guard
+USER_UMASK="$(umask)" # for the step of the user
 umask 077
 
 USAGE="terminal.sh add|set|restage|wait|result|close|list [options] (see the header of terminal.sh)"
-D="$(state_root)" MAX=1048576 START_LIMIT=60 LINES_SHOWN=40 SCRIPT_MAX=32768 MIN_ROWS=40
+D="$(state_root)" MAX=1048576 START_LIMIT=60 CLAIM_WAIT="${HERDR_GRAPH_CLAIM_WAIT:-5}" LINES_SHOWN=40 SCRIPT_MAX=32768 MIN_ROWS=40
 FILE="$D/terminals.json"
 clock() { printf '%s\n' "${HERDR_GRAPH_CLOCK:-$(date +%s)}"; }
 
@@ -167,11 +168,20 @@ close_pane() {
     pane_live || return 0
     hx pane close "$(get pane)" >/dev/null 2>&1 || printf 'WARNING: pane %s is still open (herdr pane close failed)\n' "$(get pane)" >&2
 }
-# open_pane: E gets a pane directly below the chat, with the focus; a tab when there is no room. Only one is open at
-# a time in a session. OPEN_SAY: where; 1: not opened, OPEN_WHY
+# claimed ID: waits, CLAIM_WAIT seconds at most (HERDR_GRAPH_CLAIM_WAIT), until the program of the terminal runs in its pane
+claimed() {
+    local i=0
+    while [ "$i" -lt $((CLAIM_WAIT * 5)) ]; do
+        ! jq -e --argjson id "$1" 'any(.terminals[]; .id == $id and .pid == 0)' "$FILE" >/dev/null 2>&1 || { sleep 0.2; i=$((i + 1)); continue; }
+        return 0
+    done
+}
+# open_pane: E gets a pane directly below the chat; a tab when there is no room. The focus comes only when its program
+# runs: a text that the user types for the chat must not reach the shell. Only one is open at a time in a session.
+# OPEN_SAY: where; 1: not opened, OPEN_WHY
 OPEN_SAY="" OPEN_WHY=""
 open_pane() {
-    local id chat out rows="" pane="" envs=() dir
+    local id chat out rows="" pane="" tab="" envs=() dir
     id="$(get id)"
     out="$(change '.terminals[at($id)].session as $s | [.terminals[] | select(.session == $s and .id != $id and open)][0] as $o
         | if $o != null then refuse(6; "terminal \($o.id) (\($o.title)) is open first\(if $o.state | IN("waiting", "running") then "" else "; it ended, and Enter in its pane closes it" end)")
@@ -186,29 +196,33 @@ open_pane() {
     rows="$(hx pane layout --pane "$chat" 2>/dev/null | jq -r --arg p "$chat" '.result.layout | if .zoomed then 0 else ([.panes[] | select(.pane_id == $p) | .rect.height][0] // empty) end' 2>/dev/null)"
     OPEN_SAY="below the chat"
     if [ -z "$rows" ] || [ "$rows" -ge "$MIN_ROWS" ]; then
-        out="$(hx pane split --pane "$chat" --direction down --ratio 0.55 --focus --cwd "$dir" ${envs[@]+"${envs[@]}"} 2>&1)" &&
+        out="$(hx pane split --pane "$chat" --direction down --ratio 0.55 --no-focus --cwd "$dir" ${envs[@]+"${envs[@]}"} 2>&1)" &&
             out="$(jq -c '.result.pane' <<<"$out" 2>/dev/null)" && pane="$(jq -r '.pane_id // ""' <<<"$out")"
     fi
     if [ -z "$pane" ]; then
         OPEN_SAY="in a tab: there is no room below the chat"
-        if ! out="$(hx tab create --workspace "${chat%%:*}" --cwd "$dir" --label "Your turn" --focus ${envs[@]+"${envs[@]}"} 2>&1)"; then
+        if ! out="$(hx tab create --workspace "${chat%%:*}" --cwd "$dir" --label "Your turn" --no-focus ${envs[@]+"${envs[@]}"} 2>&1)"; then
             OPEN_WHY="$(head -1 <<<"$out")"
             change '.terminals[at($id)].opened_at = ""' --argjson id "$id"
             return 1
         fi
+        tab="$(jq -r '.result.tab.tab_id // ""' <<<"$out")"
         out="$(jq -c '.result.root_pane' <<<"$out")"
         pane="$(jq -r '.pane_id // ""' <<<"$out")"
     fi
-    change '.terminals[at($id)] += {pane: $p, terminal_id: $t}' --argjson id "$id" --arg p "$pane" --arg t "$(jq -r '.terminal_id // ""' <<<"$out")"
+    change '.terminals[at($id)] += {pane: $p, terminal_id: $t, tab: $tab}' --argjson id "$id" --arg p "$pane" --arg tab "$tab" --arg t "$(jq -r '.terminal_id // ""' <<<"$out")"
     entry "$id"
     hx pane rename "$pane" "$(label)" >/dev/null 2>&1
     # the one text ever typed into the pane: the program with the number, never the command itself
     if ! out="$(hx pane run "$pane" "exec bash $(printf '%q' "$HERE/terminal.sh") exec --id $id" 2>&1)"; then
         OPEN_WHY="$(head -1 <<<"$out")"
         close_pane
-        change '.terminals[at($id)] += {opened_at: "", pane: "", terminal_id: ""}' --argjson id "$id"
+        change '.terminals[at($id)] += {opened_at: "", pane: "", terminal_id: "", tab: ""}' --argjson id "$id"
         return 1
     fi
+    claimed "$id"
+    if [ -n "$tab" ]; then hx tab focus "$tab" >/dev/null 2>&1; else hx pane focus --pane "$chat" --direction down >/dev/null 2>&1; fi
+    return 0
 }
 # present: E opens now below the chat, or waits; it says which
 present() {
@@ -227,7 +241,7 @@ stage() {
     need_on
     ! pid_is "$(get pid)" "$(get ident)" || return 0
     close_pane
-    change '.terminals[at($id)] += {pane: "", terminal_id: "", opened_at: "", pid: 0, ident: ""}' --argjson id "$(get id)"
+    change '.terminals[at($id)] += {pane: "", terminal_id: "", tab: "", opened_at: "", pid: 0, ident: ""}' --argjson id "$(get id)"
     entry "$(get id)"
     present
 }
@@ -350,7 +364,7 @@ where() { # the computer: user@name, and for another one the address that ssh us
 }
 
 # --- the program in the pane --------------------------------------------------------------------------------
-SAVED="" NOTE="" SHOWN="" SHOWN_SUMS="" REV="" PLACE="" SHOWN_TEXT="" TYPED=""
+SAVED="" NOTE="" SHOWN="" SHOWN_SUMS="" REV="" PLACE="" SHOWN_TEXT="" TYPED="" STRAY=""
 paste_off() { printf '\033[?2004l'; }
 # lock_in runs this at the end of the script: the terminal gets its settings back
 exit_hook() { [ -z "$SAVED" ] || { paste_off; stty "$SAVED" 2>/dev/null; }; }
@@ -358,12 +372,14 @@ exit_hook() { [ -z "$SAVED" ] || { paste_off; stty "$SAVED" 2>/dev/null; }; }
 quiet() { (SAVED="" && "$@") >/dev/null 2>&1; }
 # key: the bytes typed in the last 2 s at most, as hex; more than one byte is a paste
 key() { dd bs=512 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \n'; }
-# flush [TENTHS]: what is typed is thrown away until no key came for that time; then a read ends after 2 s. The
-# focus can come here while the user types in the chat: that text, and the Enter at its end, starts nothing
+# flush [TENTHS]: what is typed is thrown away until no key came for that time; then a read ends after 2 s. 0: there
+# was a key
 flush() {
+    local none=1
     stty -echo -icanon min 0 time "${1:-1}" 2>/dev/null
-    while [ -n "$(key)" ]; do :; done
+    while [ -n "$(key)" ]; do none=0; done
     stty -echo -icanon min 0 time 20 2>/dev/null
+    return "$none"
 }
 # reload: E as the file has it now; 1 when the terminal was closed. The file is parsed only when it changed
 RAW=""
@@ -385,30 +401,42 @@ prompt() {
 field() { printf '%s\n' "$2" | fold -s -w $((COLS - 14)) | awk -v n="$1" '{printf "  %-10s%s\n", (NR == 1 ? n : ""), $0}'; }
 # note TEXT: a line of the screen, folded at the width of the pane
 note() { printf '%s\n' "$1" | fold -s -w $((COLS - 4)) | sed 's/^/  /'; }
+# tall: how many rows of the screen the text on stdin takes; fits ROWS: how many of its lines, 4 columns to the right,
+# take no more rows than that
 COLS=80
+fits() { awk -v m="$1" -v c="$COLS" '{m -= int((length($0) + 3) / c) + 1; if (m < 0) exit; n = NR} END {print n + 0}'; }
+tall() { awk -v c="$COLS" '{n += (length($0) > c ? int((length($0) - 1) / c) + 1 : 1)} END {print n + 0}'; }
 draw() {
-    local n f types rows=0 lines
+    local n f types rows=0 lines=15 top end
     read -r rows COLS < <(stty size 2>/dev/null)
     [ "${COLS:-0}" -ge 40 ] || COLS=80
-    # the start of the script, in the room that the other rows leave; a script(1) gives no size
-    lines=15
-    [ "${rows:-0}" -eq 0 ] || lines=$((rows - 20))
-    [ "$lines" -ge 4 ] || lines=4
     f="$(get script)" types="$(get types)"
     step_text
     SHOWN_TEXT="$TEXT" SHOWN="$(hash_of "$TEXT")" SHOWN_SUMS="$(sums)" REV="$(get rev)" PLACE="$(where)" TYPED=""
     [ "$SHOWN" = "$(get hash)" ] || [ -n "$NOTE" ] || NOTE="The script changed since this step was made. Read it again."
-    printf '\033[2J\033[H\n  YOUR TURN: %s\n\n' "$(get title)"
-    field Why "$(get why)"
-    field Happens "$(get does)"
-    field "Runs on" "$PLACE"
-    field Folder "$(get cwd)"
-    [ -z "$types" ] || field "You type" "$types"
+    top="$(
+        printf '\n  YOUR TURN: %s\n\n' "$(get title)"
+        field Why "$(get why)"
+        field Happens "$(get does)"
+        field "Runs on" "$PLACE"
+        field Folder "$(get cwd)"
+        [ -z "$types" ] || field "You type" "$types"
+        [ -z "$f" ] || printf '\n  This script runs: %s\n' "$f"
+    )"
+    end="$([ -z "$NOTE" ] || printf '  %s\n\n' "$NOTE"; prompt)"
+    [ -n "$(get confirm)" ] || end="$end"$'\n'
+    printf '\033[2J\033[H%s\n' "$top"
     if [ -n "$f" ]; then
         n="$(printf '%s' "$TEXT" | awk 'END {print NR}')"
-        printf '\n  This script runs: %s\n\n' "$f"
+        # the start of the script, in the room that the other rows leave (6: the rows around it and the next line);
+        # a script(1) gives no size
+        [ "${rows:-0}" -eq 0 ] || lines=$((rows - 6 - $(printf '%s\n%s\n' "$top" "$end" | tall)))
+        f="$(fits "$lines" <<<"${TEXT%$'\n'}")"
+        [ "$f" -ge "$n" ] || f="$(fits $((lines - 1)) <<<"${TEXT%$'\n'}")"
+        lines="$f"
+        echo
         # a file that was changed can hold anything: only what is safe to draw reaches the screen
-        printf '%s\n' "${TEXT%$'\n'}" | head -n "$lines" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+        printf '%s\n' "${TEXT%$'\n'}" | awk -v m="$lines" 'NR <= m' | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
         [ "$n" -le "$lines" ] || printf '    ... and %s more lines: open the file from the item in the graph panel\n' $((n - lines))
         if [ -n "$(get host)" ]; then printf '\n  The file is on this computer. Its text is sent as you see it.\n'; else printf '\n  Its text runs as you see it.\n'; fi
         printf '  A file that the script itself starts was not checked.\n\n'
@@ -418,11 +446,11 @@ draw() {
         elif [ -n "$SHOWN_SUMS" ]; then printf '  It uses this file: %s\n\n' "$(jq -r '.watch | join(", ")' <<<"$E")"
         else printf '  Files that this command uses were not checked.\n\n'; fi
     fi
-    [ -z "$NOTE" ] || printf '  %s\n\n' "$NOTE"
     NOTE=""
-    prompt
+    printf '%s' "$end"
     printf '\033[?2004h'
-    flush 7
+    ! flush 7 || STRAY=1
+    [ -z "$STRAY" ] || [ -n "$(get confirm)" ] || stray_note
 }
 claim() { change '.terminals[at($id)] |= (if .state != "waiting" then refuse(6; "terminal \($id) is \(.state)") else . + {pid: $p, ident: $i} end)' --argjson id "$ID" --argjson p "$$" --arg i "$(proc_ident "$$")"; }
 begin() { change '.terminals[at($id)] |= (if .state != "waiting" or .rev != $r then refuse(6; "changed") else . + {state: "running", started_at: ($now | todateiso8601)} end)' --argjson id "$ID" --argjson r "$REV"; }
@@ -487,7 +515,7 @@ start() {
     trap ':' INT
     stty susp undef 2>/dev/null
     drop_sudo
-    if [ -n "$host" ]; then far "$SHOWN_TEXT"; else (cd "$cwd" && exec bash -c "$SHOWN_TEXT" "$(get script)"); fi
+    if [ -n "$host" ]; then far "$SHOWN_TEXT"; else (umask "$USER_UMASK"; cd "$cwd" && exec bash -c "$SHOWN_TEXT" "$(get script)"); fi
     rc=$?
     drop_sudo
     stty "$SAVED" 2>/dev/null
@@ -527,6 +555,13 @@ ended() {
 }
 # again TEXT: the typed word starts anew
 again() { TYPED=""; printf '\r\033[K  %s\n  > ' "$1"; }
+# stray TEXT: a key that is no answer. The focus can come here while the user types for the chat: after such a text, also
+# after a pause, the next Enter only takes the text away, and q declines nothing. TEXT: for a step with a word
+stray_note() { printf '  Text was typed here. Nothing runs. Press Enter once to go on.\n'; }
+stray() {
+    if [ -n "$(get confirm)" ]; then again "$1"; elif [ -z "$STRAY" ]; then stray_note; fi
+    STRAY=1
+}
 run_exec() {
     local k w c
     if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then
@@ -548,26 +583,36 @@ run_exec() {
         fi
         if [ "${#k}" -gt 2 ]; then
             flush 7
-            [ -z "$w" ] || again "Pasted text does not count. Type $w key by key."
+            stray "Pasted text does not count. Type $w key by key."
             continue
         fi
+        # a q that more keys follow is the start of a text
+        case "$TYPED$k" in 71 | 51)
+            if [ -n "$STRAY" ] || flush 7; then stray "Text was typed here. Press Enter, then q, to decline."; else decline; fi
+            continue ;;
+        esac
         case "$k" in
             0a | 0d)
-                [ -z "$w" ] || [ "$TYPED" = "$w" ] || { again "Type exactly $w, then press Enter."; continue; }
+                if [ -n "$w" ]; then
+                    STRAY=""
+                    [ "$TYPED" = "$w" ] || { again "Type exactly $w, then press Enter."; continue; }
+                elif [ -n "$STRAY" ]; then
+                    # drawn again, and what is typed until then is thrown away
+                    STRAY="" REV=""
+                    continue
+                fi
                 # the file first: a step that was replaced is shown, never run
                 reload || exit 0
                 [ "$(get rev)" = "$REV" ] || continue
                 if start; then ended; REV=""; fi ;;
-            71 | 51)
-                if [ -z "$TYPED" ]; then decline; else again "Type exactly $w, then press Enter."; fi ;;
             7f | 08)
+                [ -n "$w" ] || stray ""
                 [ -z "$TYPED" ] || { TYPED="${TYPED%?}"; printf '\b \b'; } ;;
             *)
-                # with no word to type, a letter is text for another place: the Enter after it starts nothing
-                [ -n "$w" ] || { flush 7; continue; }
+                [ -n "$w" ] || { flush 7; stray ""; continue; }
                 # only a key of the word is ever shown: a password typed too early never is
                 c="$(printf '%b' "\\x$k")"
-                case "$w" in "$TYPED$c"*) TYPED="$TYPED$c"; printf '%s' "$c" ;; *) again "Type exactly $w, then press Enter." ;; esac ;;
+                case "$w" in "$TYPED$c"*) TYPED="$TYPED$c"; printf '%s' "$c" ;; *) stray "Type exactly $w, then press Enter." ;; esac ;;
         esac
     done
 }
@@ -708,7 +753,7 @@ main() {
         elif [ -n "$node" ]; then die "--node needs --lane" 2; fi
         herdr_bin || die "$HERDR_BIN_ERROR" 1
         change 'known($k; $again) | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, title: $t, why: $w, does: $do_, types: $ty, host: $h, cwd: $d, cmd: $c, script: $sf, hash: $x, confirm: $cf,
-                rev: 1, watch: $f, repo: $r, lane: $l, node: $n, agent: $a, session: $s, pane: "", terminal_id: "", queued: false, pid: 0, ident: "", state: "waiting", exit: null,
+                rev: 1, watch: $f, repo: $r, lane: $l, node: $n, agent: $a, session: $s, pane: "", terminal_id: "", tab: "", queued: false, pid: 0, ident: "", state: "waiting", exit: null,
                 created_at: ($now | todateiso8601), staged_at: ($now | todateiso8601), opened_at: "", started_at: "", ended_at: ""}]' \
             --argjson again "$again" --arg k "$key" --arg t "$title" --arg w "$why" --arg do_ "$does" --arg ty "$types" --arg h "$host" --arg d "$cwd" --arg c "$text" --arg sf "$script" --arg x "$(hash_of "$TEXT")" \
             --arg cf "$confirm" --argjson f "$w" --arg r "$repo" --arg l "$lane" --arg n "$node" --arg a "$agent" --arg s "$SESSION"
