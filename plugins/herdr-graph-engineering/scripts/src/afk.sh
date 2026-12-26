@@ -34,6 +34,7 @@ session_rebind() { # session, herdr agent list JSON -> the agent's JSON
     for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] && [ "$(path_base "$f" .yaml)" != "$1" ] && [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" = "$pane" ] && return 1
     done
+    # shellcheck disable=SC2153  # HERE is right: the script that sources this file sets it; "here" is a local of another file
     bash "$HERE/session.sh" set --session "$1" --key pane --value "$pane" >/dev/null 2>&1 || return 1
     printf '%s\n' "$agent"
 }
