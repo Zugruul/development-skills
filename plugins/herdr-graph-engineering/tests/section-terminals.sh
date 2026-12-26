@@ -11,7 +11,7 @@ git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t
 data_rules_none "$P_TMP/config"
 P_FILE="$P_TMP/state/herdr-graph/terminals.json"
 px() { local s="$1"; shift; (cd "$P_REPO" && env -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT HERDR_PANE_ID=w1:p1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 NO_COLOR=1 \
-    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLOCK="${P_CLOCK:-1000000}" XDG_STATE_HOME="$P_TMP/state" XDG_CONFIG_HOME="$P_TMP/config" bash "${P_PLUG:-$PLUGIN}/scripts/$s.sh" "$@" 2>&1); }
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLAIM_WAIT=0 HERDR_GRAPH_CLOCK="${P_CLOCK:-1000000}" XDG_STATE_HOME="$P_TMP/state" XDG_CONFIG_HOME="$P_TMP/config" bash "${P_PLUG:-$PLUGIN}/scripts/$s.sh" "$@" 2>&1); }
 pt() { px terminal "$@"; }
 pf() { jq -r "$1" "$P_FILE" 2>/dev/null; }                                # a value of terminals.json
 pset() { jq -c "$1" "$P_FILE" >"$P_FILE.t" && mv "$P_FILE.t" "$P_FILE"; } # a fixture: the state the program in the tab writes
@@ -29,12 +29,13 @@ check "add names the terminal" "OPENED 1 below the chat" "$out"
 check_eq "it waits for the user" "waiting" "$(pf '.terminals[0].state')"
 check_eq "the entry holds the command as given" "sudo systemctl restart resolver" "$(pf '.terminals[0].cmd')"
 check_eq "it is for this session" "graph" "$(pf '.terminals[0].session')"
-check "a pane of its own, directly below the chat, with the focus" "pane split --pane w1:p1 --direction down --ratio 0.55 --focus" "$(pcalls)"
+check "a pane of its own, directly below the chat" "pane split --pane w1:p1 --direction down --ratio 0.55 --no-focus" "$(pcalls)"
 check "the program replaces the shell of the pane" "exec bash" "$(pcalls | grep '^pane run')"
 check "and it gets the number only" "terminal.sh exec --id 1" "$(pcalls | grep '^pane run')"
 check_absent "the command itself is never typed" "systemctl" "$(pcalls | grep '^pane')"
 check_eq "one text is typed, at the preparation" 1 "$(pcalls | grep -c '^pane run')"
-check_eq "nothing else switches the focus, types a key or prompts an agent" "" "$(pcalls | grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)')"
+check_eq "the focus moves once, after the program was started" "pane run|pane focus --pane w1:p1 --direction down" "$(pcalls | sed -n "s/^pane run .*/pane run/p; / focus /p" | paste -s -d "|" -)"
+check_eq "nothing types a key or prompts an agent" "" "$(pcalls | grep -E '^(agent (prompt|send)|pane send)')"
 check_eq "the pane is the signal: no notification that it waits" "" "$(pcalls | grep '^notification')"
 check_eq "one NEEDS YOU item, marked with the terminal; the panel asks for its pane" '[1,null]' "$(pneeds | jq -c '[.[0].terminal, .[0].pane]')"
 check "the item says why" "The name cache is stale" "$(pneeds)"

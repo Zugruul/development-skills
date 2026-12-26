@@ -49,7 +49,14 @@ l_guard "a target in a variable" deny 'herdr pane send-keys $P Enter'
 l_guard "waiting: a read is permitted" allow "herdr pane read $l_p --lines 5"
 l_guard "another pane is permitted" allow "herdr pane send-keys w1:p1 Enter"
 l_guard "a prompt with a dollar sign to another agent" allow 'herdr agent prompt claude-fix "it costs $5"'
+l_guard "a pane below the chat: a tab in a variable is permitted" allow 'herdr tab close $T'
+eset '.terminals[0].tab = "w1:t9"'
+l_guard "in a tab of its own: the tab is not closed" deny "herdr tab close w1:t9"
+l_guard "nor through a variable" deny 'herdr tab close $T'
+l_guard "another tab is permitted" allow "herdr tab close w1:t3"
+l_guard "its tab can be read" allow "herdr tab get w1:t9"
 eset '.terminals[0].state = "running"'
+l_guard "running: its tab is not closed" deny "herdr tab close w1:t9"
 l_guard "running: no read" deny "herdr pane read $l_p --lines 5"
 l_guard "running: no wait on its output" deny "herdr pane wait-output $l_p --match x"
 l_guard "running: another pane can be read" allow "herdr pane read w1:p1"
@@ -60,6 +67,7 @@ l_guard "a call that only names the script" allow "git add scripts/terminal.sh &
 l_guard "the orchestrator's own calls" allow "bash scripts/terminal.sh result --id 1"
 eset '.terminals[0].state = "failed"'
 l_guard "ended: the pane can be read again" allow "herdr pane read $l_p"
+l_guard "ended: its tab can be closed" allow "herdr tab close w1:t9"
 ex terminal close --id 1 --yes >/dev/null
 
 stop_loops

@@ -117,6 +117,9 @@ else
     sleep 1
     check_eq "a pasted Enter starts nothing" waiting "$(ef '.terminals[-1].state')"
     ekey '\r'
+    sleep 1.5
+    check_eq "nor does the first Enter after a paste" waiting "$(ef '.terminals[-1].state')"
+    ekey '\r'
     euntil eshows "[sudo] password"
     check_eq "it runs" running "$(ef '.terminals[-1].state')"
     ekey 'hunter2-typed\r'
@@ -164,6 +167,19 @@ else
     check_eq "it waits, and its program runs" "waiting yes" "$(ef '.terminals[-1].state') $(eours "$(ef '.terminals[-1].pid')" && echo yes)"
     ex terminal close --id "$id" >/dev/null
     eclose
+
+    echo "== terminals word: a word with a q in it =="
+    : >"$E_TMP/did"
+    eadd "Sequence" "echo ran >>'$E_TMP/did'" --confirm SEQ >/dev/null
+    id="$(ef '.terminals[-1].id')"
+    eopen "$id"
+    ekeys "faq"; ekey '\r'
+    check_eq "text for another place that ends in q declines nothing" waiting "$(ef '.terminals[-1].state')"
+    ekeys "SEQ"; ekey '\r'
+    euntil estate "$id" "done"
+    check_eq "the whole word starts it" ran "$(kdid)"
+    eend
+    ex terminal close --id "$id" >/dev/null
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true

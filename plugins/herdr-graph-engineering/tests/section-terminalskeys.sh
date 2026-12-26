@@ -58,6 +58,46 @@ else
     ex terminal check >/dev/null
     check_eq "lost: one notification in all" 1 "$(enotes "Terminal lost: Fourth")"
     eclose
+
+    echo "== terminals: text that the user typed for the chat starts and declines nothing =="
+    : >"$E_TMP/did"
+    eadd "Fifth" "echo ran >>'$E_TMP/did'" >/dev/null
+    eopen 4
+    ekeys "logs"
+    sleep 1.5
+    check "the screen says it" "Text was typed here. Nothing runs." "$(cat "$E_TMP/scr")"
+    ekey 'q'
+    sleep 1.5
+    check_eq "a q after a pause declines nothing" waiting "$(ef '.terminals[-1].state')"
+    ekey '\r'
+    sleep 1.5
+    check_eq "the Enter after it starts nothing" "waiting " "$(ef '.terminals[-1].state') $(cat "$E_TMP/did")"
+    ekey 'q'; ekey 'u'
+    sleep 1.5
+    check_eq "nor is a text that starts with q an answer" waiting "$(ef '.terminals[-1].state')"
+    ekey '\r'
+    sleep 1.5
+    ex terminal set --id 4 --does "One test step runs" --cmd "echo other >>'$E_TMP/did'" >/dev/null
+    euntil eshows "echo other"
+    ekey 'x'
+    sleep 1.5
+    ekey '\r'
+    sleep 1.5
+    check_eq "a key while the screen is drawn counts as text too" "waiting " "$(ef '.terminals[-1].state') $(cat "$E_TMP/did")"
+    ekey '\r'
+    euntil estate 4 "done"
+    check_eq "a lone Enter on a clean screen starts it" other "$(grep -v sudo "$E_TMP/did")"
+    eend
+
+    echo "== terminals: a long script leaves the title on the screen =="
+    awk 'BEGIN { for (i = 1; i <= 60; i++) print "echo line " i }' >"$E_TMP/long.sh"
+    ex terminal add --title "Sixth" --why "$(printf 'a long reason %.0s' 1 2 3 4 5 6 7 8 9 10)" --does "$(printf 'a long step %.0s' 1 2 3 4 5 6 7 8 9 10)" \
+        --types "YES" --confirm YES --cwd "$E_REPO" --script "$E_TMP/long.sh" >/dev/null
+    E_SIZE="rows 26 cols 80" eopen 5
+    check "the title is in the last 26 lines" "YOUR TURN: Sixth" "$(tail -n 26 "$E_TMP/scr")"
+    check "and the rest of the script is named" "more lines: open the file" "$(tail -n 26 "$E_TMP/scr")"
+    ex terminal close --id 5 >/dev/null
+    eclose
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true

@@ -7,6 +7,8 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 # shellcheck source=plugins/herdr-graph-engineering/tests/_terminals.sh
 . "$HERE/_terminals.sh"
 
+emode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
 if [ -z "$E_TTY" ]; then
     echo "SKIP: script(1) gives no pseudo terminal here"
 else
@@ -16,6 +18,7 @@ else
     check "with no terminal it refuses" "only in its own pane" "$out"
     check_rc "no terminal: exit 6" 6 "$rc"
     check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
+    : >"$E_TMP/calls.log"
     eopen 1
     euntil eshows "Enter runs it, q declines"
     check "the screen shows the reason" "The test needs it" "$(cat "$E_TMP/scr")"
@@ -28,6 +31,9 @@ else
     check "set: the screen shows the new command" "sudo echo second" "$(cat "$E_TMP/scr")"
     sleep 1.5
     check_eq "set runs nothing" "" "$(cat "$E_TMP/did")"
+    ekey '\r'
+    sleep 1.5
+    check_eq "the first Enter after a typed text starts nothing, also after set" "" "$(cat "$E_TMP/did")"
     ekey '\r'
     euntil estate 1 failed
     check_eq "the exit code is kept" 4 "$(ef '.terminals[0].exit')"
@@ -61,6 +67,18 @@ else
     check_eq "a check later leaves the final state" "done" "$(ef '.terminals[0].state')"
     check_eq "done: one notification in all" 1 "$(enotes "Terminal done: First")"
 
+    echo "== terminals: the step has the file mode mask of the user =="
+    eadd "Modes" "umask >'$E_TMP/mask'; : >'$E_TMP/made'" >/dev/null
+    old="$(umask)"
+    umask 022
+    eopen 2
+    umask "$old"
+    ekey '\r'
+    euntil estate 2 "done"
+    check_eq "the mask of the user, not of the script" 0022 "$(cat "$E_TMP/mask")"
+    check_eq "a file of the step can be read by others" 644 "$(emode "$E_TMP/made")"
+    check_eq "the file of the terminals cannot" 600 "$(emode "$E_FILE")"
+    eend
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true

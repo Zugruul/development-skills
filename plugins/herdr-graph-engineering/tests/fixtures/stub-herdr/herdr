@@ -459,6 +459,7 @@ case "$cmd" in
         t="$(st | jq -c --arg t "${3:-}" '(.tabs // {})[$t] // empty')"
         [ -n "$t" ] || fail tab_not_found "tab ${3:-} not found"
         ok "$(jq -cn --argjson t "$t" '{type: "tab_info", tab: $t}')" ;;
+    "tab focus" | "pane focus") ok '{"type":"focused"}' ;;
     "tab close")
         # state.tab_close = "fail" refuses
         [ "$(st | jq -r '.tab_close // "ok"')" = ok ] || fail tab_close_failed "refused"

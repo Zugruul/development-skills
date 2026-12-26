@@ -29,10 +29,10 @@ E_FILE="$E_TMP/state/herdr-graph/terminals.json"
 : >"$E_TMP/did"
 : >"$E_TMP/calls.log"
 E_ENV=(env -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_PANE_ID -u HERDR_GRAPH_AUTO_ASK "PATH=$E_TMP/bin:$FIX/stub-herdr:$PATH" "HERDR_STUB_DIR=$E_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 NO_COLOR=1 TERM=xterm
-    HERDR_GRAPH_NO_SIGNAL=1 "XDG_STATE_HOME=$E_TMP/state" "XDG_CONFIG_HOME=$E_TMP/config")
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLAIM_WAIT=0 "XDG_STATE_HOME=$E_TMP/state" "XDG_CONFIG_HOME=$E_TMP/config")
 # ex SCRIPT ARGS: from the pane of the chat (E_PANE: another one). 7: the keys of the open terminal (eopen);
 # no other program may hold them open
-ex() { local s="$1"; shift; (cd "$E_REPO" && "${E_ENV[@]}" HERDR_PANE_ID="${E_PANE-w1:p1}" ${E_CLOCK:+"HERDR_GRAPH_CLOCK=$E_CLOCK"} bash "${E_PLUG:-$PLUGIN}/scripts/$s.sh" "$@" 2>&1 7>&-); }
+ex() { local s="$1"; shift; (cd "$E_REPO" && "${E_ENV[@]}" HERDR_PANE_ID="${E_PANE-w1:p1}" ${E_CLOCK:+"HERDR_GRAPH_CLOCK=$E_CLOCK"} ${E_CLAIM:+"HERDR_GRAPH_CLAIM_WAIT=$E_CLAIM"} bash "${E_PLUG:-$PLUGIN}/scripts/$s.sh" "$@" 2>&1 7>&-); }
 ef() { jq -r "$1" "$E_FILE" 2>/dev/null; }                                # a value of terminals.json
 eset() { jq -c "$1" "$E_FILE" >"$E_FILE.t" && mv "$E_FILE.t" "$E_FILE"; } # a fixture: the state the program writes
 estub() { jq -c "$1" "$E_TMP/state.json" >"$E_TMP/s" && mv "$E_TMP/s" "$E_TMP/state.json"; }
@@ -47,12 +47,13 @@ eadd() { local t="$1" c="$2"; shift 2; ex terminal add --title "$t" --why "The t
 if script -qec true /dev/null >/dev/null 2>&1 </dev/null; then E_TTY=linux
 elif script -q /dev/null true >/dev/null 2>&1 </dev/null; then E_TTY=bsd
 else E_TTY=""; fi
-# eopen ID: the program of terminal ID in a pseudo terminal; ekey TEXT types into it; its screen is $E_TMP/scr
+# eopen ID: the program of terminal ID in a pseudo terminal (E_SIZE: "rows R cols C"); ekey TEXT types into it; its screen is $E_TMP/scr
 eopen() {
     local cmd
     rm -f "${E_TMP:?}/in" "${E_TMP:?}/scr"
     mkfifo "$E_TMP/in"
     cmd="exec bash $(printf '%q' "$PLUGIN/scripts/terminal.sh") exec --id $1"
+    [ -z "${E_SIZE:-}" ] || cmd="stty $E_SIZE; $cmd"
     case "$E_TTY" in
         # through a pipe: the BSD script takes no named pipe as its input
         linux) (cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -qec "$cmd" /dev/null >"$E_TMP/scr" 2>&1) & ;;
