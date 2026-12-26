@@ -33,3 +33,5 @@ bash "../../scripts/session.sh" add --list needs --title "Sign in to the client"
 The panel shows `[focus]` left of `[start]` on the item; `f` or a click switches Herdr to that pane (its workspace and tab). A gone pane says so and does nothing else. A lane question or live ask of an agent that is blocked on a prompt gets that agent's pane by itself. `[focus]` only focuses: never approve the prompt or type into that pane yourself.
 
 **After a live ask or follow-up to a lane**, `brief.sh send` prints `NOTE: needs #ID "<title>" now waits for this lane` for each item linked to that lane. Check those items: if the new work makes one wrong (the merge must wait for the follow-up), remove it (`session.sh del --list needs --id <n>`) and add it again when the lane is ready.
+
+**Several steps, or several values.** For work on the pages of another site, or for more than one token, ID or secret, open a guided set-up: a screen below the chat with all steps, a field for each value and a check ([guided-setup.md](guided-setup.md)). The user never pastes a secret in the chat.

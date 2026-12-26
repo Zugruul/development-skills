@@ -30,6 +30,11 @@ check "check: an env file that Git does not ignore, with its line" "line 1: the 
 check "check: values in a repository" "in a repository" "$(gx setup check --file "$G_TMP/work/bad.yaml")"
 check_eq "check: it ran no check of the definition" "" "$(cat "$G_TMP/check.args" 2>/dev/null)"
 
+# the example of the reference page is a good definition, with an env file at a place that is there
+sed -n '/^```yaml$/,/^```$/p' "$PLUGIN/references/guided-setup.md" | sed "/^\`\`\`/d; s|^env_file:.*|env_file: $G_REPO/.env.production|" >"$G_TMP/work/page.yaml"
+awk '/^steps:/ { print; print "  - {name: Application, why: x, do: [{text: x}], field: {id: app_id, label: ID, secret: false, env: EXAMPLE_APP_ID}}"; next } { print }' "$G_TMP/work/page.yaml" >"$G_TMP/work/page2.yaml"
+check "check: the example of the reference page" "GOOD: example-chat, 2 steps" "$(gx setup check --file "$G_TMP/work/page2.yaml")"
+
 echo "== guided set-up: the trial =="
 out="$(gx setup trial --file "$G_DEF" --bad 3:2)"
 check_rc "trial: it goes to the end" 0 $?

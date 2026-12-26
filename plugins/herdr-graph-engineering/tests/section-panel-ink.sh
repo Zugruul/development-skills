@@ -97,6 +97,7 @@ EON
 
 check "plugin: the panel pane runs the launcher" 'command = ["bash", "scripts/panel-ink.sh"]' "$(cat "$PLUGIN/herdr-plugin.toml")"
 check "plugin: the Ink bundle is committed" "panel.mjs" "$(ls "$PLUGIN/panel/dist" 2>&1)"
+check "plugin: the bundle of the guided set-up is committed" "setup.mjs" "$(ls "$PLUGIN/panel/dist" 2>&1)"
 
 # panel-sources.sh: the lane folders of the repositories lane_repos finds (the Ink panel's discovery),
 # only those that have a lane folder; a scratch registry, the stub herdr, no live state
@@ -321,6 +322,7 @@ else
         ln -s "$PLUGIN/panel/node_modules" "$K_COPY/node_modules"
         (cd "$K_COPY" && npm run build >/dev/null 2>&1)
         check_rc "ink panel: npm run build gives the committed bundle byte for byte" 0 "$(cmp -s "$K_COPY/dist/panel.mjs" "$PLUGIN/panel/dist/panel.mjs"; echo $?)"
+        check_rc "guided set-up: npm run build gives the committed bundle byte for byte" 0 "$(cmp -s "$K_COPY/dist/setup.mjs" "$PLUGIN/panel/dist/setup.mjs"; echo $?)"
         # The data and cell split (phase GS): an esbuild of the data modules of module-kinds.txt alone,
         # with the mod platform, holds no cell module in its metafile
         {

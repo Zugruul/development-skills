@@ -46,6 +46,8 @@ The push types only into an input box that it can recognise by its `❯` or `›
 
 The Herdr panel is a Herdr pane. The same Node program runs it for all three clients. It reads lane files and never talks to a client. The hermetic tests cover it. No run with a real client was made, because no client takes part.
 
+**The guided set-up** ([guided-setup.md](../references/guided-setup.md)) is a Herdr pane with a Node program. It is the same for the three clients. Each client opens it with `setup.sh`, and its end wakes the orchestrator as each other event does. The guard that keeps agents out of the pane is in the `PreToolUse` hook of Claude Code and Codex, and in `tool.execute.before` of OpenCode. In Codex it runs only after you trust the hooks. Hermetic tests cover the screen in a pseudo terminal and the guard with the call of each client. It was **not run** with a real client: the set-up needs a person and a live Herdr.
+
 **The browser check** (`browser-validator`, [Browser check](lane-types.md#browser-check)) uses the browser tool of the client that its agent runs in:
 
 | Client | Browser tool |
@@ -82,6 +84,6 @@ The plugin targets OpenCode 1.x. The plugin API that the newer documentation of 
 - `bash` 3.2 or later (the macOS default; WSL on Windows).
 - `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh` for pull requests.
-- Node.js 20 or later for the [Herdr panel](panel.md).
+- Node.js 20 or later for the [Herdr panel](panel.md) and for the screen of a guided set-up. Without it, the orchestrator gives the steps in the chat.
 
 The scripts of the plugin use no Python. The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.

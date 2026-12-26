@@ -59,6 +59,8 @@ check_eq "the end: done" "done" "$(gj .state)"
 out="$(gx setup result --id example-chat)"
 check "the result: the names of the variables" "EXAMPLE_APP_ID, EXAMPLE_APP_SECRET, EXAMPLE_ROOM_ID" "$out"
 check "one event" "setup-done" "$(gx notify list --session graph)"
+gx notify ack --session graph --lane session --note "told the user" >/dev/null
+check "the event can be acknowledged" "told the user" "$(gx notify list --session graph)"
 
 echo "== no value where an agent or a log can see it =="
 for v in "$G_ID" 876543210987654321 "$G_SECRET" "$G_ROOM"; do
