@@ -86,6 +86,14 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 - The lock folders are `servers/` and `servers-check/`. A check never waits for a tick, and never writes over one.
 - To remove every server, delete `servers.json`.
 
+## The prepared terminals
+
+The commands that wait for your Enter ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
+
+- It holds the title, the reason, the folder, the command, the state and the exit code. It never holds output or typed text.
+- The lock folder is `terminals/`.
+- Close the terminals with `terminal.sh close` before you delete the file. A tab whose entry is gone starts nothing.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:

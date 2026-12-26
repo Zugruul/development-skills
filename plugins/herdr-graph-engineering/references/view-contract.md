@@ -155,6 +155,23 @@ The rules of what a front end shows:
 - **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
 - A front end checks again that a link is an http or https URL before it opens it.
 
+## terminals.json
+
+The prepared terminals: the TERMINALS section of the panel ([rules](prepared-terminals.md)). One file for the computer, beside `servers.json`. `scripts/terminal.sh` is the only writer. A missing file means no terminal. Schema: `terminalsFile`.
+
+A front end calls `terminal.sh close --id N` and `terminal.sh restage --id N`, and nothing else. Exit code 6 is a refusal with its reason. **It never types into the pane of a terminal**: only the user's Enter there starts the command.
+
+The rules of what a front end shows:
+
+- **One place at a time.** A `waiting` terminal is a NEEDS YOU item: the entry of the session list with the same number in its field `terminal`. When that item is gone (dismissed), the terminal shows under TERMINALS. Each other state shows under TERMINALS.
+- **The NEEDS YOU item** only shows its pane. It is not sent to an orchestrator, also not with "address all". It is never held back by a working lane.
+- **Close**: a `running` one needs a confirmation of the user, then `--yes`. The script refuses a close without `--yes` when the command started after the screen was drawn.
+- **Restage** is only for `failed` and `lost`, never for `declined`.
+- **The final state stays** until the entry is closed. An entry can have an empty `pane`: its lane closed before its result was handled.
+- With no terminal, the section is hidden.
+
+The Ink panel has all of this. The GUI front end does not exist yet: it adds the same section when it is made.
+
 ## view-epics.json and the epics
 
 An epic is one result that two or more lanes make; an initiative is the reason for several epics ([Epics](../README.md#epics)). Four kinds of data, each with its schema:

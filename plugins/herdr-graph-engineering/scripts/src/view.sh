@@ -1249,11 +1249,12 @@ view_build() {
     # lane is not settled: an agent of it works, or a node or gate runs (a human node, or an agent
     # blocked on the user, does not count). It is then not under NEEDS YOU: the lane's waiting_needs
     # names it, and its attention line says "waiting for the lane: <title>"; once the lane settles it
-    # is back under NEEDS YOU, with no new write
+    # is back under NEEDS YOU, with no new write. The item of a prepared terminal (terminal.sh) is never
+    # held: the lane can wait for exactly that Enter
     linked="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
         # the session name comes from yq itself (strenv): no jq a session file
-        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
+        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "" and (.terminal // 0) == 0) | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
     if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
 

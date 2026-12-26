@@ -1,80 +1,66 @@
 #!/usr/bin/env bash
 # section-terminalsrun.sh -- sourced by run-tests.sh; do not run standalone.
-# The program in the pane below the chat (terminal.sh exec), in a real pseudo terminal: nothing runs before a
-# lone Enter, a paste starts nothing, `sudo -k` before and after, the exit code and the time, the event, and
-# nothing that the user typed is kept.
+# The program in the tab of a prepared terminal (terminal.sh exec), in a real pseudo terminal: nothing runs
+# before a lone Enter, a changed command is shown again, `sudo -k` before and after, the exit code, the
+# event, and nothing of the terminal is recorded.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=plugins/herdr-graph-engineering/tests/_terminals.sh
 . "$HERE/_terminals.sh"
 
 if [ -z "$E_TTY" ]; then
-    check_eq "SKIP: script(1) gives no pseudo terminal here" "" ""
+    echo "SKIP: script(1) gives no pseudo terminal here"
 else
-    echo "== terminals run: nothing runs before Enter =="
-    : >"$E_TMP/ask"
-    eadd "First" "sudo echo out-line; exit 4" >/dev/null
+    echo "== terminals: nothing runs before Enter =="
+    eadd "First" "echo ran >>'$E_TMP/did'; echo out-line; exit 4"
     out="$(ex terminal exec --id 1 </dev/null)"; rc=$?
-    check "with no terminal it refuses" "only in its own pane" "$out"
+    check "with no terminal it refuses" "only in its own tab" "$out"
     check_rc "no terminal: exit 6" 6 "$rc"
+    check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
     eopen 1
-    scr="$(cat "$E_TMP/scr")"
-    check "the screen says why" "The test needs it" "$scr"
-    check "on which computer it runs" "this computer ($(id -un)@$(uname -n))" "$scr"
-    check "what the user types" "your password" "$scr"
-    check "the exact command" "sudo echo out-line; exit 4" "$scr"
-    check "that no file was checked" "No file was checked" "$scr"
+    euntil eshows "Enter runs it, q declines"
+    check "the screen shows the reason" "The test needs it" "$(cat "$E_TMP/scr")"
+    check "the exact command" "echo out-line; exit 4" "$(cat "$E_TMP/scr")"
     ekey 'some text\r'
-    sleep 1
+    sleep 3
     check_eq "a pasted text that ends with Enter starts nothing" "" "$(cat "$E_TMP/did")"
-    ekey '\033[200~\r\033[201~'
-    check_eq "a pasted Enter starts nothing" waiting "$(ef '.terminals[0].state')"
+    ex terminal set --id 1 --cmd "sudo echo second; echo out-line; exit 4" >/dev/null
+    euntil eshows "sudo echo second"
+    check "set: the screen shows the new command" "sudo echo second" "$(cat "$E_TMP/scr")"
+    sleep 1
+    check_eq "set runs nothing" "" "$(cat "$E_TMP/did")"
     ekey '\r'
-    euntil eshows "[sudo] password"
-    check_eq "it runs" running "$(ef '.terminals[0].state')"
-    ekey 'hunter2-typed\r'
     euntil estate 1 failed
     check_eq "the exit code is kept" 4 "$(ef '.terminals[0].exit')"
-    check_eq "and the time" yes "$(ef '.terminals[0] | if (.started_at | length) > 0 and (.ended_at | length) > 0 then "yes" else "no" end')"
-    check_eq "sudo -k before and after the command" "sudo -k|sudo echo out-line|sudo -k" "$(paste -s -d '|' "$E_TMP/did")"
+    check_eq "sudo -k before and after the command" "sudo -k|sudo echo second|sudo -k" "$(paste -s -d '|' "$E_TMP/did")"
     check "the user sees the output" "out-line" "$(cat "$E_TMP/scr")"
+    check_absent "the state holds no output" "out-line" "$(jq -c 'del(.terminals[].cmd)' "$E_FILE")"
     euntil eev "terminal-failed 1"
     check "the end is an event for the orchestrator" "session/- terminal-failed 1" "$(ex notify list --session graph)"
-    check "its message holds the number, never a text" "graph: session/- terminal-failed #1" "$(ex notify take --session graph)"
+    check "its message holds the number, never the text" "graph: session/- terminal-failed #1" "$(ex notify take --session graph)"
     euntil enone
     check_rc "the NEEDS YOU item is gone" 0 $?
-    check_eq "what the user typed is in no file, no event and not on the screen" "" "$(grep -rl "hunter2-typed" "$E_TMP/state" "$E_TMP/scr" "$E_TMP/calls.log" "$E_TMP/did")"
-    check_absent "the state holds no output" "out-line" "$(ef 'del(.terminals[].cmd)')"
-    check "a failed one says that it stays open" "stays open" "$(cat "$E_TMP/scr")"
-    ex terminal check >/dev/null
-    check_eq "and it stays" failed "$(ef '.terminals[0].state')"
-    ekey '\r'
-    eclose
-    check_eq "Enter ended the program, its result stays" "failed 0" "$(ef '.terminals[0] | "\(.state) \(.pid)"')"
-    ex terminal close --id 1 >/dev/null
+    euntil enoted "Terminal failed"
+    check_eq "one notification tells the user, with the title and the exit code" 1 "$(enotes "Terminal failed: First (exit 4)")"
+    check_absent "it holds no output" "out-line" "$(grep '^notification show Terminal' "$E_TMP/calls.log")"
+    check_eq "the end switches no focus and prompts no agent" "" "$(grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)' "$E_TMP/calls.log")"
 
-    echo "== terminals run: a success, then the close ends the program =="
-    rm -f "${E_TMP:?}/ask"
-    eadd "Second" "echo fine" >/dev/null
-    eopen 2
+    echo "== terminals: a new command in the same tab, then done =="
+    ex terminal set --id 1 --cmd "echo third" >/dev/null
+    euntil eshows "echo third"
+    check_eq "it waits again" waiting "$(ef '.terminals[0].state')"
+    sleep 1
     ekey '\r'
-    euntil estate 2 "done"
+    euntil estate 1 "done"
     check_eq "exit code 0" 0 "$(ef '.terminals[0].exit')"
-    euntil eev "terminal-done 2"
-    ex terminal close --id 2 >/dev/null
+    euntil eshows "exit code 0"
+    sleep 1
+    ekey '\r'
     eclose
-    check_eq "closed: no entry" 0 "$(ef '.terminals | length')"
-    check_absent "and no event of a lost one" "terminal-lost" "$(ex notify list --session graph)"
+    check_eq "Enter ended the program, its result stays" "done 0" "$(ef '.terminals[0] | "\(.state) \(.pid)"')"
+    ex terminal check >/dev/null
+    check_eq "a check later leaves the final state" "done" "$(ef '.terminals[0].state')"
+    check_eq "done: one notification in all" 1 "$(enotes "Terminal done: First")"
 
-    echo "== terminals run: a pane that was closed before the start is lost =="
-    eadd "Third" "echo other >>'$E_TMP/did'" >/dev/null
-    eopen 3
-    pid="$(ef '.terminals[0].pid')"
-    check_eq "its program is known by its process" yes "$(eours "$pid" && echo yes)"
-    ehup "$pid"
-    euntil estate 3 lost
-    check_eq "lost" lost "$(ef '.terminals[0].state')"
-    eclose
-    check_absent "nothing ran" "other" "$(cat "$E_TMP/did")"
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true

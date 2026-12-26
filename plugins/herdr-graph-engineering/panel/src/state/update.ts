@@ -32,7 +32,9 @@ import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove,
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, Server, StandupSummary} from '../model/types.js';
 import {serverRowId} from '../model/servers.js';
+import {terminalRowId} from '../model/terminals.js';
 import {serverUpdate} from './servers.js';
+import {terminalUpdate} from './terminals.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
@@ -192,6 +194,10 @@ export type Effect =
   | {readonly type: 'serverTick'; readonly server: Server; readonly item: number; readonly text: string; readonly on: boolean}
   /** [confirm deletion?] of a server: servers.sh del. */
   | {readonly type: 'serverDelete'; readonly server: Server}
+  /** x or [close] of a prepared terminal: terminal.sh close; running: the user confirmed that its command stops (--yes). */
+  | {readonly type: 'terminalClose'; readonly id: number; readonly title: string; readonly running: boolean}
+  /** s or [restage] of a failed or lost one: terminal.sh restage; the command waits for Enter again. */
+  | {readonly type: 'terminalRestage'; readonly id: number; readonly title: string}
   /** y or [copy] of a server's link: to the clipboard; what: its label. */
   | {readonly type: 'copyText'; readonly text: string; readonly what: string}
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
@@ -490,6 +496,8 @@ export function effectTarget(e: Effect): string {
     case 'alertFix': return e.key;
     case 'serverTick': return `${serverRowId(e.server)}${ID_SEP}tick${e.item}`;
     case 'serverDelete': return `${serverRowId(e.server)}${ID_SEP}del`;
+    case 'terminalClose': return `${terminalRowId(e)}${ID_SEP}close`;
+    case 'terminalRestage': return `${terminalRowId(e)}${ID_SEP}restage`;
     case 'copyText': return 'copy';
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
@@ -725,6 +733,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
+    // a prepared terminal: the user acts in its tab, no orchestrator can
+    if (n.terminal !== undefined) return n.pane ? [state, focusPaneOf(n.pane)] : [{...state, message: 'no pane for this item'}, null];
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
@@ -752,8 +762,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
   };
   for (const n of ctx.needs ?? []) {
-    // a panel alert is information for the user: no orchestrator addresses it
-    if (n.prompts.length || n.group || n.alert) continue;
+    // a panel alert is information for the user, and a prepared terminal waits for the user's own Enter: no orchestrator addresses them
+    if (n.prompts.length || n.group || n.alert || n.terminal !== undefined) continue;
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? n.session);
@@ -1074,6 +1084,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const sv = serverUpdate(state, intent, row, ctx);
     if (sv) return sv;
   }
+  if (row?.kind === 'terminal') {
+    const tm = terminalUpdate(state, intent, row);
+    if (tm) return tm;
+  }
   if (intent.type === 'server') return [state, null];
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   // w on a panel alert's title, or on the folded NEEDS YOU header that holds it: its [why]
@@ -1194,6 +1208,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
           // a grouped need folds or unfolds; its lines carry their own [send]
           if (row.fold) return [{...state, flipped: withFlip(state.flipped, row.fold.key), cursorId: row.id}, null];
           const {session, id} = row.dismiss;
+          if (ctx.needs?.some((n) => n.session === session && n.id === id && n.terminal !== undefined)) return startOf(state, row, lane, ctx);
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
           return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
         }

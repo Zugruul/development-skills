@@ -19,7 +19,7 @@ export const SERVER_LIST_HINT = 'Enter shows the detail';
 
 const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
 /** `left`, then `right` at the end of the row; the left part must fit before it. */
-const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
+export const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
 
 /** "SERVERS (8)      5 up · 1 down · 2 unknown". */
 export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number): Line {

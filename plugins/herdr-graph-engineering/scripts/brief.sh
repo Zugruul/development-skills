@@ -118,7 +118,7 @@ held_note() {
     ( . "$HERE/src/common.sh" >/dev/null 2>&1 || exit 0
       for sf in "$(session_dir)"/*.yaml; do
           [ -f "$sf" ] || continue
-          read_json "$sf" 2>/dev/null | jq -r '(.needs // [])[] | select((.lane // "") != "" and (.repo // "") != "")
+          read_json "$sf" 2>/dev/null | jq -r '(.needs // [])[] | select((.lane // "") != "" and (.repo // "") != "" and .terminal == null)
               | [(.id | tostring), .lane, .repo, (if (.title // "") != "" then .title else (.text // "" | split("\n") | .[0]) end)] | join("\u001f")' 2>/dev/null
       done | while IFS=$'\037' read -r nid nlane nrepo ntitle; do
           lf="$(lane_file "$nrepo" "$nlane" 2>/dev/null)" && [ -f "$lf" ] || continue

@@ -599,6 +599,47 @@
       }
     },
     "epicState": {"description": "What the user decided. An initiative is open or closed.", "enum": ["open", "parked", "closed"]},
+    "terminalsFile": {
+      "description": "<state>/herdr-graph/terminals.json: the prepared terminals (TERMINALS), each one command that waits for the user's Enter in its own tab. Writer: terminal.sh, the only one.",
+      "type": "object",
+      "required": ["v", "next_id", "terminals"],
+      "properties": {
+        "v": {"const": 1},
+        "next_id": {"description": "The id of the next terminal: an id is never used again.", "type": "integer"},
+        "terminals": {"type": "array", "items": {"$ref": "#/$defs/terminal"}}
+      }
+    },
+    "terminal": {
+      "description": "One prepared terminal. It never holds output of the command or typed text. A closed one has no entry.",
+      "type": "object",
+      "required": ["id", "title", "why", "cwd", "cmd", "rev", "watch", "repo", "lane", "node", "agent", "session", "workspace", "pane", "tab", "state", "exit", "created_at", "staged_at", "started_at", "ended_at"],
+      "properties": {
+        "id": {"type": "integer"},
+        "title": {"type": "string"},
+        "why": {"description": "Why only the user can start it.", "type": "string"},
+        "cwd": {"type": "string"},
+        "cmd": {"description": "The exact command, as its tab shows it.", "type": "string"},
+        "rev": {"description": "Goes up when the command is staged again.", "type": "integer"},
+        "watch": {"description": "The files that the command runs: a change before Enter is shown first.", "type": "array", "items": {"type": "string"}},
+        "repo": {"type": "string"},
+        "lane": {"description": "Its lane, or empty.", "type": "string"},
+        "node": {"description": "The node that waits for it, or empty.", "type": "string"},
+        "agent": {"type": "string"},
+        "session": {"description": "The session whose orchestrator gets the event of its end.", "type": "string"},
+        "workspace": {"type": "string"},
+        "pane": {"description": "The pane of its tab: a front end shows it, and never types into it.", "type": "string"},
+        "tab": {"type": "string"},
+        "entry": {"description": "For terminal.sh only.", "type": "string"},
+        "pid": {"description": "For terminal.sh only: the program in the tab, 0 when there is none.", "type": "integer"},
+        "ident": {"description": "For terminal.sh only.", "type": "string"},
+        "state": {"description": "waiting: for the user's Enter. lost: its program is gone, and no exit code is known.", "enum": ["waiting", "running", "done", "failed", "declined", "lost"]},
+        "exit": {"description": "The exit code of the command, or null.", "type": ["integer", "null"]},
+        "created_at": {"type": "string"},
+        "staged_at": {"type": "string"},
+        "started_at": {"description": "Empty until Enter.", "type": "string"},
+        "ended_at": {"type": "string"}
+      }
+    },
     "serversFile": {
       "description": "<state>/herdr-graph/servers.json: the servers that the user can test (SERVERS). Writer: servers.sh, the only one.",
       "type": "object",

@@ -134,7 +134,7 @@
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
 #   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
-#                                         [--lane L --repo R] [--pane P]
+#                                         [--lane L --repo R] [--pane P] [--terminal N]
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
@@ -148,6 +148,8 @@
 #                                         --lane L --repo R: the item is about that lane (a merge, a review):
 #                                         while the lane works it waits under the lane, not under NEEDS YOU
 #                                         (src/view.sh WAITING_NEEDS_JQ)
+#                                         --terminal N (terminal.sh only): the item of a prepared terminal: it
+#                                         never waits under its lane, and it is never an ask-need event
 #                                         --pane P: the pane the user must act in (a blocked permission
 #                                         prompt, a startup dialog): the panel shows [focus] (key f), which
 #                                         switches Herdr to that pane and types nothing
@@ -190,7 +192,7 @@ epoch_guard
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -218,6 +220,7 @@ while [ $# -gt 0 ]; do
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --pane) need_value "$1" $#; pane="$2"; shift 2 ;;
+        --terminal) need_value "$1" $#; terminal="$2"; shift 2 ;;
         --json) as_json=1; shift ;;
         --tiers) need_value "$1" $#; tiers="$2"; shift 2 ;;
         --cleanup) cleanup=true; shift ;;
@@ -293,6 +296,8 @@ add)
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$pane" ] || die "--pane is only for --list needs" 2
     case "$pane" in -* | *[[:cntrl:]]* | *[[:space:]]*) die "--pane must be one pane id, as herdr names it (w1:p2)" 2 ;; esac
+    [ "$list" = needs ] || [ -z "$terminal" ] || die "--terminal is only for --list needs" 2
+    case "$terminal" in *[!0-9]*) die "--terminal must be the number of a prepared terminal (terminal.sh list)" 2 ;; esac
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"} ${nfiles[@]+"${nfiles[@]}"}
     # the files the need is about (src/files.sh), as a lane's question keeps them
     fj='[]'
@@ -312,20 +317,21 @@ add)
                         + (if ($fj | length) > 0 then {files: $fj} else {} end)
                         + (if $ti != "" then {title: $ti} else {} end)
                         + (if $g == 1 then {group: true} else {} end)
-                        + (if $pn != "" then {pane: $pn} else {} end)]' \
+                        + (if $pn != "" then {pane: $pn} else {} end)
+                        + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)]' \
         --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
-        --arg ti "$title" --arg pn "$pane" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
+        --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list
-    [ -n "$id" ] || [ -n "$lane" ] || usage "session.sh del --list LIST (--id N | --lane L)"
+    [ -n "$id" ] || [ -n "$lane" ] || [ -n "$terminal" ] || usage "session.sh del --list LIST (--id N | --lane L | --terminal N)"
     [ -f "$file" ] || die "NO SESSION $session ($file)" 6
     case "$id" in '' | *[!0-9]*) [ -z "$id" ] || die "--id must be a number" 2 ;; esac
-    hit="$(jq -r --arg l "$list" --arg id "$id" --arg lane "$lane" \
-        '[.[$l] // [] | .[] | select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane))] | length' <<<"$(read_json "$file")")"
-    [ "${hit:-0}" -gt 0 ] || die "NO ITEM in $list${id:+ with id $id}${lane:+ for lane $lane}" 6
-    update '.[$l] |= map(select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) | not))' \
-        --arg l "$list" --arg id "$id" --arg lane "$lane"
+    hit="$(jq -r --arg l "$list" --arg id "$id" --arg lane "$lane" --arg tm "$terminal" \
+        '[.[$l] // [] | .[] | select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) or ($tm != "" and (.terminal | tostring) == $tm))] | length' <<<"$(read_json "$file")")"
+    [ "${hit:-0}" -gt 0 ] || die "NO ITEM in $list${id:+ with id $id}${lane:+ for lane $lane}${terminal:+ for terminal $terminal}" 6
+    update '.[$l] |= map(select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) or ($tm != "" and (.terminal | tostring) == $tm) | not))' \
+        --arg l "$list" --arg id "$id" --arg lane "$lane" --arg tm "$terminal"
     printf 'DELETED %s %s\n' "$list" "$hit" ;;
 idea)
     # the user's own notes: ideas not yet a lane, each a name with its entries (the note skill)

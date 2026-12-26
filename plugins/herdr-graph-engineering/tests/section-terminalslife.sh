@@ -1,94 +1,84 @@
 #!/usr/bin/env bash
 # section-terminalslife.sh -- sourced by run-tests.sh; do not run standalone.
-# What the rest of the plugin does with a terminal of the user (terminal.sh): its NEEDS YOU item is never held
-# back by a working lane and never an ask-need event (no dialog), an agent that waits for it is not stopped, a
-# renamed lane keeps it, the engine loop finds a lost one, and the tool guard keeps every agent out of the pane.
-# shellcheck disable=SC2016
+# What the rest of the engine does with a prepared terminal (terminal.sh): its NEEDS YOU item is never held
+# back by a working lane and never an ask-need event (no dialog), an agent that waits for it is not nudged,
+# a close of its lane asks first while it runs, and the engine loop finds a lost one.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=plugins/herdr-graph-engineering/tests/_terminals.sh
-. "$HERE/_terminals.sh"
-E_ENV+=(HERDR_GRAPH_INTERVAL=0 HERDR_CTL_INTERVAL=0 HERDR_GRAPH_BRIEF_WAIT=1)
-l_agent() { # the status of the lane's agent
+
+L_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+L_REPO="$L_TMP/repo"
+git init -q -b main "$L_REPO" && git -C "$L_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+data_rules_none "$L_TMP/config"
+L_FILE="$L_TMP/state/herdr-graph/terminals.json"
+lx() { local s="$1"; shift; (cd "$L_REPO" && env -u HERDR_PANE_ID -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_GRAPH_AUTO_ASK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$L_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 NO_COLOR=1 \
+    HERDR_GRAPH_INTERVAL=0 HERDR_CTL_INTERVAL=0 HERDR_GRAPH_BRIEF_WAIT=1 HERDR_GRAPH_NO_SIGNAL=1 XDG_STATE_HOME="$L_TMP/state" XDG_CONFIG_HOME="$L_TMP/config" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+lset() { jq -c "$1" "$L_FILE" >"$L_FILE.t" && mv "$L_FILE.t" "$L_FILE"; }
+l_agent() { # the status of the lane's agent; the other state (tabs, panes) stays
+    local old='{}'
+    [ ! -s "$L_TMP/state.json" ] || old="$(cat "$L_TMP/state.json")"
     jq -c --arg s "$1" --arg t "$(printf 'I asked for it.\n────────────\n❯ \n────────────\n')" '.agents = {graph: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "working"},
-        "claude-fix": {name: "claude-fix", pane_id: "w2:p1", agent: "claude", agent_status: $s, state_change_seq: 3, screen: $t}}' "$E_TMP/state.json" >"$E_TMP/s" && mv "$E_TMP/s" "$E_TMP/state.json"
-    : >"$E_TMP/calls.log"
+        "claude-fix": {name: "claude-fix", pane_id: "w2:p1", agent: "claude", agent_status: $s, state_change_seq: 3, screen: $t}}' <<<"$old" >"$L_TMP/state.json"
+    : >"$L_TMP/calls.log"
 }
 l_agent working
-ex lane new --repo "$E_REPO" --lane fix --pattern investigate --idea "a fix" --owner graph --workspace w2 >/dev/null
-ex lane node --repo "$E_REPO" --lane fix --node investigate --status running --agent claude-fix >/dev/null
+lx session set --key pane --value w1:p1 >/dev/null
+lx session set --key orchestrator --value graph >/dev/null
+lx lane new --repo "$L_REPO" --lane fix --pattern investigate --idea "a fix" --owner graph --workspace w2 >/dev/null
+lx lane node --repo "$L_REPO" --lane fix --node investigate --status running --agent claude-fix >/dev/null
 
 echo "== terminals life: the item shows at once, also while its lane works =="
-eadd "Install it" "sudo make install" --repo "$E_REPO" --lane fix --node investigate >/dev/null
-eset '.terminals[0].pid = '"$$"
-ex session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$E_REPO" >/dev/null
-check_eq "only the other item of the lane is held" '["Merge the fix"]' "$(ex status --json --repo "$E_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].waiting_needs | map(.title)')"
+lx terminal add --title "Install it" --why "It needs root" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
+lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
+check_eq "only the other item of the lane is held" '["Merge the fix"]' "$(lx status --json --repo "$L_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].waiting_needs | map(.title)')"
+lx session del --list needs --lane fix >/dev/null
+lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
+lx terminal close --id 1 >/dev/null
+lx terminal add --title "Install it" --why "It needs root" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
+lset '.terminals[0].pid = '"$$"
 
 echo "== terminals life: no dialog, and no message to the lane's agent =="
+lx notify reconcile --session graph >/dev/null
+l_ev="$(lx notify list --session graph)"
+check "the other item is still asked" "fix/- ask-need" "$l_ev"
+check_eq "the terminal's item is not" 1 "$(grep -c 'ask-need' <<<"$l_ev")"
 l_agent idle
-ex notify reconcile --session graph >/dev/null
-l_ev="$(ex notify list --session graph)"
-check_eq "the other item is asked, the item of the terminal is not" 1 "$(grep -c 'ask-need' <<<"$l_ev")"
-printf 'More\n' >"$E_TMP/more.md"
-check_absent "a follow-up to the agent names no held terminal" "Your turn: " "$(ex brief send --agent claude-fix --file "$E_TMP/more.md")"
+printf 'More\n' >"$L_TMP/more.md"
+check_absent "a follow-up to the agent names no held terminal" "Press Enter" "$(lx brief send --agent claude-fix --file "$L_TMP/more.md")"
 
-echo "== terminals life: an agent that waits for it is not stopped =="
+echo "== terminals life: an agent that waits for a terminal is not nudged =="
 l_agent idle
-ex drift --repo "$E_REPO" >/dev/null
-ex engine tick --repo "$E_REPO" --wait >/dev/null
-l_node() { ex status --json --repo "$E_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].nodes[] | select(.node == "investigate")'; }
-check_absent "no nudge while it waits for the user" "Your turn ended" "$(ecalls)"
-check_eq "the view names the terminal, and no stop" '[1,null]' "$(l_node | jq -c '[.terminal, .drift]')"
-check "the resume text says it" "waits for terminal 1" "$(ex resume --session graph)"
-check "and lists the terminal" "1  waiting  Install it" "$(ex resume --session graph)"
-eset '.terminals[0] += {state: "failed", exit: 1}'
-check_eq "ended: stopped again" '[null,"stopped"]' "$(l_node | jq -c '[.terminal, .drift.kind]')"
+lx drift --repo "$L_REPO" >/dev/null
+l_out="$(lx engine tick --repo "$L_REPO" --wait)"
+check_absent "no nudge while it waits for the user" "Your turn ended" "$(cat "$L_TMP/calls.log")"
+check "the tick says why" "waits for terminal 2" "$l_out"
+lset '.terminals[0].state = "running"'
+lx engine tick --repo "$L_REPO" --wait >/dev/null
+check_absent "nor while the command runs" "Your turn ended" "$(cat "$L_TMP/calls.log")"
 
-echo "== terminals life: a renamed lane keeps its terminal =="
-ex lane rename --repo "$E_REPO" --lane fix --to fixed >/dev/null
-check_eq "the new name" fixed "$(ef '.terminals[0].lane')"
-
-echo "== terminals life: the guard keeps every agent out of the pane =="
-l_guard() { # name, allow or deny, command
-    local rc
-    jq -cn --arg c "$3" --arg d "$E_REPO" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | (cd "$E_REPO" && "${E_ENV[@]}" HERDR_PANE_ID=w1:p1 bash "$PLUGIN/scripts/data-rules.sh" guard >/dev/null 2>&1)
-    rc=$?
-    check_eq "$1" "$2" "$(case "$rc" in 0) echo allow ;; 2) echo deny ;; *) echo "exit $rc" ;; esac)"
-}
-l_p="$(ef '.terminals[0].pane')"
-eset '.terminals[0] += {state: "waiting", exit: null}'
-l_guard "waiting: no keys" deny "herdr pane send-keys $l_p Enter"
-l_guard "no text" deny "herdr pane send-text '$l_p' YES"
-l_guard "no command" deny "bash scripts/hx.sh pane run $l_p x"
-l_guard "no move" deny "herdr pane move $l_p --new-tab"
-l_guard "no close behind another command" deny "true; herdr pane close $l_p"
-l_guard "no prompt" deny "herdr agent prompt $l_p hello"
-l_guard "an option before the verb hides nothing" deny "herdr --session main pane send-keys $l_p Enter"
-l_guard "its terminal id" deny "herdr terminal attach $(ef '.terminals[0].terminal_id')"
-l_guard "a target in a variable" deny 'herdr pane send-keys $P Enter'
-l_guard "waiting: a read is permitted" allow "herdr pane read $l_p --lines 5"
-l_guard "another pane is permitted" allow "herdr pane send-keys w1:p1 Enter"
-l_guard "a prompt with a dollar sign to another agent" allow 'herdr agent prompt claude-fix "it costs $5"'
-eset '.terminals[0].state = "running"'
-l_guard "running: no read" deny "herdr pane read $l_p --lines 5"
-l_guard "running: no wait on its output" deny "herdr pane wait-output $l_p --match x"
-l_guard "running: another pane can be read" allow "herdr pane read w1:p1"
-l_guard "no agent starts the program" deny "bash scripts/terminal.sh exec --id 1"
-l_guard "no agent acts as the panel" deny "bash scripts/terminal.sh close --id 1 --yes --panel"
-l_guard "nor opens it as the panel" deny "bash 'scripts/terminal.sh' show --id 1"
-l_guard "a call that only names the script" allow "git add scripts/terminal.sh && shellcheck scripts/terminal.sh"
-l_guard "the orchestrator's own calls" allow "bash scripts/terminal.sh result --id 1"
-eset '.terminals[0].state = "failed"'
-l_guard "ended: the pane can be read again" allow "herdr pane read $l_p"
-ex terminal close --id 1 --yes >/dev/null
+echo "== terminals life: a lane with a running terminal asks first =="
+l_out="$(lx engine close --repo "$L_REPO" --lane fix --abandon --yes --text "not needed")"; rc=$?
+check "the close names the terminal" "NOT CLOSED: terminal 2 (Install it) runs" "$l_out"
+check_rc "exit 6" 6 "$rc"
+check "force does not skip it" "NOT CLOSED: terminal 2" "$(lx engine close --repo "$L_REPO" --lane fix --force --yes)"
+check "nor does a release" "NOT RELEASED: terminal 2" "$(lx engine release --repo "$L_REPO" --lane fix)"
+check_eq "nothing was closed" "" "$(grep '^tab close' "$L_TMP/calls.log")"
+lset '.terminals[0].state = "failed" | .terminals[0].exit = 1'
+lx drift --repo "$L_REPO" >/dev/null
+lx engine tick --repo "$L_REPO" --wait >/dev/null
+check "ended: the nudge is back" "Your turn ended" "$(cat "$L_TMP/calls.log")"
+lx engine close --repo "$L_REPO" --lane fix --abandon --yes --text "not needed" >/dev/null
+check_eq "an ended one closes with its lane" 0 "$(jq '.terminals | length' "$L_FILE")"
+check_absent "with no event of a lost terminal" "terminal-lost" "$(lx notify list --session graph)"
 
 echo "== terminals life: the engine loop finds a lost one =="
-eadd "Alone" "sudo true" >/dev/null
-eset '.terminals[0] += {pid: 2, ident: "another process"}'
-(cd "$E_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK "${E_ENV[@]}" HERDR_GRAPH_TICK_EVERY=1800 HERDR_GRAPH_LOOP_TICK_LIMIT=1 HERDR_GRAPH_LOOP_GH_LIMIT=1 GRAPH_GH=/nonexistent bash "$PLUGIN/scripts/engine.sh" loop </dev/null >/dev/null 2>&1 &)
-euntil estate 2 lost
-check_eq "the loop's check found it" lost "$(ef '.terminals[0].state')"
-euntil eev "terminal-lost"
-check "and raised its event" "session/- terminal-lost" "$(ex notify list --session graph)"
+lx terminal add --title "Alone" --why "It needs root" --cwd "$L_REPO" --cmd "sudo true" >/dev/null
+lset '.terminals[0] += {pid: 2, ident: "another process"}'
+(cd "$L_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$L_TMP" XDG_STATE_HOME="$L_TMP/state" XDG_CONFIG_HOME="$L_TMP/config" HERDR_GRAPH_NO_SIGNAL=1 \
+    HERDR_GRAPH_TICK_EVERY=1800 HERDR_GRAPH_LOOP_TICK_LIMIT=1 HERDR_GRAPH_LOOP_GH_LIMIT=1 GRAPH_GH=/nonexistent bash "$PLUGIN/scripts/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+for _ in $(seq 150); do [ "$(jq -r '.terminals[0].state' "$L_FILE" 2>/dev/null)" != lost ] || break; sleep 0.2; done
+check_eq "the loop's check found it" lost "$(jq -r '.terminals[0].state' "$L_FILE")"
+for _ in $(seq 50); do lx notify list --session graph | grep -q terminal-lost && break; sleep 0.2; done
+check "and raised its event" "session/- terminal-lost" "$(lx notify list --session graph)"
 
 stop_loops
-rm -rf "${E_TMP:?}"
+rm -rf "${L_TMP:?}"

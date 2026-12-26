@@ -5,7 +5,7 @@ import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
 import {refKey, type RequestRef} from './requests.js';
 import type {ServerState} from './servers.js';
-import type {AlertRef, Lane, RepoFacts, Section, Server} from './types.js';
+import type {AlertRef, Lane, RepoFacts, Section, Server, Terminal, TerminalState} from './types.js';
 import type {Intent} from '../state/intent.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
@@ -76,6 +76,10 @@ export type Row =
   /** The column titles under the MONITORING or INGESTION header (model/monitor-cells.ts monitorHead,
    * model/ingest-cells.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
+  /** The TERMINALS header, before SERVERS: how many prepared terminals have each state. */
+  | {readonly kind: 'terminalshead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<TerminalState, number>>}
+  /** One prepared terminal with its state, [close] and [restage]. */
+  | {readonly kind: 'terminal'; readonly id: string; readonly terminal: Terminal}
   /** The SERVERS header, before NOTES: how many servers have each state. */
   | {readonly kind: 'servershead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<ServerState['state'], number>>}
   /** SERVERS with no server: how to add one. */
@@ -103,7 +107,7 @@ export function isFoldedNeeds(r: Row | undefined): boolean {
 
 /** Whether a row is a place the cursor can stop on (the folded NEEDS YOU header too: Space unfolds it). */
 export function isSelectable(r: Row): boolean {
-  return isFoldedNeeds(r) || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return isFoldedNeeds(r) || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'terminal' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */

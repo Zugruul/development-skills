@@ -137,19 +137,20 @@ An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind
 
 ## When you need the user yourself
 
-For what only the user can do (`/reload-plugins`, a restart, a decision), **record it as well as saying it** (`session.sh add --list needs`, `--lane L --repo R` if about a lane), TL;DR first; remove it once done. After a live ask to a lane, read its `NOTE:` lines. Rules: [orchestrator-needs](../../references/orchestrator-needs.md).
+For what only the user can do, **record it as well as saying it** (`session.sh add --list needs`, `--lane L --repo R` if about a lane), TL;DR first; remove it once done. After a live ask to a lane, read its `NOTE:` lines. Rules: [orchestrator-needs](../../references/orchestrator-needs.md).
 
 ## Keep state outside the chat
 
-This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and the lane files do not show:
+This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and lane files do not show:
 
 | Fact | Write it with |
 | --- | --- |
-| Something **only the user** can do: a slash command (`/reload-plugins`, `/compact`), a restart, a session decision | `session.sh add --list needs --title "<a few words>" --text "<what, and why>" [--prompt "<exact text>"]... [--pane P]`; `--pane P` for an item the user acts on in a pane (orchestrator-needs.md) |
+| Something **only the user** can do: a slash command (`/reload-plugins`, `/compact`), a restart, a decision | `session.sh add --list needs --title "<a few words>" --text "<what, and why>" [--prompt "<exact text>"]... [--pane P]`; `--pane P` for an item the user acts on in a pane (orchestrator-needs.md) |
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode "Allow always") | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running.md`, "Queued lanes") |
 | A server to test | `servers.sh add` |
+| `sudo` for the user, only if strictly necessary | `../../references/prepared-terminals.md` |
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
@@ -157,7 +158,7 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`../../references/view-contract.md`, lane PRs) |
 | A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill; also `standup title` at lane start) |
 
-Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key (the scripts refuse one): write where it lives (a variable's name, a file path).
+Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: write where it lives (a variable, a file).
 
 ## Rules
 
