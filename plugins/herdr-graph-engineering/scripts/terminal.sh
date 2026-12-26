@@ -418,7 +418,7 @@ draw() {
         elif [ -n "$SHOWN_SUMS" ]; then printf '  It uses this file: %s\n\n' "$(jq -r '.watch | join(", ")' <<<"$E")"
         else printf '  Files that this command uses were not checked.\n\n'; fi
     fi
-    [ -z "$NOTE" ] || { note "$NOTE"; echo; }
+    [ -z "$NOTE" ] || printf '  %s\n\n' "$NOTE"
     NOTE=""
     prompt
     printf '\033[?2004h'
