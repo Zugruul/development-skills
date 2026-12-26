@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# section-blockeditem.sh -- sourced by run-tests.sh; do not run standalone.
+# An agent whose turn ended after a refused action is a NEEDS YOU item (view.json blocks): no nudge, no
+# "prompt it to finish", one event for each refusal, gone at the next turn; a plain stop is as before.
+# shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+# shellcheck source=_blockeditem.sh
+. "$PLUGIN/tests/_blockeditem.sh"
+
+echo "== blockeditem: the turn ended after a refusal: an item, no nudge =="
+blane r1
+B_F="$B_DIR/claims/r1/impl.refused.json"
+bhook denied "$B_DENY" >/dev/null
+bview
+check_eq "no item while the agent works on" "0" "$(bv r1 '(.blocks // []) | length')"
+bhook stop "$B_STOP" >/dev/null
+bagent "$B_AG" idle
+: >"$B_TMP/calls.log"
+btick r1
+check_eq "one item: node, kind, action, count" "impl refused Run a command: git push origin HEAD 1 true" "$(bv r1 '.blocks[] | "\(.node) \(.kind) \(.action) \(.count) \(.judged)"')"
+check_eq "it names the agent and the time" "$B_AG true" "$(bv r1 '.blocks[0] | "\(.agent) \(.at | test("^[0-9-]+T"))"')"
+check_eq "the lane needs the user" "needs" "$(bv r1 .section)"
+check_eq "the drift is refused, not stopped" "refused" "$(bv r1 '.nodes[] | select(.node == "impl") | .drift.kind')"
+check "the attention line says who waits" "an action was refused (Run a command: git push origin HEAD); waits for you" "$(bv r1 '.attention[]')"
+btick r1
+check_eq "no nudge in two ticks" "0" "$(bprompts)"
+check_absent "and no stopped line" "DO r1 stopped" "$B_OUT"
+check_eq "the item stays" "1" "$(bv r1 '.blocks | length')"
+check_absent "no note of a nudge" "nudged impl" "$(bl r1 '.notes // [] | .[].text')"
+
+echo "== blockeditem: every reader of the item =="
+B_OUT="$(bs drift --repo "$B_REPO" 2>&1)"
+check "drift.sh: its own line" "DRIFT r1/impl refused: " "$B_OUT"
+check_absent "drift.sh: never prompt it to finish" "prompt it to finish" "$(grep 'r1/impl' <<<"$B_OUT")"
+B_OUT="$(bs resume --repo "$B_REPO" 2>&1)"
+check "resume.sh: tell the user, do not prompt" "an action was refused: tell the user. Do not prompt the agent" "$B_OUT"
+check "lane.sh item: not stale" "OPEN: r1 waits for the user (refused: impl)" "$(bs lane item --repo "$B_REPO" --lane r1 2>&1)"
+check "next-needs-me finds its agent" "FOCUSED $B_AG" "$(bs panel-action next-needs-me 2>&1)"
+
+echo "== blockeditem: one event for each refusal, at once =="
+# shellcheck source=/dev/null
+bconds() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null; jq -c --argjson ask false "$CONDITIONS_JQ" "$B_DIR/view.json" ); }
+# shellcheck source=/dev/null
+bpend() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null; jq -cn --arg r "$1" --argjson now 100 --argjson hold 30 '{open: {a: {reason: $r, deliver: true, delivered_at: null, first_seen: 99}}} | '"$PENDING_JQ"' | length' ); }
+B_REF1="$(bconds | jq -r '.[] | select(.lane == "r1" and .node == "impl") | "\(.reason) \(.ref)"')"
+check "the event reason is refused" "refused " "$B_REF1"
+check_eq "one event" "1" "$(bconds | jq '[.[] | select(.lane == "r1" and .node == "impl")] | length')"
+check_eq "it does not wait the 30 s of a stopped" "1 0" "$(bpend refused) $(bpend stopped)"
+
+echo "== blockeditem: a new turn ends the item, the hash stays =="
+bhook prompt '{"prompt":"go on"}' >/dev/null
+bagent "$B_AG" working
+bview
+check_eq "no item" "0 working" "$(bv r1 '"\(.blocks | length) \(.section)"')"
+check_eq "the hash is kept" "1" "$(jq '.sums | length' "$B_F")"
+bhook stop "$B_STOP" >/dev/null
+bagent "$B_AG" idle
+: >"$B_TMP/calls.log"
+btick r1
+check_eq "a later stop with no refusal is a stop again" "0" "$(bv r1 '.blocks | length')"
+check_eq "and gets its one nudge" "1" "$(bprompts)"
+bhook prompt '{"prompt":"go on"}' >/dev/null
+for t in "git push origin a" "git push origin b" "git push --force origin c"; do
+    bhook denied "$(jq -cn --arg c "$t" '{tool_name: "Bash", tool_input: {command: $c}, reason: "[Git Destructive]"}')" >/dev/null
+done
+bhook stop "$B_STOP" >/dev/null
+bagent "$B_AG" idle
+bview
+check_eq "three refusals in a turn: the last one, and the count" "Run a command: git push --force origin c 3" "$(bv r1 '.blocks[0] | "\(.action) \(.count)"')"
+B_REF2="$(bconds | jq -r '.[] | select(.lane == "r1" and .node == "impl") | "\(.reason) \(.ref)"')"
+check_rc "the next refusal is another event" 0 "$([ -n "$B_REF2" ] && [ "$B_REF2" != "$B_REF1" ]; echo $?)"
+
+bdone
