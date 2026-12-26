@@ -175,6 +175,7 @@ The rules of what a front end shows:
 - **Close**: a `running` one needs a confirmation of the user, then `--yes`. The script refuses a close without `--yes` when the command started after the screen was drawn.
 - **Restage** is only for `failed` and `lost`, never for `declined`.
 - **The final state stays** until the entry is closed. An entry can have an empty `pane`: AFK is on, or another one is open first (`queued`).
+- **A step of a guided set-up** (`setup` is not empty) is shown and run in the pane of that set-up. It has no NEEDS YOU item and no event. No front end lists it, and `show`, `restage` and `close` refuse it.
 - **A node that waits for one** has its number in the field `terminal` of the view. Its agent did not stop.
 - With no terminal, the section is hidden.
 

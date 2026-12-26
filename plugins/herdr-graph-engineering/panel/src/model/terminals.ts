@@ -20,7 +20,9 @@ export function parseTerminals(text: string): Terminal[] {
   if (!isObject(data) || data['v'] !== 1 || !Array.isArray(data['terminals'])) throw new Error('not version 1');
   return data['terminals'].flatMap((t): Terminal[] => {
     if (!isObject(t)) return [];
-    const {id, state, exit, pane} = t;
+    const {id, state, exit, pane, setup} = t;
+    // a step of a guided set-up: the set-up shows it, in its own pane
+    if (typeof setup === 'string' && setup) return [];
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || !isState(state)) return [];
     return [{id, state, title: line(t['title']) || `terminal ${id}`, lane: line(t['lane']), exit: typeof exit === 'number' ? exit : null,
       pane: typeof pane === 'string' && /^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(pane) ? pane : ''}];

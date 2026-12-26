@@ -39,6 +39,10 @@
 #   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run; one whose
 #                                result is not handled yet stays as it is
 #   terminal.sh lane-renamed --repo R --lane L --to NEW
+#   terminal.sh add --setup ID --step N ...   (setup.sh) the same step, as step N of the guided set-up ID: READY N. It
+#                                has no pane, no item and no event of its own. setup.sh runs exec in the pane of the
+#                                set-up, any number of times; its state and exit code are in the entry. It goes with
+#                                the set-up, and set, restage, close and show refuse it
 #
 # File: ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/terminals.json {v, next_id, terminals, declined}. States:
 # waiting, running, done, failed, declined, lost (its program is gone and no exit code is known). A closed one has
@@ -76,6 +80,7 @@ TERM_JQ='
     def plain: gsub("\\x{1b}\\[[0-9;]*[A-Za-z]"; "") | gsub("([\\t\\n]|" + odd + ")+"; " ") | gsub("^ +| +$"; "");
     def at($id): ([.terminals[].id] | index($id)) as $i | if $i == null then refuse(6; "NO TERMINAL: \($id) (terminal.sh list shows each one)") else $i end;
     def open: if .state == "waiting" then .opened_at != "" else .state == "running" or .pid != 0 end;
+    def step_left: if .pid == 0 and (.setup // "") != "" then . + {pane: "", terminal_id: ""} else . end;
     def known($k; $again): if $again then .declined -= [$k]
         elif (.declined | index([$k])) != null then refuse(6; "DECLINED: the user declined this command; do not ask for it again, find another way or ask what they want (--again only on their own word)")
         else . end;'
@@ -118,6 +123,26 @@ entry() {
 }
 get() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$E"; }
 
+# setup_rec ID: the record of a guided set-up (setup.sh), or nothing
+setup_rec() {
+    case "$1" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;; esac
+    jq -ce 'select(type == "object")' "$D/setups/$1/run.json" 2>/dev/null
+}
+# setup_open SESSION: the title of its guided set-up that is open: it has the place below the chat
+setup_open() {
+    local f
+    for f in "$D"/setups/*/run.json; do
+        [ ! -f "$f" ] || jq -r --arg s "$1" "$TERM_JQ"' select(.session == $s and (.state | IN("opening", "running"))) | .title | plain' "$f" 2>/dev/null
+    done | head -1
+}
+# guided_ready: 0: a guided set-up can open here; 2: it cannot, Node is missing or older than 20; 1: it is not in this copy
+guided_ready() {
+    local v
+    [ -f "$HERE/setup.sh" ] || return 1
+    v="$(node --version 2>/dev/null)" v="${v#v}" v="${v%%.*}"
+    case "$v" in '' | *[!0-9]*) return 2 ;; esac
+    [ "$v" -ge 20 ] || return 2
+}
 # scripts_here: this copy of the plugin can be updated away while a step waits: then the copy that runs now
 # (hook.code, src/copies.sh)
 scripts_here() {
@@ -130,6 +155,7 @@ scripts_here() {
 # who is away from the chat; or that event is handled (close)
 tell() {
     local what="$1" rc="${2:-}"
+    [ -z "$(get setup)" ] || return 0
     scripts_here
     if [ "$1" = close ]; then set -- --close; else set -- --reason "$1"; fi
     bash "$HERE/notify.sh" terminal --session "$(get session)" --repo "$(get repo)" --lane "$(get lane)" --id "$(get id)" --round "$(get rev)" "$@" </dev/null >/dev/null 2>&1
@@ -139,6 +165,7 @@ tell() {
 }
 # need_off: E has no NEEDS YOU item any more
 need_off() {
+    [ -z "$(get setup)" ] || return 0
     scripts_here
     bash "$HERE/session.sh" del --session "$(get session)" --list needs --terminal "$(get id)" </dev/null >/dev/null 2>&1
 }
@@ -183,6 +210,8 @@ OPEN_SAY="" OPEN_WHY=""
 open_pane() {
     local id chat out rows="" pane="" tab="" envs=() dir
     id="$(get id)"
+    out="$(setup_open "$(get session)")"
+    [ -z "$out" ] || { OPEN_WHY="the guided set-up \"$out\" is open first"; return 1; }
     out="$(change '.terminals[at($id)].session as $s | [.terminals[] | select(.session == $s and .id != $id and open)][0] as $o
         | if $o != null then refuse(6; "terminal \($o.id) (\($o.title)) is open first\(if $o.state | IN("waiting", "running") then "" else "; it ended, and Enter in its pane closes it" end)")
           else .terminals[at($id)] += {opened_at: ($now | todateiso8601), queued: false} end' --argjson id "$id" 2>&1)" || { OPEN_WHY="$out"; return 1; }
@@ -234,6 +263,7 @@ present() {
     elif [[ "$OPEN_WHY" == *"is open first"* ]]; then
         change '.terminals[at($id)].queued = true' --argjson id "$id"
         printf 'QUEUED %s: %s. This one opens after it\n' "$id" "$OPEN_WHY"
+        ! guided_ready || echo "More than one step for the user? Put the steps that belong together in one guided set-up (setup.sh): it shows all of them with one index, also those with a password"
     else printf 'HELD %s: no pane could open (%s). It waits under NEEDS YOU, and [focus] there tries again\n' "$id" "$OPEN_WHY"; fi
 }
 # stage: E waits (again): its program, when it still runs, draws the new state by itself; else a new pane
@@ -299,7 +329,14 @@ check_all() {
     [ -e "$FILE" ] || return 0
     sweep
     read_doc
-    for id in $(jq -r '.terminals[] | select(.state | IN("waiting", "running") | not) | .id' <<<"$DOC"); do
+    # the steps of a guided set-up go with it
+    for id in $(jq -r '.terminals[] | select((.setup // "") != "" and .state != "running" and .pid == 0) | .id' <<<"$DOC"); do
+        entry "$id"
+        setup_rec "$(get setup)" | jq -e --argjson r "$(get round)" '.round == $r and (.state | IN("opening", "running", "held"))' >/dev/null 2>&1 ||
+            quiet change '.terminals |= map(select(.id != $id or .state == "running"))' --argjson id "$id"
+    done
+    read_doc
+    for id in $(jq -r '.terminals[] | select((.setup // "") == "" and (.state | IN("waiting", "running") | not)) | .id' <<<"$DOC"); do
         entry "$id"
         acked true || continue
         [ "$(get state)" != failed ] || [ "$(get pid)" = 0 ] || continue
@@ -391,23 +428,47 @@ reload() {
     [ "$e" != null ] || return 1
     [ -z "$e" ] || E="$e" RAW="$now"
 }
-prompt() {
-    local w
+# The look is the one of the guided set-up (panel/src/setup/screen.ts): the title first, the signs ▶ ✓ ! •, one line for
+# what the user does, one line under it that answers, and the keys at the bottom. A colour is never the only sign
+COLOR=1
+[ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] || COLOR=""
+# c STYLE TEXT: 1 bold, 2 dim, 31 red, 32 green, 33 yellow, 36 cyan
+c() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
+# action: the line of what the user does: the button, or the field of the word
+action() { if [ -n "$(get confirm)" ]; then c "1;36" "▶ The word: "; printf '%s' "$TYPED"; else c "1;7;36" "▶ Start it "; fi; }
+# at_action: from any place of that line, the cursor goes behind it
+at_action() { printf '\r'; [ -z "$(get confirm)" ] || printf '\033[%sC' $((13 + ${#TYPED})); }
+# answer [STYLE TEXT]: that line is drawn again, with TEXT under it. BELOW: how many rows are under that line
+BELOW=0
+answer() { printf '\r\033[K %s\n\r\033[K    %s\033[A' "$(action)" "$(c "${1:-2}" "${2:+${2:0:$((COLS - 5))}}")"; at_action; }
+keys() {
+    local w t="q decline it"
     w="$(get confirm)"
-    if [ -n "$w" ]; then printf '  This cannot be undone. Type %s and press Enter to start it; q declines.\n  Until then nothing runs.\n\n  > ' "$w"
-    else printf '  Enter runs it, q declines. Until then nothing runs.\n'; fi
+    [ -z "$(get setup)" ] || t="q back to the set-up"
+    printf '%s\n' "${w:+type $w, then }Enter start it   $t" | fold -s -w $((COLS - 2))
+}
+# in_setup: the steps of the set-up of E, each with its sign and its word, as the set-up shows them in a small pane
+in_setup() {
+    jq -r --argjson at "$(get step)" "$TERM_JQ"' {open: "", saved: "• ", done: "✓ ", correct: "! "} as $sign | {open: "open", saved: "saved", done: "done", correct: "correct it"} as $word
+        | [.steps[] | (if .step == $at then "▶ " else "" end) + ($sign[.state] // "") + "\(.step) \(.name | plain) " + ($word[.state] // "open")] | join(" · ")' "$D/setups/$(get setup)/result.json" 2>/dev/null
+}
+subtitle() {
+    local n
+    if [ -z "$(get setup)" ]; then printf 'your turn'; return 0; fi
+    n="$(jq -r '.steps | length' "$D/setups/$(get setup)/result.json" 2>/dev/null)"
+    printf 'step %s%s of %s' "$(get step)" "${n:+ of $n}" "$(plain "$(setup_rec "$(get setup)" | jq -r .title)")"
 }
 # field NAME TEXT: one row of the screen; a long text goes on under itself
-field() { printf '%s\n' "$2" | fold -s -w $((COLS - 14)) | awk -v n="$1" '{printf "  %-10s%s\n", (NR == 1 ? n : ""), $0}'; }
-# note TEXT: a line of the screen, folded at the width of the pane
-note() { printf '%s\n' "$1" | fold -s -w $((COLS - 4)) | sed 's/^/  /'; }
+field() { printf '%s\n' "$2" | fold -s -w $((COLS - 13)) | awk -v n="$(printf '%-10s' "$1")" -v d="$(c 2 "$(printf '%-10s' "$1")")" '{printf " %s%s\n", (NR == 1 ? d : sprintf("%10s", "")), $0}'; }
+# note STYLE TEXT: a sentence of the screen, folded at the width of the pane
+note() { printf '%s\n' "$2" | fold -s -w $((COLS - 2)) | while IFS= read -r n; do printf ' %s\n' "$(c "$1" "$n")"; done; }
 # tall: how many rows of the screen the text on stdin takes; fits ROWS: how many of its lines, 4 columns to the right,
 # take no more rows than that
 COLS=80
 fits() { awk -v m="$1" -v c="$COLS" '{m -= int((length($0) + 3) / c) + 1; if (m < 0) exit; n = NR} END {print n + 0}'; }
-tall() { awk -v c="$COLS" '{n += (length($0) > c ? int((length($0) - 1) / c) + 1 : 1)} END {print n + 0}'; }
+tall() { awk -v c="$COLS" '{gsub(/\033\[[0-9;]*m/, ""); n += (length($0) > c ? int((length($0) - 1) / c) + 1 : 1)} END {print n + 0}'; }
 draw() {
-    local n f types rows=0 lines=15 top end
+    local n f types rows=0 lines=15 top end k
     read -r rows COLS < <(stty size 2>/dev/null)
     [ "${COLS:-0}" -ge 40 ] || COLS=80
     f="$(get script)" types="$(get types)"
@@ -415,16 +476,23 @@ draw() {
     SHOWN_TEXT="$TEXT" SHOWN="$(hash_of "$TEXT")" SHOWN_SUMS="$(sums)" REV="$(get rev)" PLACE="$(where)" TYPED=""
     [ "$SHOWN" = "$(get hash)" ] || [ -n "$NOTE" ] || NOTE="The script changed since this step was made. Read it again."
     top="$(
-        printf '\n  YOUR TURN: %s\n\n' "$(get title)"
+        printf ' %s %s\n\n' "$(c 1 "$(get title)")" "$(c 2 "· $(subtitle)")"
+        [ -z "$(get setup)" ] || { in_setup | fold -s -w $((COLS - 2)) | sed 's/^/ /'; echo; }
         field Why "$(get why)"
         field Happens "$(get does)"
         field "Runs on" "$PLACE"
         field Folder "$(get cwd)"
         [ -z "$types" ] || field "You type" "$types"
-        [ -z "$f" ] || printf '\n  This script runs: %s\n' "$f"
+        [ -z "$f" ] || printf '\n This script runs: %s\n' "$f"
     )"
-    end="$([ -z "$NOTE" ] || printf '  %s\n\n' "$NOTE"; prompt)"
-    [ -n "$(get confirm)" ] || end="$end"$'\n'
+    k="$(keys)"
+    BELOW=$(($(wc -l <<<"$k") + 2))
+    end="$(
+        [ -z "$NOTE" ] || { note 31 "! $NOTE"; echo; }
+        if [ -n "$(get confirm)" ]; then printf ' This cannot be undone. Nothing runs before you type the word.\n %s\n    %s\n\n' "$(action)" "$(c 2 "Nothing typed yet.")"
+        else printf ' Nothing runs before you start it.\n %s\n\n\n' "$(action)"; fi
+        while IFS= read -r n; do printf ' %s\n' "$(c 2 "$n")"; done <<<"$k"
+    )"
     printf '\033[2J\033[H%s\n' "$top"
     if [ -n "$f" ]; then
         n="$(printf '%s' "$TEXT" | awk 'END {print NR}')"
@@ -437,33 +505,40 @@ draw() {
         echo
         # a file that was changed can hold anything: only what is safe to draw reaches the screen
         printf '%s\n' "${TEXT%$'\n'}" | awk -v m="$lines" 'NR <= m' | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
-        [ "$n" -le "$lines" ] || printf '    ... and %s more lines: open the file from the item in the graph panel\n' $((n - lines))
-        if [ -n "$(get host)" ]; then printf '\n  The file is on this computer. Its text is sent as you see it.\n'; else printf '\n  Its text runs as you see it.\n'; fi
-        printf '  A file that the script itself starts was not checked.\n\n'
+        [ "$n" -le "$lines" ] || printf '    %s\n' "$(c 2 "... and $((n - lines)) more lines: open the file from the item in the graph panel")"
+        if [ -n "$(get host)" ]; then printf '\n The file is on this computer. Its text is sent as you see it.\n'; else printf '\n Its text runs as you see it.\n'; fi
+        printf ' A file that the script itself starts was not checked.\n\n'
     else
-        printf '\n  This command runs:\n\n    %s\n\n' "$(get cmd)"
-        if [ -n "$(get host)" ]; then printf '  A file on %s that it starts was not checked.\n\n' "$(get host)"
-        elif [ -n "$SHOWN_SUMS" ]; then printf '  It uses this file: %s\n\n' "$(jq -r '.watch | join(", ")' <<<"$E")"
-        else printf '  Files that this command uses were not checked.\n\n'; fi
+        printf '\n This command runs:\n\n    %s\n\n' "$(c 1 "$(get cmd)")"
+        if [ -n "$(get host)" ]; then printf ' A file on %s that it starts was not checked.\n\n' "$(get host)"
+        elif [ -n "$SHOWN_SUMS" ]; then printf ' It uses this file: %s\n\n' "$(jq -r '.watch | join(", ")' <<<"$E")"
+        else printf ' Files that this command uses were not checked.\n\n'; fi
     fi
     NOTE=""
-    printf '%s' "$end"
-    printf '\033[?2004h'
+    # the keys are the last line; the cursor goes back to what the user does
+    printf '%s\033[%sA\033[?2004h' "$end" "$BELOW"
+    at_action
     ! flush 7 || STRAY=1
     [ -z "$STRAY" ] || [ -n "$(get confirm)" ] || stray_note
+}
+# claim_step: the same for a step of a guided set-up: in its pane, and each time that the user opens the step
+claim_step() {
+    change '.terminals[at($id)] |= (if .state == "running" then refuse(6; "terminal \($id) is running")
+        else . + {pid: $p, ident: $i, pane: $e.pane, terminal_id: ($e.terminal_id // ""), state: "waiting", rev: (.rev + 1), exit: null, started_at: "", ended_at: ""} end)' \
+        --argjson id "$ID" --argjson p "$$" --arg i "$(proc_ident "$$")" --argjson e "$(setup_rec "$(get setup)")"
 }
 claim() { change '.terminals[at($id)] |= (if .state != "waiting" then refuse(6; "terminal \($id) is \(.state)") else . + {pid: $p, ident: $i} end)' --argjson id "$ID" --argjson p "$$" --arg i "$(proc_ident "$$")"; }
 begin() { change '.terminals[at($id)] |= (if .state != "waiting" or .rev != $r then refuse(6; "changed") else . + {state: "running", started_at: ($now | todateiso8601)} end)' --argjson id "$ID" --argjson r "$REV"; }
 finish() { # state, exit code or null, the pid that stays
-    change '.terminals[at($id)] |= (if .rev != $r or (.state | IN("waiting", "running") | not) then refuse(6; "changed") else . + {state: $s, exit: $x, pid: $p, ended_at: ($now | todateiso8601)} end)
-        | if $s == "declined" then .declined = ((.declined + [$k])[-100:]) else . end' \
+    change '.terminals[at($id)] |= (if .rev != $r or (.state | IN("waiting", "running") | not) then refuse(6; "changed") else . + {state: $s, exit: $x, pid: $p, ended_at: ($now | todateiso8601)} | step_left end)
+        | if $s == "declined" and (.terminals[at($id)].setup // "") == "" then .declined = ((.declined + [$k])[-100:]) else . end' \
         --argjson id "$ID" --argjson r "$REV" --arg s "$1" --argjson x "$2" --argjson p "$3" --arg k "$(step_key "$(get host)" "$(get cwd)" "$SHOWN_TEXT")"
 }
-leave() { change '(.terminals[] | select(.id == $id and .pid == $p)) |= (.pid = 0 | .ident = "")' --argjson id "$ID" --argjson p "$$"; }
+leave() { change '(.terminals[] | select(.id == $id and .pid == $p)) |= (.pid = 0 | .ident = "" | step_left)' --argjson id "$ID" --argjson p "$$"; }
 # after WHAT EXIT: the item goes and the end is told, also when the pane closes in this moment
 after() { (trap '' HUP; SAVED=""; need_off; tell "$1" "$2") </dev/null >/dev/null 2>&1 & }
 # next_one: this pane ends, so the place is free for the next one
-next_one() { (trap '' HUP; SAVED=""; open_next "$(get session)") </dev/null >/dev/null 2>&1 & }
+next_one() { [ -z "$(get setup)" ] || return 0; (trap '' HUP; SAVED=""; open_next "$(get session)") </dev/null >/dev/null 2>&1 & }
 drop_sudo() { ! command -v sudo >/dev/null 2>&1 || sudo -k </dev/null >/dev/null 2>&1; }
 # hung_up: the pane was closed, or its terminal is gone, with no exit code
 hung_up() {
@@ -507,7 +582,9 @@ start() {
     fi
     quiet begin || { RAW=""; NOTE="NOT STARTED: the step changed in this moment. Read it again."; return 1; }
     (SAVED=""; need_off) </dev/null >/dev/null 2>&1 &
-    printf '\n'
+    printf '\033[%sB\r\n\n' "$BELOW"
+    note 33 "The step runs …"
+    echo
     paste_off
     flush
     stty "$SAVED" 2>/dev/null
@@ -526,14 +603,17 @@ start() {
         [ "$i" -lt 5 ] || { printf '\n  The exit code %s could not be stored: tell the chat.\n' "$rc"; break; }
     done
     after "$state" "$rc"
-    if [ "$rc" -eq 0 ]; then
+    echo
+    if [ -n "$(get setup)" ]; then
+        if [ "$rc" -eq 0 ]; then note 32 "✓ Done (exit code 0). The set-up checks it next."
+        else note 31 "! Failed (exit code $rc). Read the lines above. You can do this step again in the set-up."; fi
         echo
-        note "Done (exit code 0). The chat checks the result. Then this pane closes by itself."
-        note "Enter closes it now."
+        note 2 "Enter go back to the set-up"
     else
+        if [ "$rc" -eq 0 ]; then note 32 "✓ Done (exit code 0). The chat checks the result. Then this pane closes by itself."
+        else note 31 "! Failed (exit code $rc). The chat gets the result. This pane stays open for you to read."; fi
         echo
-        note "Failed (exit code $rc). The chat gets the result. This pane stays open for you to read."
-        note "Enter closes it."
+        note 2 "Enter close this pane"
     fi
 }
 # ended: the end stays on the screen until Enter, a close, or a new staging (0: the step waits again)
@@ -554,21 +634,27 @@ ended() {
     done
 }
 # again TEXT: the typed word starts anew
-again() { TYPED=""; printf '\r\033[K  %s\n  > ' "$1"; }
+again() { TYPED=""; answer 31 "! $1"; }
 # stray TEXT: a key that is no answer. The focus can come here while the user types for the chat: after such a text, also
 # after a pause, the next Enter only takes the text away, and q declines nothing. TEXT: for a step with a word
-stray_note() { printf '  Text was typed here. Nothing runs. Press Enter once to go on.\n'; }
+stray_note() { answer 31 "! Text was typed here. Nothing runs. Press Enter once to go on."; }
 stray() {
     if [ -n "$(get confirm)" ]; then again "$1"; elif [ -z "$STRAY" ]; then stray_note; fi
     STRAY=1
 }
 run_exec() {
     local k w c
-    if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then
+    local s="" p
+    p="$(get pane)"
+    if [ -n "$(get setup)" ]; then s="$(setup_rec "$(get setup)")"; p="$(jq -r .pane <<<"$s")"; fi
+    if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}$s" ] && [ "${HERDR_PANE_ID:-}" != "$p" ]; }; then
         die "NOT RUN: terminal.sh exec runs only in its own pane, where the user starts it" 6
     fi
     ! pid_is "$(get pid)" "$(get ident)" || die "NOT RUN: terminal $ID has its program already" 6
-    (claim) || exit 6
+    if [ -n "$(get setup)" ]; then
+        jq -e --argjson r "$(get round)" '.state == "running" and .round == $r' <<<"$s" >/dev/null 2>&1 || die "NOT RUN: the guided set-up of this step is not open" 6
+        (claim_step) || exit 6
+    else (claim) || exit 6; fi
     SAVED="$(stty -g)"
     trap 'exit_hook' EXIT
     trap 'hung_up' HUP TERM
@@ -607,12 +693,12 @@ run_exec() {
                 if start; then ended; REV=""; fi ;;
             7f | 08)
                 [ -n "$w" ] || stray ""
-                [ -z "$TYPED" ] || { TYPED="${TYPED%?}"; printf '\b \b'; } ;;
+                [ -z "$TYPED" ] || { TYPED="${TYPED%?}"; answer 2 "Type $w."; } ;;
             *)
                 [ -n "$w" ] || { flush 7; stray ""; continue; }
                 # only a key of the word is ever shown: a password typed too early never is
                 c="$(printf '%b' "\\x$k")"
-                case "$w" in "$TYPED$c"*) TYPED="$TYPED$c"; printf '%s' "$c" ;; *) stray "Type exactly $w, then press Enter." ;; esac ;;
+                case "$w" in "$TYPED$c"*) TYPED="$TYPED$c"; if [ "$TYPED" = "$w" ]; then answer 32 "✓ Press Enter to start it."; else answer 2 "Type $w."; fi ;; *) stray "Type exactly $w, then press Enter." ;; esac ;;
         esac
     done
 }
@@ -634,8 +720,11 @@ mine() {
     [ "$(get session)" = "$SESSION" ] || die "NOT THE ORCHESTRATOR: terminal $ID belongs to session $(get session)" 6
 }
 
+# no_step: E is no step of a guided set-up
+no_step() { [ -z "$(get setup)" ] || die "terminal $ID belongs to the set-up $(get setup): the user opens it there (setup.sh)" 6; }
+
 main() {
-    local cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() yes=0 again=false as_json=0 output=1
+    local setup="" step="" round=0 plain_way=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() yes=0 again=false as_json=0 output=1
     local f root out key lf agent="" w='[]' stop types_set=0 confirm_set=0
     case "$cmd" in add | set | restage | wait | result | close | list | show | check | exec | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
     while [ $# -gt 0 ]; do
@@ -659,6 +748,9 @@ main() {
             --to) need_value "$1" $#; to="$2"; shift 2 ;;
             --yes) yes=1; shift ;;
             --again) again=true; shift ;;
+            --setup) need_value "$1" $#; setup="$2"; shift 2 ;;
+            --step) need_value "$1" $#; step="$2"; shift 2 ;;
+            --plain) plain_way=1; shift ;;
             --panel) PANEL=1; shift ;;
             --json) as_json=1; shift ;;
             --no-output) output=0; shift ;;
@@ -691,9 +783,21 @@ main() {
             [ -n "$why" ] || die "--why says why only the user can do this step (a terminal is only for what an agent cannot do)" 2
             [ "${#title}" -le 80 ] || die "--title: at most 80 characters" 2
             [ "${#why}" -le 300 ] || die "--why: at most 300 characters" 2
+            if [ -n "$setup$step" ]; then
+                out="$(setup_rec "$setup")" && [ "$(jq -r .session <<<"$out")" = "$SESSION" ] || die "NO SET-UP: $setup (setup.sh list shows each one)" 6
+                case "$step" in '' | *[!0-9]*) die "--step needs the number of the step in the set-up" 2 ;; esac
+                round="$(jq -r .round <<<"$out")"
+            elif [ "$plain_way" -eq 0 ] && grep -qiE '(^|[^a-z])(token|secret|key)s?([^a-z]|$)' <<<"$types"; then
+                guided_ready
+                case $? in
+                    0) die "USE A GUIDED SET-UP: the user gives a token, a secret or a key. A guided set-up hides it, counts its characters, checks it and keeps it in a private file (setup.sh). When the program of this step asks for it itself: the same call with --plain" 2 ;;
+                    2) echo "NO SCREEN: a guided set-up needs Node 20 or later, so this step goes the plain way" ;;
+                esac
+            fi
         else
             entry "$ID"
             mine
+            no_step
             host="$(get host)" cwd="$(get cwd)"
             [ "$types_set" -eq 1 ] || types="$(get types)"
             [ "$confirm_set" -eq 1 ] || confirm="$(get confirm)"
@@ -752,13 +856,14 @@ main() {
             agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$out")"
         elif [ -n "$node" ]; then die "--node needs --lane" 2; fi
         herdr_bin || die "$HERDR_BIN_ERROR" 1
-        change 'known($k; $again) | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, title: $t, why: $w, does: $do_, types: $ty, host: $h, cwd: $d, cmd: $c, script: $sf, hash: $x, confirm: $cf,
+        change 'known($k; $again) | (if $su == "" then . else .terminals |= map(select((.setup // "") != $su or .step != $st or .state == "running")) end) | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, setup: $su, step: $st, round: $ro, title: $t, why: $w, does: $do_, types: $ty, host: $h, cwd: $d, cmd: $c, script: $sf, hash: $x, confirm: $cf,
                 rev: 1, watch: $f, repo: $r, lane: $l, node: $n, agent: $a, session: $s, pane: "", terminal_id: "", tab: "", queued: false, pid: 0, ident: "", state: "waiting", exit: null,
                 created_at: ($now | todateiso8601), staged_at: ($now | todateiso8601), opened_at: "", started_at: "", ended_at: ""}]' \
-            --argjson again "$again" --arg k "$key" --arg t "$title" --arg w "$why" --arg do_ "$does" --arg ty "$types" --arg h "$host" --arg d "$cwd" --arg c "$text" --arg sf "$script" --arg x "$(hash_of "$TEXT")" \
+            --argjson again "$again" --arg su "$setup" --argjson st "${step:-0}" --argjson ro "$round" --arg k "$key" --arg t "$title" --arg w "$why" --arg do_ "$does" --arg ty "$types" --arg h "$host" --arg d "$cwd" --arg c "$text" --arg sf "$script" --arg x "$(hash_of "$TEXT")" \
             --arg cf "$confirm" --argjson f "$w" --arg r "$repo" --arg l "$lane" --arg n "$node" --arg a "$agent" --arg s "$SESSION"
         ID="$(jq -r '.terminals[-1].id' <<<"$DOC")"
         entry "$ID"
+        if [ -n "$setup" ]; then printf 'READY %s: step %s of the set-up %s\n' "$ID" "$step" "$setup"; exit 0; fi
         need_on
         present
         printf 'Go on with other work, or end your turn: its end comes as an event (terminal-done, -failed, -declined, -lost #%s).\n' "$ID" ;;
@@ -766,6 +871,7 @@ main() {
         if [ "$cmd" = restage ]; then
             entry "$ID"
             mine
+            no_step
             step_text
             text="$(get cmd)" script="$(get script)" does="$(get does)" types="$(get types)" confirm="$(get confirm)" w="$(jq -c .watch <<<"$E")"
             may_run "$TEXT" "$(get host)" "$(get cwd)"
@@ -786,6 +892,7 @@ main() {
         [ "$PANEL" -eq 1 ] || usage "$USAGE"
         sweep
         entry "$ID"
+        no_step
         if pane_live; then printf 'FOCUS %s\n' "$(get pane)"
         elif [ "$(get state)" != waiting ]; then die "terminal $ID is $(get state), and its pane is closed" 6
         elif open_pane; then printf 'OPENED %s %s\n' "$(get pane)" "$OPEN_SAY"
@@ -830,6 +937,7 @@ main() {
     close)
         entry "$ID"
         mine
+        no_step
         sweep
         entry "$ID"
         if [ "$yes" -eq 0 ]; then
@@ -859,7 +967,7 @@ main() {
         printf '%s\n' "$out" ;;
     lane-closed)
         read_doc
-        for id in $(jq -r --arg r "$repo" --arg l "$lane" '.terminals[] | select(.repo == $r and .lane == $l and .state != "running") | .id' <<<"$DOC"); do
+        for id in $(jq -r --arg r "$repo" --arg l "$lane" '.terminals[] | select(.repo == $r and .lane == $l and .state != "running" and (.setup // "") == "") | .id' <<<"$DOC"); do
             (
                 entry "$id"
                 if acked false; then printf 'KEPT %s: its result is not handled yet\n' "$id"

@@ -82,6 +82,7 @@ test('terminals.json: a good entry is read, a bad one is left out, text is clean
   const got = parseTerminals(JSON.stringify({v: 1, next_id: 3, terminals: [entry, {id: 'x'}, {...entry, id: 2, state: 'other'}, {...entry, id: 3, pane: 'w1 p2;', exit: null}]}));
   assert.deepEqual(got.map((t) => [t.id, t.state, t.exit, t.pane, t.lane]), [[1, 'failed', 2, 'w1:p2', 'fix'], [3, 'failed', null, '', 'fix']]);
   assert.doesNotMatch(got[0]?.title ?? '', /[\u0000-\u001f]/);
+  assert.deepEqual(parseTerminals(JSON.stringify({v: 1, next_id: 3, terminals: [{...entry, setup: 'example-chat', step: 2}]})), [], 'a step of a guided set-up is in the pane of the set-up, and has no row');
   assert.throws(() => parseTerminals('{"v":2,"terminals":[]}'));
   assert.throws(() => parseTerminals('[]'));
 });
