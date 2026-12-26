@@ -61,7 +61,8 @@ node_ready() {
 }
 # prog MODE...: the program, with no option of Node from outside (a report or a debugger can show a value),
 # and no text of its own faults
-prog() { (ulimit -c 0 2>/dev/null; exec env -u NODE_OPTIONS -u NODE_DEBUG -u DEV node "$BUNDLE" "$@" 2>/dev/null); }
+# CI=false: with CI in the environment Ink draws only at the end
+prog() { (ulimit -c 0 2>/dev/null; exec env -u NODE_OPTIONS -u NODE_DEBUG -u DEV CI=false node "$BUNDLE" "$@" 2>/dev/null); }
 
 # read_def FILE: DEF, the definition as JSON, checked. It ends the script when the definition has a fault
 DEF=""

@@ -51,8 +51,9 @@ steps:
 YAML
 }
 g_def
+# CI=true: Ink then draws nothing by itself, and the screen must show all the same
 G_ENV=(env -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_PANE_ID "PATH=$G_TMP/bin:$FIX/stub-herdr:$PATH" "HERDR_STUB_DIR=$G_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 TERM=xterm-256color
-    "HOME=$G_TMP/home" "HERDR_GRAPH_OPEN_CMD=$G_TMP/bin/xdg-open" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLAIM_WAIT=0 "XDG_STATE_HOME=$G_TMP/state" "XDG_CONFIG_HOME=$G_TMP/config")
+    CI=true "HOME=$G_TMP/home" "HERDR_GRAPH_OPEN_CMD=$G_TMP/bin/xdg-open" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLAIM_WAIT=0 "XDG_STATE_HOME=$G_TMP/state" "XDG_CONFIG_HOME=$G_TMP/config")
 G_DIR="$G_TMP/state/herdr-graph/setups/example-chat"
 gx() { local s="$1"; shift; (cd "$G_TMP/work" && "${G_ENV[@]}" HERDR_PANE_ID="${G_PANE-w1:p1}" HERDR_GRAPH_CLAIM_WAIT="${G_CLAIM:-0}" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1 7>&-); }
 gj() { jq -r "$1" "$G_DIR/run.json"; }
