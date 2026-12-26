@@ -128,6 +128,10 @@ lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea
 | `merged:LANE` | after lane `LANE` of the same repository merged, also when that lane is closed or cleared now |
 | `done:LANE` | after lane `LANE` of the same repository is DONE or CLOSED |
 
+**A lane name that was used before.** The engine never deletes a branch, so the branch of a closed lane is still there. When its pull request is merged or closed, and no open lane and no open pull request uses the branch, `lane.sh new` takes the next free name by itself (`feat/export-csv-2`) and prints `BRANCH NEW`. In each other case it refuses with `BRANCH EXISTS` (exit 6). The records of the earlier lane move to `<lane dir>/earlier/<lane>/`, so none of them counts for the new lane.
+
+**A refused queued lane.** When `lane.sh new --queued` makes no lane, for any reason, the session of the owner gets one event `new-refused` with the reason. The event ends when a lane of that name is made, or with `notify.sh ack`.
+
 A lane that starts at once takes `--brief <file>` too, with `--pattern` or `--pattern-file`. The lane keeps a copy in `<lane dir>/briefs/<lane>.md`, and its first agent node gets that copy as its brief, not the idea.
 
 When the condition is true and the lane is not paused, the tick does these steps:
