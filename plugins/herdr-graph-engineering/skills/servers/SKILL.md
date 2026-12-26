@@ -1,6 +1,6 @@
 ---
 name: servers
-description: Adds, updates, lists and removes the servers that the user can test - local servers and ephemeral environments, each with its links, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
+description: Adds, updates, lists and removes the servers that the user can test - local servers and environments such as production, preview or staging, each with its links, its ports, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
 allowed-tools: Bash
 ---
 
@@ -10,7 +10,22 @@ allowed-tools: Bash
 
 Paths are relative to this `SKILL.md`; the script is `../../scripts/servers.sh`, the only writer of the servers. The argument is `$ARGUMENTS`: what the user wants to add, change or see. With no argument, run `list`.
 
-A server is a place where the user can test a change: a type (`local`, `ephemeral`, or another word such as `staging`) and an id, with links, a version, and a list of what a person must test there.
+A server is a place where the user can test a change: a type (the name of its environment) and an id, with links, a version, and a list of what a person must test there.
+
+## The type
+
+| Type | Use it for | Example link |
+| --- | --- | --- |
+| `local` | A server on this computer | `http://localhost:4300` |
+| `production` | The environment with that name | `https://shop.example.test` |
+| `preview` | The environment with that name | `https://preview.example.test` |
+| `staging` | The environment with that name | `https://staging.example.test` |
+| `development` | The environment with that name | `https://dev.example.test` |
+| `ephemeral` | Only an environment that is made for a short time and then goes away, such as one of a pull request | `https://pr-1234.example.test` |
+
+- `NOT STORED` for `ephemeral` means that each link is on this computer or on a private address. Use the type that the message names.
+- `WARNING` for `local` means that each link is on another host. Use the name of that environment.
+- A server that is in the list keeps its type. To change it, add it with the new type, then remove the old one with `del`.
 
 ## The commands
 
@@ -37,6 +52,6 @@ A server is a place where the user can test a change: a type (`local`, `ephemera
 
 ## In the graph panel
 
-The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server.
+The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server.
 
-Without the panel (no Node.js 20), `list` prints the same: the state, the links and the checks.
+Without the panel (no Node.js 20), `list` prints the same: the ports, the state, the links and the checks.

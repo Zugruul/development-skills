@@ -90,6 +90,20 @@ sl_lane rep4 closed
 cp "$SL_TMP/rep.md" "$SL_TMP/rep4.md"
 sl_report rep4 --result pass --ref abc1234 >/dev/null
 check_eq "a closed lane gets no server" "" "$(sl_urls)"
+rm -f "${SL_STATE:?}/servers.json"
+mkdir -p "$SL_SHOP/.claude/ui-hub"
+printf '%s\n' "$SL_ONE" >"$SL_SHOP/.claude/ui-hub/port"
+sl_lane rep5 working
+printf 'answer on http://localhost:%s/ and test http://localhost:%s/\n' "$SL_ONE" "$SL_TWO" >"$SL_TMP/rep5.md"
+sl_report rep5 --result question --ref "$SL_TMP/rep5.md" --ask "NEED DECISION: http://localhost:$SL_ONE" >/dev/null
+check_eq "the page of the ui-design hub is no server to test" "local:rep5:rep5:http://localhost:$SL_TWO" "$(sl_urls)"
+rm -rf "${SL_SHOP:?}/.claude" "${SL_STATE:?}/servers.json"
+sl_lane rep6 working
+sed -i.bak 's/status: running/status: done/' "$SL_SHOP/.git/herdr-graph/rep6.yaml"
+cp "$SL_TMP/rep5.md" "$SL_TMP/rep6.md"
+out="$(sl_report rep6 --result pass --ref def5678)"
+check "a late report" "LATE rep6 impl pass" "$out"
+check "... adds its servers too" "SERVER ADDED local - rep6 " "$out"
 kill "$SL_PERL" 2>/dev/null; wait "$SL_PERL" 2>/dev/null
 
 rm -rf "${SL_TMP:?}"

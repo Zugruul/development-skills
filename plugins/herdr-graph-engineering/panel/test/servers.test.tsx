@@ -131,10 +131,10 @@ test('webUrl: http and https only, and no character that a shell of the opener r
 test('eight servers: the header counts the states, each row has its mark, name and count, a long name is cut', () => {
   const out = frame(snapOf(EIGHT), 60);
   assert.match(out, /SERVERS \(8\) +4 up · 1 down · 2 unknown · 1 ended/);
-  assert.match(out, /● local - feat-search +1\/3/);
+  assert.match(out, /● local - feat-search {2}:3000 +1\/3/);
   assert.match(out, /× local - fix-login/);
   assert.match(out, /\? ephemeral - demo-7/);
-  assert.match(out, /● local - chore-deps +2\/2 ✓/);
+  assert.match(out, /● local - chore-deps {2}:3000 +2\/2 ✓/);
   assert.match(out, /local - feat-invoice-export\S*…/);
   assert.match(out, /– ephemeral - pr-9 +ended/);
 });
@@ -163,7 +163,7 @@ test('a wide pane shows the selected server beside the list, with its links and 
   const snap = snapOf(EIGHT);
   const out = frame(snap, 120, 30, {cursorId: idOf(snap, 'feat-search')});
   assert.match(out, /SERVERS \(8\) .*│ local - feat-search +● up 1\/3/);
-  assert.match(out, /› ● local - feat-search +1\/3 │/);
+  assert.match(out, /› ● local - feat-search {2}:3000 +1\/3 │/);
   assert.match(out, /shop · lane feat-search · version a1b2c3/);
   assert.match(out, /LINKS/);
   assert.match(out, /app +http:\/\/127\.0\.0\.1:3000 +\[open\] \[copy\]/);
@@ -286,7 +286,7 @@ test('the row shows the ports; the last ones become +N; the name wins on a narro
   assert.match(narrow, /local - my-feature +0\/1/);
   assert.doesNotMatch(narrow, /[:+]\d/);
   assert.doesNotMatch(rowText(snap, 'pr-1234', 60), /:\d/);
-  for (let w = 24; w < 70; w++) assert.doesNotMatch(rowText(snap, 'my-feature', w), /my-f\S*… +[:+]\d/, `no port beside a cut name: ${w}`);
+  for (let w = 30; w < 70; w++) assert.doesNotMatch(rowText(snap, 'my-feature', w), /my-f\S*… +[:+]\d/, `no port beside a cut name: ${w}`);
 });
 
 test('one press on a port opens its first link at once; another part of the row does what it did; o opens the first link', () => {

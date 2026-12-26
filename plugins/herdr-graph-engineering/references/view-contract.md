@@ -152,6 +152,7 @@ The rules of what a front end shows:
 - **The state** comes from one link: the one with `check: true`, else the first. Its result is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`.
 - **ended**: `until` is not empty and is in the past. This comes before each other state.
 - **unknown**: no link; no result; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **The ports** of a server of type `local` are those of its links on this computer or on a private address, each one time, in the order of the links. The port of a link with no written port is 80 or 443. A press on a port opens the first link with it. Another type has no ports.
 - **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
 - A front end checks again that a link is an http or https URL before it opens it.
 

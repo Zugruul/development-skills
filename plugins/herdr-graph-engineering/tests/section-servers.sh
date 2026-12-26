@@ -235,6 +235,7 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-o
 done
 check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
+# shellcheck disable=SC2016  # the backticks are Markdown
 for f in skills/servers/SKILL.md README.md; do
     for t in local production preview staging development ephemeral; do check "$f: an example of the type $t" "\`$t\` | \`http" "$(grep -E '^\| `[a-z]+` \|' "$PLUGIN/$f" | sed 's/ | [^|]* | `http/ | `http/')"; done
 done

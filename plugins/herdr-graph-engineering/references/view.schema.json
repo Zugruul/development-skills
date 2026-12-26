@@ -613,7 +613,7 @@
       "type": "object",
       "required": ["type", "id", "project", "repo", "worktree", "lane", "version", "until", "next_item", "links", "items"],
       "properties": {
-        "type": {"description": "local (its port is checked), ephemeral, or another word such as staging (checked by HTTP).", "type": "string"},
+        "type": {"description": "The name of the environment: local (this computer; its port is checked), production, preview, staging, development, or ephemeral (made for a short time only); these are checked by HTTP.", "type": "string"},
         "id": {"type": "string"},
         "project": {"type": "string"},
         "repo": {"description": "The primary checkout of its repository, or empty.", "type": "string"},
