@@ -100,6 +100,7 @@ It holds no token and no query text.
 - Right after a push, the facts are of the commit before it, or of the commit that a rebase or an amend replaced. The state is then `running`.
 - Without the engine loop, the facts do not change. The command says so, and a wait ends immediately.
 - A lane of the repository must name the pull request. When the last fetch did not read it, when GitHub did not return it (the line gives the cause), or when it is merged or closed, the state is `unknown`. The line then gives the last known state with no age, because its age is not known.
+- With the gate policy `ci-browser` on the lane of the pull request, and `ignore-ci` not `on`, CI must really have passed. No check, or only skipped checks, is `running`. A job that GitHub never started over billing is `failed`. Other policies and `ignore-ci` do not change the state.
 
 Agents use this command. They do not poll `gh pr checks`: one such call is 4 GraphQL requests, and a poll every 30 s is 480 requests an hour.
 

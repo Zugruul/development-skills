@@ -11,13 +11,18 @@
 # with no passed check or with checks that were not read. The local gate stays the gate. It changes only this plugin's
 # merge check: a check GitHub itself requires (branch protection, a ruleset) still makes GitHub
 # refuse the merge, and merge.sh reports that.
-# Needs: $repo, gh_read and the cache helpers (src/gh.sh), and setting_state (src/afk.sh).
+# Needs: $repo, gh_read and the cache helpers (src/gh.sh). setting_state and the gate policy come from
+# src/afk.sh, which this file loads when the caller did not.
 # shellcheck disable=SC2154,SC2034  # $repo comes from merge.sh; merge.sh reads the CI_ results
 # A head younger than HERDR_GRAPH_CI_GRACE seconds (900) with no check at all, in a repository with
 # workflows at that head, has "no CI run yet": it counts as a check that still runs, never as green.
 # Sets CI_REQUIRED (1 when CI must really have passed, else ""), CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs) and CI_TEXT,
 # the real state of the checks in words, whatever blocks: "every CI check passed" only with at least
 # one check and all of them passed, else "CI: 9 passed, 1 failed (test), ignored: ignore-ci is on".
+
+# the settings and the gate policy (gp_ci_ignored, gp_ci_required), only when they are not loaded yet
+# shellcheck source-path=SCRIPTDIR source=afk.sh
+declare -F setting_state gp_ci_ignored gp_ci_required >/dev/null || . "${BASH_SOURCE[0]%/*}/afk.sh"
 
 # did GitHub never start this job over billing? Only when every annotation of the check run says
 # so: a job that ran and failed has others. An unreadable or empty answer is no.
