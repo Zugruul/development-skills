@@ -2206,6 +2206,12 @@ close)
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --arg cid "$(new_close_id)" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
+    # an earlier lane of this name still in closed/ is cleared first, never overwritten: its file holds
+    # its history and its data mark
+    if [ -e "$dir/closed/$lane.yaml" ]; then
+        clear_move "$dir/closed/$lane.yaml" "$dir" "$lane" || { unlock; die "NOT CLOSED: the file of the earlier closed lane $lane could not move to $dir/closed/cleared/" 1; }
+        printf 'CLEARED %s %s (an earlier lane of this name)\n' "$lane" "$dest"
+    fi
     mv "$file" "$dir/closed/$lane.yaml"
     unlock
     # its data streams become read only (.closed): out of the open count, deleted after the grace

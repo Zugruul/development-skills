@@ -17,6 +17,9 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const COLS = 100;
 const ROWS = 40;
 const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
+/** The view of plain lanes: without one no mark is known, and every stream is locked. */
+const plainView = (common: string, ...lanes: string[]): void => writeFileSync(join(common, 'herdr-graph', 'view.json'),
+  JSON.stringify(lanes.map((lane) => ({view_version: 1, lane, section: 'monitoring', created: '2026-12-04T10:00:00Z', data: null}))));
 
 test('PTY: --data shows the tabs and the streams, sets its title, and takes Tab, 0, Enter, Esc and new records', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const common = mkdtempSync(join(tmpdir(), 'pty-data-'));
@@ -30,6 +33,7 @@ test('PTY: --data shows the tabs and the streams, sets its title, and takes Tab,
   writeFileSync(join(lanes, 'mon', 's', 'facts', 'state.json'), JSON.stringify({t: 'kv', ts: T0, items: {version: '1.4.2'}}));
   put('mon', 'api', 'active.jsonl', [{t: 'log', ts: T0, level: 'info', msg: 'request served'}]);
   put('mon-b', 'other', 'active.jsonl', [{t: 'log', ts: T0, level: 'error', msg: 'disk full on b'}]);
+  plainView(common, 'mon', 'mon-b');
   const env = `XDG_STATE_HOME=${PTY_STATE} DATA_REPO=${common} DATA_LANE=mon DATA_SOURCE=w1:p2`;
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env ${env} node ${BUNDLE} --data --no-mouse`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   let out = '';
@@ -76,6 +80,7 @@ test('PTY: a line stream on disk is drawn as a chart, and a new point redraws it
   const common = mkdtempSync(join(tmpdir(), 'pty-chart-'));
   const dir = join(common, 'herdr-graph', 'streams', 'lanes', 'mon', 's', 'lat');
   mkdirSync(dir, {recursive: true});
+  plainView(common, 'mon');
   writeFileSync(join(dir, 'meta.json'), JSON.stringify({t: 'meta', v: 1, kind: 'line', title: 'Latency', unit: 'ms', created: T0}));
   appendFileSync(join(dir, 'active.jsonl'), Array.from({length: 40}, (_, i) => `${JSON.stringify({t: 'pt', ts: T0 + i * 5000, s: 'p95', y: 100 + (i % 9) * 10})}\n`).join(''));
   const env = `XDG_STATE_HOME=${PTY_STATE} DATA_REPO=${common} DATA_LANE=mon`;

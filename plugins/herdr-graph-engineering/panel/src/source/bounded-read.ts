@@ -10,6 +10,7 @@
 //   6. more than max bytes: the text is cut at max, back to a whole UTF-8 character.
 // It never calls readFile on a whole file.
 
+import {isUtf8} from 'node:buffer';
 import {closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync, type Stats} from 'node:fs';
 import {lstat, open, realpath, stat} from 'node:fs/promises';
 import {basename} from 'node:path';
@@ -18,7 +19,9 @@ import {basename} from 'node:path';
 export const REPORT_MAX = 256 * 1024;
 
 export type Bounded =
-  | {readonly ok: true; readonly text: string; readonly cut: boolean; readonly size: number; readonly stamp: string}
+  | {readonly ok: true; readonly text: string; readonly cut: boolean; readonly size: number; readonly stamp: string;
+      /** False: some of the bytes are no UTF-8, and the text has the replacement character for them. */
+      readonly utf8?: boolean}
   | {readonly ok: false; readonly reason: string};
 
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
@@ -70,7 +73,7 @@ function grow(buf: Buffer, max: number): Buffer {
 }
 
 function result(buf: Buffer, got: number, max: number, s: Stats): Bounded {
-  return {ok: true, text: cutUtf8(buf.subarray(0, got), max), cut: got > max, size: s.size, stamp: stampOf(s)};
+  return {ok: true, text: cutUtf8(buf.subarray(0, got), max), cut: got > max, size: s.size, stamp: stampOf(s), utf8: isUtf8(buf.subarray(0, got))};
 }
 
 /** Reads at most `max` bytes of a regular file; gives up after `timeoutMs` (2 s). */

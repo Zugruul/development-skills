@@ -3,7 +3,8 @@
 # One tick at a time per lane folder, and no event lost (plan E.9). Three steps:
 #   tick_request DIR [LANE]
 #                      a caller: write the `again` flag (with no LANE, a full request, also the full
-#                      flag .tick-again-all), then try to take the lock (mkdir). On
+#                      flag .tick-again-all; with a LANE, the flag names it, one line a request:
+#                      tick_asked), then try to take the lock (mkdir). On
 #                      success it writes its pid through a temporary file renamed to `pid` (a reader
 #                      sees no pid file or a whole one) and returns 0: the caller runs the tick.
 #                      On failure the stale rule runs, and it returns 1.
@@ -54,7 +55,7 @@ tick_request() { # dir [lane]
     # a full request (no lane) also writes the full flag, first: a lane-scoped holder that sees it
     # runs its next round without its lane, or hands it off without its lane (engine.sh tick)
     [ -n "${2:-}" ] || : >"$d/.tick-again-all"
-    : >"$d/.tick-again"
+    printf '%s\n' "${2:-}" >>"$d/.tick-again"
     tick_take "$d" && return 0
     l="$(tick_lock_dir "$d")"
     if lock_reap "$l"; then tick_take "$d" && return 0; fi
@@ -162,7 +163,21 @@ tick_pending() { [ -e "$1/.tick-again" ] || [ -e "$1/.tick-again-all" ]; } # dir
 # serves it or hands it off without its lane; a lane-scoped run defers its own lane
 tick_defer() {
     [ -n "${2:-}" ] || : >"$1/.tick-again-all"
-    : >"$1/.tick-again"
+    printf '%s\n' "${2:-}" >>"$1/.tick-again"
+}
+
+# tick_asked DIR: 1 when no request waits (a run that started after it took it); else 0, and prints the lane
+# when every request that waits names the same one. Nothing printed: more than one lane, a full request, or
+# a flag that names none (an older copy wrote it): only a full tick serves them all
+tick_asked() {
+    local l one=""
+    tick_pending "$1" || return 1
+    [ ! -e "$1/.tick-again-all" ] || return 0
+    { while IFS= read -r l; do
+        [ -n "$l" ] && { [ -z "$one" ] || [ "$one" = "$l" ]; } || return 0
+        one="$l"
+    done <"$1/.tick-again"; } 2>/dev/null || { tick_pending "$1"; return; }
+    printf '%s' "$one"
 }
 
 tick_finish() { # dir
