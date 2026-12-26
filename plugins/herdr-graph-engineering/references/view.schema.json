@@ -95,7 +95,7 @@
         "type_words": {"description": "The words of the user that name the type (lane.sh new --words; every new hotfix lane has them); empty when none.", "$ref": "#/$defs/text"},
         "repo": {"type": ["string", "null"]},
         "root": {"description": "The repository root: the key of view-repos.json repos and of the closed-keep.", "$ref": "#/$defs/text"},
-        "question": {"description": "The open question line of the lane, else the live asks of its agents, joined; empty when none.", "$ref": "#/$defs/text"},
+        "question": {"description": "The open question line of the lane, else the live asks of its agents, joined, else why its start is late and the command that repairs it; empty when none.", "$ref": "#/$defs/text"},
         "question_live": {"description": "question holds live asks only, no recorded question.", "type": "boolean"},
         "attention": {"description": "Lines that need the user's eye.", "$ref": "#/$defs/texts"},
         "stuck": {"$ref": "#/$defs/text"},
@@ -129,6 +129,7 @@
         "entered_today": {"type": "array", "items": {"$ref": "#/$defs/entered"}},
         "questions": {"description": "The open questions (no answer yet).", "type": "array", "items": {"$ref": "#/$defs/question"}},
         "asks": {"description": "The live asks of agents, beside the recorded questions.", "type": "array", "items": {"$ref": "#/$defs/ask"}},
+        "blocks": {"description": "The agents that wait for the user in their own pane: a refused action, an open permission prompt, another open dialog. Not in older views.", "type": "array", "items": {"$ref": "#/$defs/block"}},
         "ui_asks": {"description": "The ui-design hub decisions an agent of the lane waits on (src/uiasks.sh); absent when none. The lane is under NEEDS YOU while one is open.", "type": "array", "items": {"$ref": "#/$defs/uiAsk"}},
         "open_criteria": {"$ref": "#/$defs/texts"},
         "closed": {"description": "The close time; empty while the lane is open.", "$ref": "#/$defs/text"},
@@ -396,6 +397,22 @@
       },
       "additionalProperties": false
     },
+    "block": {
+      "description": "An agent that waits for the user in its own pane. A front end only switches to that pane; it sends and answers nothing.",
+      "type": "object",
+      "required": ["node", "agent", "kind", "action", "reason", "judged", "at", "count", "gen"],
+      "properties": {
+        "node": {"type": "string"},
+        "agent": {"type": "string"},
+        "kind": {"description": "refused: the client's own check stopped an action, and the agent stopped. permission: a permission prompt is open. dialog: another dialog is open.", "enum": ["refused", "permission", "dialog"]},
+        "action": {"description": "The action in plain words, at most 200 characters, secrets replaced; empty for a dialog. For refused: the last refused action, not always the cause of the stop.", "type": "string"},
+        "reason": {"description": "What the check said, as text only; empty when none.", "type": "string"},
+        "judged": {"description": "false: the check gave no verdict, so nobody judged the action.", "type": "boolean"},
+        "at": {"description": "When it was refused or asked; empty for a dialog.", "type": "string"},
+        "count": {"description": "The refused actions of this turn; 1 for the other kinds.", "type": "integer"},
+        "gen": {"description": "The item's generation: the next one of the same agent has a new one.", "type": "string"}
+      }
+    },
     "ask": {
       "description": "A live ask of an agent (its screen or its Stop hook).",
       "type": "object",
@@ -613,7 +630,7 @@
       "type": "object",
       "required": ["type", "id", "project", "repo", "worktree", "lane", "version", "until", "next_item", "links", "items"],
       "properties": {
-        "type": {"description": "local (its port is checked), ephemeral, or another word such as staging (checked by HTTP).", "type": "string"},
+        "type": {"description": "The name of the environment: local (this computer; its port is checked), production, preview, staging, development, or ephemeral (made for a short time only); these are checked by HTTP.", "type": "string"},
         "id": {"type": "string"},
         "project": {"type": "string"},
         "repo": {"description": "The primary checkout of its repository, or empty.", "type": "string"},

@@ -4,16 +4,23 @@
 // nothing else, so no request hides another and none takes another's identity. Pure.
 
 import {laneKey, shortTitle, waitsForUser} from './derive.js';
+import {cleanText} from './clean.js';
 import type {FileRef} from './file-refs.js';
-import type {Lane, LiveAsk, UiAsk} from './types.js';
+import {clockText} from './stats.js';
+import type {Block, Lane, LiveAsk, UiAsk} from './types.js';
 
 /** A request's identity: a recorded question by id, a live ask by its node, agent and generation, a ui-design
- * hub decision by its card id and ask time (with its hub page), or the old line. */
+ * hub decision by its card id and ask time (with its hub page), an agent that waits in its own pane by its node,
+ * agent and generation, or the old line. */
 export type RequestRef =
   | {readonly kind: 'question'; readonly id: number}
   | {readonly kind: 'live'; readonly node: string; readonly agent: string; readonly gen: string}
   | {readonly kind: 'ui'; readonly id: string; readonly created: number; readonly url: string}
+  | {readonly kind: 'block'; readonly node: string; readonly agent: string; readonly gen: string}
   | {readonly kind: 'line'};
+
+/** A request that an answer can settle: never an agent that waits in its own pane, so no answer box and no answer can be of one. */
+export type AnswerRef = Exclude<RequestRef, {readonly kind: 'block'}>;
 
 export interface OpenRequest {
   readonly ref: RequestRef;
@@ -46,7 +53,7 @@ export function askGen(a: LiveAsk): string {
 
 /** "question:7", "live:impl:claude-x-impl:<gen>", "line": the same request gives the same key. */
 export function refKey(ref: RequestRef): string {
-  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'ui' ? `ui:${ref.id}:${ref.created}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}:${ref.gen}` : 'line';
+  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'ui' ? `ui:${ref.id}:${ref.created}` : ref.kind === 'live' || ref.kind === 'block' ? `${ref.kind}:${ref.node}:${ref.agent}:${ref.gen}` : 'line';
 }
 
 /** The addressed-map key of a live ask of the lane. */
@@ -81,7 +88,30 @@ export function hubCardOf(lane: Lane, a: LiveAsk): UiAsk | undefined {
   return /^(?:\/|[A-Za-z]:[\\/])\S*$/.test(text) ? cards.at(-1) : undefined;
 }
 
-/** Every open request of the lane, in this order: recorded questions, live asks, ui-design hub decisions, the old line. */
+/** The words of an agent that waits in its own pane: its title and its lines. The last refused action is not always the cause of the stop, so it is only named as the last one. */
+function blockWords(b: Block): {readonly title: string; readonly lines: readonly string[]} {
+  const action = cleanText(b.action);
+  const reason = cleanText(b.reason);
+  if (b.kind === 'dialog') return {title: `${b.node}: waits on its screen`, lines: ['Go there. Read the dialog.']};
+  if (b.kind === 'permission') return {title: `${b.node}: waits for your approval`, lines: [...(action ? [action] : []), 'Go there. Answer the prompt yourself.']};
+  const why = !b.judged ? ['The check gave no answer. Nobody judged the action.'] : !reason ? [] : [`${reason.startsWith('[') ? 'Rule' : 'Reason'}: ${reason}`];
+  return {title: `${b.node}: an action was refused`, lines: [`Last refused action${b.at ? `, ${clockText(b.at, false)}` : ''} (${b.count} of ${b.count}):`, action, ...why, 'Go there. Tell the agent what you decide.']};
+}
+
+/** Whether an engine line (view.json attention) says what an item of blocks says already. */
+export function saidByBlock(lane: Lane, line: string): boolean {
+  return (lane.blocks ?? []).some((b) => line.startsWith(`${b.node}: ${b.agent} is blocked, `) || line.startsWith(`${b.node}: ${b.agent}: an action was refused `));
+}
+
+/** The requests that an answer can settle: not an agent that waits in its own pane, where only the user acts. */
+export function answerable(lane: Lane): (OpenRequest & {readonly ref: AnswerRef})[] {
+  return openRequests(lane).filter((r): r is OpenRequest & {readonly ref: AnswerRef} => r.ref.kind !== 'block');
+}
+
+/** What the panel says for a key that an item of blocks does not take. */
+export const PANE_ONLY = 'only you can do this, in its pane: f goes there';
+
+/** Every open request of the lane, in this order: recorded questions, live asks, agents that wait in their own pane, ui-design hub decisions, the old line. */
 export function openRequests(lane: Lane): OpenRequest[] {
   const out: OpenRequest[] = [];
   const waiting = lane.questions.filter(waitsForUser);
@@ -98,6 +128,11 @@ export function openRequests(lane: Lane): OpenRequest[] {
     const line = liveLine(a.node, a.agent, hub ? hub.title : a.text);
     out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null,
       ...(a.files?.length ? {files: a.files} : {}), ...(hub ? {hub} : {})});
+  }
+  // a refused action, an open permission prompt or another dialog: the user acts in the agent's pane ([focus])
+  for (const b of lane.section === 'closed' ? [] : lane.blocks ?? []) {
+    const {title, lines} = blockWords(b);
+    out.push({ref: {kind: 'block', node: b.node, agent: b.agent, gen: b.gen}, node: b.node, agent: b.agent, title, text: lines.join('\n'), since: b.at || null});
   }
   // a ui-design hub decision an agent waits on: the user picks on its decision page ([open])
   for (const u of lane.ui_asks ?? []) {
@@ -121,9 +156,9 @@ export function findRequest(lane: Lane, ref: RequestRef): OpenRequest | undefine
   return openRequests(lane).find((r) => refKey(r.ref) === k);
 }
 
-/** The text a request shows on one line: a live ask with its node and agent, else its first line. */
+/** The text a request shows on one line: a live ask with its node and agent, an agent that waits in its pane by its title, else its first line. */
 export function requestLine(r: OpenRequest): string {
-  return r.ref.kind === 'live' ? liveLine(r.node, r.agent, r.text) : (r.text.split('\n')[0] ?? '');
+  return r.ref.kind === 'live' ? liveLine(r.node, r.agent, r.text) : r.ref.kind === 'block' ? r.title : (r.text.split('\n')[0] ?? '');
 }
 
 /** Whether an agent asks live: a live ask in the list; an older view: its question_live flag. */

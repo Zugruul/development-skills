@@ -147,7 +147,7 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | --- | --- |
 | Something **only the user** can do: a slash command (`/reload-plugins`, `/compact`), a restart, a session decision | `session.sh add --list needs --title "<a few words>" --text "<what, and why>" [--prompt "<exact text>"]... [--pane P]`; `--pane P` for an item the user acts on in a pane (orchestrator-needs.md) |
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
-| A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode "Allow always") | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
+| A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports) | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running.md`, "Queued lanes") |
 | A server to test | `servers.sh add` |
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |

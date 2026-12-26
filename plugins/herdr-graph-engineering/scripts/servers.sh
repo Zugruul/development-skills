@@ -2,8 +2,17 @@
 # shellcheck source-path=SCRIPTDIR
 # servers.sh -- the only writer of the servers that the graph panel shows under SERVERS (README.md, "Servers").
 #
-# A server is a program or an environment that a person can open: a local server of a worktree, an ephemeral
-# environment, any other type. It has links, a version, a state and a checklist of what to test there.
+# A server is a program or an environment that a person can open. It has links, a version, a state and a
+# checklist of what to test there. Its type is the name of its environment:
+#   local         this computer                         --type local --id my-feature --link http://localhost:4300
+#   production    the environment with that name        --type production --id shop --link https://shop.example.test
+#   preview       (the same)                            --type preview --id shop --link https://preview.example.test
+#   staging       (the same)                            --type staging --id shop --link https://staging.example.test
+#   development   (the same)                            --type development --id shop --link https://dev.example.test
+#   ephemeral     only an environment that is made for a short time and then goes away
+#                                                       --type ephemeral --id pr-1234 --until +8h --link https://pr-1234.example.test
+# ephemeral is refused when each link is on this computer or on a private address. local gives a warning when
+# each link is on another host. An entry that exists keeps its type.
 # Files, in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph: servers.json (the entries and the ticks),
 # servers-state.json (the check results), servers-allow (the hosts that the user permits, one a line).
 #
@@ -19,7 +28,8 @@
 #   servers.sh item set --type T --id I --item N [--text TEXT] [--cannot REASON | --can]
 #   servers.sh item del|tick|untick --type T --id I --item N [--version V] V: refused when the server has another
 #   servers.sh del --type T --id I
-#   servers.sh list [--json]
+#   servers.sh list [--json]     a local server shows its ports (:4300), each one time: those of its links on this
+#                                computer or on a private address
 #   servers.sh apply < FILE      many servers: {"servers": [{type, id, project, repo, worktree, lane, version,
 #                                until, links: [{label, url, check}], items: [{text, cannot}]}]}. All or none.
 #                                Ticks and item ids in it are ignored
@@ -32,6 +42,10 @@
 #                                computer (localhost, 127.x.x.x, [::1]) needs none
 #   servers.sh lane-closed --repo R --lane L        (lane.sh) removes the local servers of that lane
 #   servers.sh lane-renamed --repo R --lane L --to NEW
+#   servers.sh lane-report --repo R --lane L < TEXT (report.sh) adds each server of this computer that the text
+#                                names with its port (http://localhost:4300), when that port is open and no server
+#                                of the list has it. It looks at the first 5 ports of the text only, and stores the
+#                                address with no path
 # The state is that of one link: the one with the check, else the first. A local server: up when its port is
 # open, down when it is refused. Others, one HTTP GET: up for 2xx and a redirect to the same host, down for 5xx
 # and a refused connection. All else is unknown. A result older than 5 min counts as unknown.
@@ -58,7 +72,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 case "$cmd" in link | item) [ $# -gt 0 ] || usage "$USAGE"; cmd="$cmd-$1"; shift ;; esac
-case "$cmd" in add | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed) ;; *) usage "$USAGE" ;; esac
+case "$cmd" in add | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed | lane-report) ;; *) usage "$USAGE" ;; esac
 
 D="$(servers_dir)"
 FILE="$D/servers.json" STATE_FILE="$D/servers-state.json" ALLOW_FILE="$D/servers-allow"
@@ -326,14 +340,14 @@ apply)
     if jq -e 'any(.[] | objects; has("next_item") or any(.items[]?; has("tick") or has("id")))' <<<"$in" >/dev/null 2>&1; then
         echo "IGNORED ticks and item ids in the input: only a person ticks, with the panel or servers.sh item tick"
     fi
-    change 'reduce $list[] as $e ({doc: ., said: []}; .said as $s | (.doc | register($e; $cwd)) | .said = $s + [.said])' --input list "$list"
+    change 'reduce $list[] as $e ({doc: ., said: []}; .said as $s | (.doc | register($e; $cwd)) | .said = $s + .said)' --input list "$list"
     start_check ;;
 link-add)
     no_secret "$(jq -c --arg l "$label" --arg u "$url" '. + {links: [{label: $l, url: $u}]}' <<<"$CHANGE")"
     run_jq "$CHANGE" '. + {links: [{label: $l, url: $u, check: $k}]} | normal | .links[0]' --arg l "$label" --arg u "$url" --argjson k "$([ "$check" -eq 1 ] && echo true || echo false)"
     link="$OUT"
     named; here
-    change "$(at 'merge_link($l)' '{said: "LINK \($l.label) of \($c | name)"}')" --argjson l "$link"
+    change "$(at '. as $was | merge_link($l) | right_type($was)' '{said: ["LINK \($l.label) of \($c | name)", ($new | type_warning)]}')" --argjson l "$link"
     start_check ;;
 link-del)
     [ "$label_set" -eq 1 ] || die "--label names the link" 2
@@ -380,7 +394,7 @@ list)
     if [ "$as_json" -eq 1 ]; then jq . <<<"$OUT"; exit 0; fi
     jq -r "$SERVERS_JQ"' if .servers == [] then "SERVERS 0 (add one: servers.sh add --type T --id I --link URL)" else "SERVERS \(.servers | length)", (.servers[]
         | .version as $v
-        | "\(name)  \(.state)  \(.done)/\(.total)  \([(.project | select(. != "")), (if .lane == "" then "no lane" else "lane \(.lane)" end), (.version | select(. != "") | "version \(.)")] | join(" · "))\(if .state == "up" then "" else "  (\(.why))" end)",
+        | "\(name)\(ports | if . == [] then "" else "  " + (map(":\(.)") | join(" ")) end)  \(.state)  \(.done)/\(.total)  \([(.project | select(. != "")), (if .lane == "" then "no lane" else "lane \(.lane)" end), (.version | select(. != "") | "version \(.)")] | join(" · "))\(if .state == "up" then "" else "  (\(.why))" end)",
           (.links[] | "  \(.label)  \(.url)"),
           (.items[] | if .cannot != null then "  [-] \(.id) \(.text) (cannot be tested here: \(.cannot))"
               elif .tick == null then "  [ ] \(.id) \(.text)"
@@ -398,6 +412,30 @@ allow)
     if [ -n "$del" ]; then printf 'NOT ALLOWED %s\n' "$h"; else printf 'ALLOWED %s\n' "$h"; fi
     start_check ;;
 check) check_all "$now_" ;;
+lane-report)
+    lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
+    [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"
+    # each port one time, in the order of the text. A server listens on 0.0.0.0, but a person opens 127.0.0.1
+    found="$(head -c "$MAX" | LC_ALL=C grep -aoiE 'https?://(localhost|127(\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1\]):[0-9]+' | tr '[:upper:]' '[:lower:]' |
+        sed 's/0\.0\.0\.0/127.0.0.1/' | awk -F: '$NF >= 1 && $NF <= 65535 && !seen[$NF + 0]++' | head -5)"
+    [ -n "$found" ] || exit 0
+    here
+    [ "$(jq -r .worktree <<<"$CWD")" = "" ] || ! v="$(git rev-parse --short HEAD 2>/dev/null)" || put version "$v"
+    no_secret "$CHANGE"
+    base="$CHANGE" added=0
+    while IFS= read -r url; do
+        p="$((10#${url##*:}))" h="${url#*://}"
+        read_doc
+        run_jq "$DOC" 'any(.servers[]; local_ports | index([$p]) != null)' --argjson p "$p"
+        [ "$OUT" = false ] || continue
+        [ "$(ask port "$url" "${h%:*}" "$p" </dev/null | jq -r .state)" = up ] || continue
+        # the lane's name is the id of its first server, as the roles say; another one has its port in the id
+        run_jq "$DOC" '(if any(.servers[]; .type == "local" and .repo == $b.repo and .id == $b.lane) then "\($b.lane)-\($p)" else $b.lane end) as $id
+            | $b + {type: "local", id: $id, links: [{label: "app", url: $u}]} | normal' --argjson b "$base" --argjson p "$p" --arg u "$url"
+        CHANGE="$OUT" added=1
+        change 'register($c; $cwd) | .said = "SERVER ADDED \($c | name)  \($c.links[0].url)  (the report names it, and it was not in the list; when nobody tests it: servers.sh del --type local --id \($c.id))"'
+    done <<<"$found"
+    [ "$added" -eq 0 ] || start_check ;;
 lane-closed | lane-renamed)
     lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
     [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"

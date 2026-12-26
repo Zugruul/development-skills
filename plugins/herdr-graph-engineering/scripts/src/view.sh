@@ -860,7 +860,7 @@ view_build() {
                  elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) elif ($live | length) == 0 then null else {kind: "gone"} end)
                  elif $a.status == "blocked" then
                      (if ($cl.kind // "") == "question" then ($cl | drift_of)
-                      elif ($cl.kind // "") == "permission" then {kind: "blocked", ref: ($cl.ref // ""), source: $cl.source}
+                      elif ($cl.kind // "") == "permission" then {kind: "blocked", ref: ($cl.ref // ""), action: ($cl.action // $cl.ref // ""), source: $cl.source}
                       else {kind: "blocked"} end)
                  elif ($a.status == "idle" or $a.status == "done") then
                      (if $cl != null and (($cl.kind // "") | IN("none", "permission") | not) then ($cl | drift_of)
@@ -887,12 +887,24 @@ view_build() {
               # finished while work of its own runs in the background (drift.sh judge_busy): a RESULT line
               # (pass, fail, changes) is said all the same, so it is recorded; a stopped is not yet
               | (($a.status // "") | IN("idle", "done")) as $settled
+              # an action that the check of the client refused in the turn that ended (hook.sh denied, a file of its
+              # own beside the claim): the agent waits for the user, so its stop is "refused". A new turn ends it
+              | (($l.claims["\($n).refused"] // null) | if . != null and ($s.run // "") != "" and .run == $s.run then . else null end) as $rfs
+              # a turn that reported a step (a check of a monitor) is no such stop
+              | (if $rfs.open == true and ((if $cl != null then $cl.kind else $read.kind end) // "") != "step" then $rfs else null end) as $rf
+              # the user answered after a refusal, and Herdr does not show the agent at work yet (60 s at most):
+              # not a stop, else a nudge would land on the words of the user
+              | ($rfs != null and $rfs.open != true and $cl == null
+                 and ($clock - (($rfs.over_at // "" | fromdateiso8601?) // 0)) < 60) as $resumed
               | (if ($said.kind // "" | IN("pass", "fail", "changes", "result-blocked", "result-skipped", "stopped")) and $settled
                  then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
               # a "stopped" nobody judged yet is not said either: its screen may show a background shell
               | (if $bgkey != "" and $said.kind == "stopped" and (($verdict.busy // false) or $verdict == null)
                  then null
+                 elif ($said.kind // "") == "stopped" and $resumed then null
+                 elif ($said.kind // "") == "stopped" and $rf != null then
+                     {kind: "refused", ref: ($rf.action // ""), reason: ($rf.reason // ""), judged: ($rf.judged != false), count: ($rf.count // 1), source: $rf.source, at: $rf.at, stamp: "\($rf.at)#\($rf.total // 1)"}
                  # a monitor lane between checks: its agent waits, it did not stop (watching)
                  elif ($said.kind // "") == "stopped" and ($l.pattern // "") == "monitor" then null else $said end) as $drift
               # seen: a screen did show the work (a failed read alone holds, but claims nothing); a RESULT
@@ -948,6 +960,7 @@ view_build() {
           | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
+               elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); waits for you"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
                elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"
                elif (.kind | startswith("step-")) then "\($n): step \(.ref) (\($ag))"
@@ -957,6 +970,15 @@ view_build() {
                elif .kind == "gate-stalled" then "\($n): no gate output for \(.ref)"
                else "\($n): \($ag) stopped without a RESULT line" end]
              ) as $real
+          # the agents that wait for the user in their own pane: a refused action, an open permission prompt, or
+          # another open dialog. A dialog whose node has an open question is that question
+          | [if $l.closed_file or ($l.state // "") == "closed" then empty else $nodes[] end
+             | select((.drift.kind // "") | IN("refused", "blocked")) | . as $x
+             | (if .drift.kind == "refused" then "refused" elif (.drift.source // "") == "permission-hook" then "permission" else "dialog" end) as $k
+             | select($k != "dialog" or (any(($l.questions // [])[]; .answer == null and .node == $x.node and waits_for_user($afkids)) | not))
+             | {node, agent, kind: $k, action: (if $k == "refused" then .drift.ref else .drift.action // "" end), reason: (.drift.reason // ""),
+                judged: (.drift.judged != false), at: (if $k == "dialog" then "" else .drift.at // .claim.at // "" end), count: (.drift.count // 1),
+                gen: "\($k):\(.run):\(if (.drift.stamp // "") != "" then .drift.stamp else .seq // "" end)"}] as $blocks
           # merged with every node done, but an extra done criterion is unmet: not done yet
           | (($l | lstatus) == "open" and $merged != null and ($unfinished | length) == 0
               and any(($l.done_extra // [])[]; .met != true and .superseded == null)) as $held
@@ -1020,7 +1042,8 @@ view_build() {
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
              elif $st == "done" and ($l | merge_asked) then "needs"
              elif $st == "done" or $st == "merged" then $st
-             elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
+             # a start that does not end is no work (src/state.sh start_late)
+             elif $asked or ($asks | length) > 0 or ($blocks | length) > 0 or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
           # the section without needs: where the lane goes once the user has answered (the panel
           # moves an addressed lane there before the next tick)
@@ -1109,7 +1132,7 @@ view_build() {
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              # the reason of the lane type and the words of the user that name it ("" in an older lane file)
              type_why: ($l | type_why), type_words: ($l | type_words),
-             question: (if $q != "" then $q else ($asks | join("; ")) end),
+             question: (if $q != "" then $q elif ($asks | length) > 0 then ($asks | join("; ")) else ($l | start_late_text) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
@@ -1139,6 +1162,8 @@ view_build() {
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
                  | {node, agent: (.agent // ""), text: (.drift | ask_words), gen: ask_gen($t; .run; .seq)} + (if ($f | length) > 0 then {files: $f} else {} end)],
+             # each agent that waits for the user in its own pane: only [focus], nothing the panel or the orchestrator sends
+             blocks: $blocks,
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)

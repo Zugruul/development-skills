@@ -10,7 +10,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 epic.sh make|set|rename|merge|order|park|open|close|undo|restore|show|find|count|week   the only writer of epics and initiatives (README.md, "Epics"); lane.sh and engine.sh also take --task for --lane
 herdr-lists.sh config|write|startup|event                the epics in Herdr's own lists (herdr-lists.md): config prints the text for the user's Herdr configuration; the others write the lists
-servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow   the only writer of the servers you can test (README.md, "Servers"); check finds their state and removes the ended ones
+servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow   the only writer of the servers you can test (README.md, "Servers"); check finds their state and removes the ended ones; report.sh adds the local ones that a report names (lane-report)
 session.sh set|add|del|show|find|stamp|chat-rules|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file, then preflight.sh
 preflight.sh [--session S]                              the tools the installed plugins need (socat for ui-design): install without a prompt, else one NEEDS YOU item
@@ -18,7 +18,7 @@ notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the o
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
-hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions, stop a foreground wait of the orchestrator's chat
+hook.sh stop|prompt|ask|ask-done|permission|denied|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions, stop a foreground wait of the orchestrator's chat
 signal.sh herdr                                         the Herdr plugin's event hook
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see

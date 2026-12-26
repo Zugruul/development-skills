@@ -94,7 +94,7 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   const askedNodes = new Set(hidden.map((i) => i.node).filter((n) => n !== ''));
   // a dismissed live ask: its agent may still wait on its screen; that is the ask the user hid
   const dismissed = new Set((l.asks ?? []).filter((x) => live(liveAskKey(l, x))?.how === 'dismissed').map((x) => x.node));
-  const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual
+  const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual || (l.blocks?.length ?? 0) > 0
     || l.nodes.some((n) => (n.live === 'blocked' && !dismissed.has(n.node)) || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
   // the question line as the engine would write it now, never an answered request

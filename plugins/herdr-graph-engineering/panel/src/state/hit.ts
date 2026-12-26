@@ -19,7 +19,7 @@ import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
-import {serverConfirmCols, type ServerDrawn} from '../model/servers-cells.js';
+import {serverConfirmCols, serverRowLine, type ServerDrawn} from '../model/servers-cells.js';
 import {serverDelete} from './servers.js';
 import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
@@ -97,7 +97,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // any other click cancels it, and then acts
   if (state.noteArmed) {
     const keeps = intent.type === 'hover' || noteButtonAt(state, intent.line, intent.col, c) === state.noteArmed;
-    if (!keeps) return update({...state, noteArmed: null, message: ''}, intent, c);
+    if (!keeps) {
+      const off = {...state, noteArmed: null, message: ''};
+      // the button can hide a port of its row: a click where that port shows again only cancels
+      if (portAt(off, intent.line, intent.col, c) && !portAt(state, intent.line, intent.col, c)) return [off, null];
+      return update(off, intent, c);
+    }
   }
   // the card's armed [x]: a click on its [confirm?] (the same move) dismisses; the mouse moving keeps it;
   // any other click disarms it and then acts, as a key does (state/update.ts)
@@ -347,6 +352,9 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
   if (target.kind === 'server' && noteButtonAt(state, line, col, ctx) === target.id) return serverDelete(state, target);
+  // a port of a local server is a link: one plain click opens it, also on an unselected row
+  const port = target.kind === 'server' ? portAt(state, line, col, ctx) : null;
+  if (port) return [next, {type: 'openUrl', url: port, web: true}];
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
@@ -384,6 +392,15 @@ function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context
   return col >= b.from && col < b.to ? target.id : null;
 }
 
+/** The link of the port of a local server at a line and column of the control screen's list, or null. */
+function portAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  const r = line - listTop;
+  if (state.popup || state.screen !== 'control' || r < 0 || r >= listRows || col >= listWidth || (d && line >= d.top && col >= d.left)) return null;
+  const row = ctx.rows[listScroll(state, ctx) + r];
+  return row?.kind === 'server' ? segAt(serverRowLine(row, false, listWidth, state.noteArmed === row.id).line, col)?.open ?? null : null;
+}
+
 /** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */
 export function interactiveAt(state: PanelState, line: number, col: number, ctx: Context): boolean {
   return clickHit(state, line, col, ctx) !== null;
@@ -403,7 +420,8 @@ function linkAt(state: PanelState, line: number, col: number, ctx: Context): str
   const onDetail = d !== null && line >= d.top && col >= d.left;
   // the number of a pull request on the epics screen
   if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(line, col, ctx)?.open ?? null;
-  if (!onDetail) return null;
+  // a port of a server in the list
+  if (!onDetail) return portAt(state, line, col, ctx);
   if (ctx.server) return serverSeg(state, line, col, ctx)?.open ?? null;
   const target = detailTarget(state, line, col, ctx);
   return target?.intent.type === 'open' ? target.intent.url : null;

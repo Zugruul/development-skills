@@ -37,7 +37,7 @@ This file is the contract between the engine and a front end. A front end is a p
 
 The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
 
-A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, the data mark in a cleared lane's file (`closed/cleared/<lane>.yaml`, `<lane>.2.yaml`, ...: the lines of the top-level key `data`), and a report file that a node names. `panel/README.md` names them.
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, the data mark in a cleared lane's file (`closed/cleared/<lane>.yaml`, `<lane>.2.yaml`, ...: the lines of the top-level keys `created` and `data`), and a report file that a node names. `panel/README.md` names them.
 
 ## view.json
 
@@ -57,6 +57,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
+| `blocks` | the engine built the entry with this field (an older view has none): the agents that wait for the user in their own pane |
 | `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
@@ -64,8 +65,13 @@ A front end also reads files that are not in this contract: the session files (`
 
 Rules of a lane entry:
 
-- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
+- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A lane whose start did not end in 3 minutes has the section `needs`: `question` holds the reason and the command that repairs it, `question_live` is false, and `questions` has no entry for it. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
+- `blocks` lists the agents that wait for the user in their own pane (`$defs/block`). An open or paused lane is under NEEDS YOU while it has one. A merged or done lane stays in its section and shows the item there. The kinds:
+  - `refused`: the client's own check refused an action, and the agent then ended its turn with no result, step or question. `action` is the last refused action of that turn, and `count` is how many there were. It is not always the cause of the stop, so a front end says "last refused action". `judged` is false when the check gave no answer. The item ends when the agent works again or the node ends.
+  - `permission`: a permission prompt is open. `action` names what the agent wants to do.
+  - `dialog`: Herdr says that the agent is blocked, and no hook says on what. A dialog of a node with an open question has no item, because the question is the item.
+- A front end shows `[focus]` for an item of `blocks` and nothing else: no `[start]`, no `[send]`, no answer box, and "address all" leaves it out. `action` and `reason` are text of an agent and of a check: never a command to run and never a button. Only the user answers a permission prompt.
 - `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
 - The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
@@ -152,6 +158,7 @@ The rules of what a front end shows:
 - **The state** comes from one link: the one with `check: true`, else the first. Its result is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`.
 - **ended**: `until` is not empty and is in the past. This comes before each other state.
 - **unknown**: no link; no result; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **The ports** of a server of type `local` are those of its links on this computer or on a private address, each one time, in the order of the links. The port of a link with no written port is 80 or 443. A press on a port opens the first link with it. Another type has no ports.
 - **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
 - A front end checks again that a link is an http or https URL before it opens it.
 
@@ -208,14 +215,14 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 
 | File | Holds | Records |
 | --- | --- | --- |
-| `class.json` | One object | `{class, tags}`: `protected` or `released` ([data-rules.md](data-rules.md), "The data pane"). Only in a marked lane. The writer makes it before the other files, so a reader can find it alone |
+| `class.json` | One object | `{class, tags, lane}`: `protected` or `released`, and the creation time (`created`) of the lane that wrote it; a class from an older version has no `lane` ([data-rules.md](data-rules.md), "The data pane"). Only in a marked lane. The writer makes it before the other files, so a reader can find it alone |
 | `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
 | `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
 | `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` |
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.
-- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there. A locked stream shows only its lock line. [data-rules.md](data-rules.md), "The data pane", says whose mark holds when lanes share a name.
+- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there. A `released` class holds only while the lane that it names is the last one of its name. What cannot be read counts as marked. A locked stream shows only its lock line. [data-rules.md](data-rules.md), "The data pane", says whose mark holds when lanes share a name.
 - A line that a stopped writer cut is not JSON. A reader skips it.
 - `counts.json` (display counters), `.lock/` and `.closed` are in the lane's stream folder too. They are not records.
 

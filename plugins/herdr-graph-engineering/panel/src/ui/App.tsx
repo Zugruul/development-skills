@@ -448,7 +448,7 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
   const drawKey = lookKey();
   const startsOff = useMemo(() => startsOffOf(rows, lanes, state.handed), [rows, lanes, state.handed]);
-  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
+  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} hoverLink={state.hoverLink} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
   const detail = d && server ? <ServerView drawn={server} width={d.width} height={d.height} scroll={open ? state.detailScroll : 0} rows={server.rows} hoverLink={state.hoverLink} />
     : d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
