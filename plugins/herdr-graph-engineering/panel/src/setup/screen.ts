@@ -2,7 +2,7 @@
 // narrow pane), and the keys at the bottom. When the pane is low, the index gets shorter first, then the
 // instructions scroll with the choice. The field and the keys always stay.
 
-import {chars, type Item, type Setup, type State} from './setup.js';
+import {chars, fits, type Item, type Setup, type State} from './setup.js';
 import {cut, pad, width, wrap} from './text.js';
 
 export type Color = 'cyan' | 'green' | 'red' | 'yellow';
@@ -88,7 +88,7 @@ function fieldRows(s: Setup, focus: string, cols: number): Row[] {
   const n = [...v].length;
   const size = s.savedSize(s.at);
   const head = `${on ? '▶ ' : '  '}${f.label}: `;
-  const shown = v ? (f.secret ? '•'.repeat(Math.min(n, 32)) : v.replace(/\n/g, ' ')) : size ? '(saved; a new paste replaces it)' : '(paste it here)';
+  const shown = v ? (f.secret || !fits(f, v) ? '•'.repeat(Math.min(n, 32)) : v.replace(/\n/g, ' ')) : size ? '(saved; a new paste replaces it)' : '(paste it here)';
   const say: Seg = v
     ? s.refused ? {t: `Not accepted: ${chars(n)}. A new paste replaces it.`, color: 'red'} : {t: `✓ ${chars(n)} pasted. Not saved yet: press Enter.`, color: 'green'}
     : {t: size ? `Saved: ${chars(size)}. Enter keeps the value.` : 'Nothing pasted yet.', dim: true};

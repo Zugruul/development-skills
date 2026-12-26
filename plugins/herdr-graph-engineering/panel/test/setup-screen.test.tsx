@@ -122,3 +122,13 @@ test('names in another script keep their width', () => {
   has(fits(s, 60, 24), '应用程序');
   fits(s, 90, 24);
 });
+test('a value in the wrong field: one without the form of its field never shows, also in a field that is not secret', () => {
+  const s = make();
+  paste(s, SECRET);
+  none(draw(s), SECRET, SECRET.slice(0, 6));
+  enter(s);
+  has(draw(s), 'Not accepted: 32 characters.');
+  none(draw(s), SECRET, SECRET.slice(0, 6));
+  paste(s, ID);
+  has(draw(s), ID);
+});

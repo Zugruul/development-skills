@@ -64,6 +64,8 @@ const count = (s: string): number => [...s].length;
 const tidy = (s: string): string =>
   // eslint-disable-next-line no-control-regex
   s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => (c === '\t' ? ' ' : '')).trim();
+/** The value has the form of its field. Another one never shows: it can be a secret that came in the wrong field. */
+export const fits = (f: Field, x: string): boolean => !f.pattern || matches(f, x);
 const matches = (f: Field, x: string): boolean => new RegExp(f.pattern ?? '', 'u').test(x);
 
 export class Setup {
