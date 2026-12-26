@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.158.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): a protected stream stays locked when it is not certain that its text is free (#1116) (`9e32febe`)
+
 ### v0.158.0 — 2026-12-26
 
 - feat(herdr-graph): the servers list shows ports, opens them with one press, and names the environment (#1120) (`ac6bda3e`)
