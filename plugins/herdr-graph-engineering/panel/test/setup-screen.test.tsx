@@ -132,3 +132,10 @@ test('a value in the wrong field: one without the form of its field never shows,
   paste(s, ID);
   has(draw(s), ID);
 });
+test('the env question in a low and narrow pane: the question, the path and both choices are in view', () => {
+  const s = make(definition((d) => { d.env_file = '/project/.env.production'; }));
+  s.go(0); paste(s, ID); enter(s); s.go(1); paste(s, SECRET); enter(s); s.go(2); paste(s, '998877665544332211'); enter(s); s.go(3); s.feed({type: 'key', key: 'down'});
+  while (s.focused()?.id !== 'check') s.feed({type: 'key', key: 'down'});
+  enter(s); s.go(4); enter(s);
+  for (const rows of [20, 18]) has(draw(s, 60, rows), 'Do you also want the 3 values', '/project/.env.production', '▶ No, do not add them', 'Yes, add them', 'Ctrl+C');
+});

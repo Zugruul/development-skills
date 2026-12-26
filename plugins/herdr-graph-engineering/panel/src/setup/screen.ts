@@ -127,9 +127,10 @@ function stepRows(s: Setup, cols: number): Row[] {
     const names = s.envNames();
     return [
       {line: [{t: 'One question before the end', bold: true, color: 'cyan'}]},
-      ...paragraph(`Do you also want the ${names.length === 1 ? 'value' : `${names.length} values`} in this file of the project?`, cols), ...paragraph(`  ${s.def.env_file ?? ''}`, cols, {bold: true}), GAP,
+      ...(s.envFault ? paragraph(`! ${s.envFault}`, cols, {color: 'red'}) : paragraph('The values go at the end of the file. This screen does not read the file and changes nothing that is in it. A name that is there already is then there two times, and most programs take the last one.', cols, {dim: true})), GAP,
       ...paragraph(`The names: ${names.join(', ')}`, cols), GAP,
-      ...(s.envFault ? paragraph(`! ${s.envFault}`, cols, {color: 'red'}) : paragraph('They go at the end of the file. This screen does not read the file and changes nothing that is in it. A name that is there already is then there two times, and most programs take the last one.', cols, {dim: true})), GAP,
+      // the question and the path directly above the choices: a low pane leaves out the first lines, never these
+      ...paragraph(`Do you also want the ${names.length === 1 ? 'value' : `${names.length} values`} in this file of the project?`, cols), ...paragraph(`  ${s.def.env_file ?? ''}`, cols, {bold: true}), GAP,
       ...items.map((it) => button(it, focus, cols)),
     ];
   }
@@ -177,7 +178,7 @@ function fit(rows: Row[], focus: string, room: number, fresh: boolean): Line[] {
   const on = flow.findIndex((r) => r.at === focus);
   const anchor = on >= 0 ? on : status >= 0 ? status : fresh ? 0 : Math.max(0, split - 1);
   // the text of a button stands above it, the sentence of a check above its buttons
-  const from = Math.min(Math.max(0, anchor - h + 1 + (anchor >= split ? Math.min(1, flow.length - 1 - anchor) : 0)), Math.max(0, flow.length - h));
+  const from = Math.min(Math.max(0, anchor - h + 1 + (anchor >= split || flow[anchor + 1]?.at ? Math.min(1, flow.length - 1 - anchor) : 0)), Math.max(0, flow.length - h));
   const seen: (Row & {n: number})[] = flow.slice(from, from + h).map((r, i) => ({...r, n: from + i}));
   const above = from;
   const below = flow.length - from - seen.length;
