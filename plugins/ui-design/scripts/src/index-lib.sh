@@ -78,11 +78,30 @@ ui_index_snapshot() {
     return 0
 }
 
+# ui_index_answers <index-state> -- each answered card as {id: {at, lines}}: when, and what
+# the user answered in plain words (plain-answer.jq).
+ui_index_answers() {
+    local f here
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "$1"/saved/*/answers/*.json; do
+        [[ -f "$f" && "$f" != *.fix-* ]] && cat "$f" && echo
+    done | jq -sc -L "$here" 'include "plain-answer"; map({key: .id, value: {at: .answered, lines: (.selection | plain)}}) | from_entries'
+}
+
+# ui_index_hub_answers <hub-state> <url> -- 0 when that hub itself answers on the url's port
+# (repo-root.sh must be sourced too).
+ui_index_hub_answers() {
+    local port="${2#http://127.0.0.1:}"
+    port="${port%%/*}"
+    [[ "$port" =~ ^[0-9]+$ ]] || return 1
+    [[ "$(UI_HUB_STATE="$1" ui_design_hub_owner "$1" "$port")" == self ]]
+}
+
 # ui_index_restore <index-state> <id> <ui-hub.sh> -- bring a torn-down card back:
 # its page, its answers (none is lost) and, without a final answer, its card; then
 # start its hub and point the entry at the hub's new port.
 ui_index_restore() {
-    local is="$1" id="$2" hub="$3" entry hs d f n restored=0 state=pending out port url
+    local is="$1" id="$2" hub="$3" entry hs d f n restored=0 state=pending out port url turn
     entry="$is/entries/$id.json"
     if ! ui_index_id_ok "$id" || [[ ! -f "$entry" ]]; then echo "no index entry '$id'"; return 1; fi
     hs="$(jq -r '.hubState // ""' "$entry")"
@@ -95,15 +114,21 @@ ui_index_restore() {
         n="${f##*/}"
         if [[ ! -f "$hs/outbox/$n" && ! -f "$hs/archive/answers/$n" ]]; then cp -p "$f" "$hs/outbox/$n"; restored=$((restored + 1)); fi
     done
-    if [[ -f "$hs/outbox/$id.json" || -f "$hs/archive/answers/$id.json" ]]; then state=answered
-    elif [[ ! -f "$hs/inbox/$id.json" ]]; then
+    if [[ -f "$hs/inbox/$id.json" ]]; then state=pending   # also a card asked again under its id
+    elif [[ -f "$hs/outbox/$id.json" || -f "$hs/archive/answers/$id.json" ]]; then state=answered
+    else
         if [[ -f "$hs/parked/$id.json" ]]; then mv -f "$hs/parked/$id.json" "$hs/inbox/$id.json"
         elif [[ -f "$d/card.json" ]]; then cp -p "$d/card.json" "$hs/inbox/$id.json"
         else echo "entry '$id' has no saved card"; return 1
         fi
     fi
-    out="$(UI_HUB_STATE="$hs" bash "$hub" start --port auto </dev/null 2>&1)"
-    port="$(tr -d '[:space:]' <"$hs/port" 2>/dev/null)"
+    for turn in 1 2; do
+        out="$(UI_HUB_STATE="$hs" bash "$hub" start --port auto </dev/null 2>&1)"
+        port="$(cat "$hs/port" 2>/dev/null)"
+        ui_index_hub_answers "$hs" "http://127.0.0.1:$port" && break
+        # it says that it runs, but it does not answer: start it once more
+        [[ $turn -eq 1 ]] && UI_HUB_STATE="$hs" bash "$hub" stop </dev/null >/dev/null 2>&1
+    done
     if ! grep -q '^RUNNING ' <<<"$out" || [[ ! "$port" =~ ^[0-9]+$ ]]; then
         echo "FAILED to restore '$id': its hub did not start -- $(tail -1 <<<"$out")"
         return 1

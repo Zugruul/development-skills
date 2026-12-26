@@ -5,7 +5,8 @@
 import {failingTag, laneKey, prTone, SECTION_ORDER, shortTitle, type PrTone} from './derive.js';
 import {cardDismissed, cardId, failingPrs, laneAsks, laneFailed, laneNext, prFailing, unhandled, WANTED_LABEL} from './lane-next.js';
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
-import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
+import {PANE_LINK} from './markdown.js';
+import {answerable, openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
 import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, WAITING_MARK, type Dismiss, type Row} from './row-model.js';
 import {handTarget, markedLabel, needsTarget, sendTarget, startTarget, waits, type Button} from './targets.js';
 import {buttonOff} from './button-state.js';
@@ -105,7 +106,7 @@ export type MoveRef =
   | {readonly kind: 'lane'; readonly key: string};
 
 /** What the move is: it decides the card's buttons (the plan's table 1.3). */
-export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'alert' | 'monitor-check' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
+export type MoveKind = 'approval' | 'question' | 'live' | 'block' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'alert' | 'monitor-check' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
 
 export interface Move {
   /** Its hand-over was sent and is open (state.handed): the button shows [waiting], the Reason that the orchestrator has it. */
@@ -139,13 +140,13 @@ export function moveKey(ref: MoveRef): string {
 }
 
 const LABEL: Readonly<Record<MoveKind, string>> = {
-  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator', alert: 'panel alert', 'monitor-check': 'failed check',
+  approval: 'plan approval', question: 'question', live: 'live ask', block: 'in its pane', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator', alert: 'panel alert', 'monitor-check': 'failed check',
   'needs-lane': 'needs you', failed: 'failed', landable: 'landable', merged: 'merged', done: 'done',
 };
 
 function requestMove(l: Lane, r: OpenRequest): Move {
   const key = laneKey(l);
-  const kind: MoveKind = r.ref.kind === 'question' ? (approvalOf(l, r.ref.id) ? 'approval' : 'question') : r.ref.kind === 'ui' ? 'ui' : 'live';
+  const kind: MoveKind = r.ref.kind === 'question' ? (approvalOf(l, r.ref.id) ? 'approval' : 'question') : r.ref.kind === 'ui' || r.ref.kind === 'block' ? r.ref.kind : 'live';
   return {ref: {kind: 'request', key, ref: r.ref}, kind, tier: 1, lane: l, request: r, name: l.lane, label: LABEL[kind], since: r.since, text: requestLine(r) || r.title};
 }
 
@@ -349,10 +350,11 @@ export function keyActsOnMove(key: CardKey, row: Row | undefined, m: Move, prUrl
   switch (key) {
     case 'a':
       if (m.ref.kind !== 'request') return false;
-      return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
+      return onTitle || (ofLane && m.lane !== null && answerable(m.lane).length === 1);
     case 's': return onTitle || (ofLane && handOver(m) !== null && m.lane?.section !== 'ingestion'); // there s starts the next item
     case 'O': return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
-    case 'f': return ofLane;
+    // on another row of the lane f takes the lane's own agent, not always the one of this item
+    case 'f': return m.kind === 'block' ? onTitle : ofLane;
     // a panel alert's title: w shows [why], s sends [fix] (state/update.ts startOf)
     case 'w': return onTitle && m.kind === 'alert';
     case 'x': return ofLane && row.kind !== 'title' && row.kind !== 'note' && closesWithX(m);
@@ -524,6 +526,8 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
     // an ask that waits on a hub card: [O open decision] opens its decision page; its report stays the Reason's link
     case 'live': return [answer(true), ...(m.request?.hub ? [keyed('O', 'open decision', 'files', [])] : files), focus(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
+    // an agent that waits in its own pane: [focus] goes to it, nothing else (the panel sends and answers nothing)
+    case 'block': return [keyed('f', 'focus', 'focus', m.request ? [`open:${PANE_LINK}${m.request.agent}`] : [], true)];
     // a ui-design hub decision: [open] (its decision page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': {

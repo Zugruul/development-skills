@@ -584,7 +584,7 @@ refresh)
     # to it, and it never runs a tick itself
     bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true ;;
 next-needs-me)
-    agent="$(bash "$HERE/status.sh" --json --cached | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
+    agent="$(bash "$HERE/status.sh" --json --cached | jq -r '[.[] | select(.section == "needs") | ((.blocks // [])[], (.nodes[] | select(.live == "blocked"))) | .agent][0] // empty')"
     if [ -n "$agent" ]; then
         hx agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
     elif orch="$(orchestrator_needing)" && [ -n "$orch" ]; then

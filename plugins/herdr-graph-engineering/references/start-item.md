@@ -45,7 +45,7 @@ Read the current files, read-only, with these commands only. No `gh` and no tick
 
 The item is stale when one of these holds:
 
-- `lane.sh item` prints `STALE`: the lane is CLOSED, DONE or MERGED, or gone; the question's entry `id` is gone, answered or withdrawn; a `lane-needs` lane: no question is open, no node is blocked, no agent asks live and no event is unhandled in `view.json`; a `live-ask` agent asks nothing now, or asks something else (another generation: a new ask, with its own row and its own `[start]`). A live ask has no entry to clear.
+- `lane.sh item` prints `STALE`: the lane is CLOSED, DONE or MERGED, or gone; the question's entry `id` is gone, answered or withdrawn; a `lane-needs` lane: no question is open, no node is blocked, no agent asks live or waits in its pane (`blocks`), and no event is unhandled in `view.json`; a `live-ask` agent asks nothing now, or asks something else (another generation: a new ask, with its own row and its own `[start]`). A live ask has no entry to clear.
 - A `session-need`: the session entry `id` is gone, or what it asks is done (its lane closed or merged, its question answered).
 
 A stale item is cleared, with no question: `lane.sh withdraw --repo <root> --lane <lane> --id <id> --reason "stale: <why>"` for a lane question, `session.sh del --session <session> --list needs --id <id>` for a session need. Then say so in one line.
@@ -74,7 +74,7 @@ When the user answers, act on it and record it in the same step, before any othe
 - A `lane-question`: `lane.sh answer --repo <root> --lane <lane> --id <id> --text "<the user's words>"`, then send the answer to the node's agent.
 - A `session-need`: do what it asks (or what the user decided), then `session.sh del --session <session> --list needs --id <id>`.
 - A `live-ask`: send the answer to that agent only (`herdr:prompt`, the `relay` line), then `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`. It is no recorded question: never `lane.sh answer` another question with it.
-- A `lane-needs`: answer the blocked agent (`herdr:prompt`), then record it: `lane.sh answer --repo <root> --lane <lane> --id <id>` when a question exists, else `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`.
+- A `lane-needs`: send the user's answer to the agent whose question it is (`herdr:prompt`). A permission prompt or a refused action is no such question: only the user acts, in the pane of the agent ("A permission prompt is only the user's" in `running.md`); say which pane, and send nothing. Then record it: `lane.sh answer --repo <root> --lane <lane> --id <id>` when a question exists, else `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`.
 
 A `lane-needs` with an event that nobody handled asks no question: handle the event as `running.md` says for its kind, then record what you did with `lane.sh note`.
 

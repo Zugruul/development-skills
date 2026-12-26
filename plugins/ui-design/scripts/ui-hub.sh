@@ -47,9 +47,10 @@
 #   ui-hub.sh keepalive [--once]
 #       the loop start runs beside the hub: every $UI_INDEX_BEAT s it sends a heartbeat
 #       for each pending card. A card the index does not hold is parked (parked/<id>.json)
-#       and its servers stop; when nothing indexed is left, or the index does not answer
-#       for $UI_INDEX_TTL s, the hub and its servers stop (TEARDOWN). Restore a card from
-#       the index (ui-index.sh restore --id ID, or its Restore button).
+#       and its servers stop. An index that does not answer is started again (not one that
+#       ui-index.sh stop stopped). When nothing indexed is left, or the index does not answer
+#       for $UI_INDEX_TTL s, the hub and its servers stop (TEARDOWN). Opening the card in the
+#       index brings its hub back (or ui-index.sh restore --id ID).
 #
 # ask (without --draft) and publish register the card with the index on :4747
 # (ask --lane L names the lane), and start starts the index when it is down.
@@ -88,7 +89,7 @@ NODE="${UI_HUB_NODE:-node}"
 PYTHON="${UI_HUB_PYTHON:-python3}"
 
 usage() {
-    sed -n '9,58p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '9,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$PARKED" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
@@ -275,6 +276,10 @@ keepalive_tick() {
     done
     now="$(date +%s)"
     if [[ $lost -eq 1 && $ok -eq 0 ]]; then
+        # a card waits here: bring a lost index back, before the hub gives up on it
+        if [[ "${UI_INDEX_AUTOSTART:-1}" != 0 && ! -f "$(ui_index_state)/stopped" ]]; then
+            echo "INDEX LOST: $(bash "$HERE/ui-index.sh" start </dev/null 2>&1 | tail -1)"
+        fi
         first="$(cat "$S/index-lost" 2>/dev/null)"
         [[ "$first" =~ ^[0-9]+$ ]] || { first="$now"; echo "$now" >"$S/index-lost"; }
         if [[ $((now - first)) -ge "$(ui_index_ttl)" ]]; then
@@ -291,21 +296,27 @@ keepalive_tick() {
     return 0
 }
 
+# is_keepalive <pid> -- 0 when that process is a heartbeat loop (not another program that
+# has the number of an old one).
+is_keepalive() { [[ "$1" =~ ^[0-9]+$ && "$(ps -o args= -p "$1" 2>/dev/null)" == *"ui-hub.sh keepalive"* ]]; }
+
 # start_keepalive -- the heartbeat loop beside a running hub (not with the index off).
 start_keepalive() {
-    local kp
+    local kp own
     ui_index_off && return 0
     [[ "${UI_INDEX_KEEPALIVE:-1}" == 0 ]] && return 0
     kp="$(cat "$S/keepalive.pid" 2>/dev/null)"
-    [[ "$kp" =~ ^[0-9]+$ ]] && kill -0 "$kp" 2>/dev/null && return 0
-    nohup bash "$HERE/ui-hub.sh" keepalive >>"$S/keepalive.log" 2>&1 </dev/null &
+    is_keepalive "$kp" && return 0
+    own="$(ui_design_detach)"
+    # shellcheck disable=SC2086  # $own is one word or nothing
+    nohup $own bash "$HERE/ui-hub.sh" keepalive >>"$S/keepalive.log" 2>&1 </dev/null &
     echo "$!" >"$S/keepalive.pid"
 }
 
 stop_keepalive() {
     local kp
     kp="$(cat "$S/keepalive.pid" 2>/dev/null)"
-    [[ "$kp" =~ ^[0-9]+$ ]] && kill -TERM "$kp" 2>/dev/null
+    is_keepalive "$kp" && kill -TERM "$kp" 2>/dev/null
     rm -f "$S/keepalive.pid"
 }
 
@@ -315,8 +326,13 @@ ensure_dirs
 
 case "$cmd" in
     start)
+        if pid="$(pid_alive)" && ! ui_design_is_listener "$pid" \
+            && [[ "$(owner "$(cat "$PORTFILE" 2>/dev/null)")" != self ]]; then
+            rm -f "$PIDFILE"   # another program has that number now: it is no hub, and it stays
+        fi
         if pid_alive >/dev/null; then
             echo "RUNNING $(hub_url)"
+            start_keepalive
             exit 0
         fi
         port="$(port_of "$@")"
