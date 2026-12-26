@@ -39,7 +39,7 @@ rm -f "$O_REPO/.herdr-graph/settings.yaml"
 echo "== one start: test_onestart_refused =="
 out="$(os lane new --repo "$O_REPO" --lane r1 --pattern solo --why x --idea x --gate true --gate-policy speedy 2>&1)"; rc=$?
 check_rc "an unknown preset is refused" 2 "$rc"
-check "with the presets it knows" "hotfix, fast, strict, ci-only, none" "$out"
+check "with the presets it knows" "hotfix, fast, strict, ci-browser, ci-only, none" "$out"
 check_rc "custom without its text is refused" 2 "$(os lane new --repo "$O_REPO" --lane r1 --pattern solo --why x --idea x --gate true --gate-policy custom >/dev/null 2>&1; echo $?)"
 check "a secret in the text is refused" "SECRET" "$(os lane new --repo "$O_REPO" --lane r1 --pattern solo --why x --idea x --gate true --gate-policy "use token=abcdefghijklmnop1234" 2>&1)"
 os lane new --repo "$O_REPO" --lane r1 --pattern solo --why x --idea x --gate no-such-command-here --gate-policy fast >/dev/null 2>&1

@@ -71,6 +71,18 @@ cgh "{\"https://github.com/o/r/pull/53\": $(cpr 53 feat/ch "$C_FAIL")}"
 cf engine tick --repo "$C_REPO" >/dev/null 2>&1
 check "a failed check: the hotfix lane is held" "working" "$(cl ch .state)"
 
+echo "== cihold: the gate policy ci-browser: landable only when CI passed =="
+cf session setting gate-policy ci-browser >/dev/null
+cgh "{\"https://github.com/o/r/pull/52\": $(cpr 52 feat/cn '[]' "$C_HEAD"), \"https://github.com/o/r/pull/53\": $(cpr 53 feat/ch "$C_RUN")}"
+HERDR_GRAPH_CI_GRACE=0 cf engine tick --repo "$C_REPO" >/dev/null 2>&1
+check "no check at all, past the grace: not landable" "working" "$(cl cn .state)"
+check "the reason says that no check passed" "no CI check passed on head ${C_HEAD:0:7}" "$(cl cn .state_reason)"
+check "a hotfix lane waits for a running CI too" "working" "$(cl ch .state)"
+cgh "{\"https://github.com/o/r/pull/52\": $(cpr 52 feat/cn "$C_OK" "$C_HEAD"), \"https://github.com/o/r/pull/53\": $(cpr 53 feat/ch "$C_OK")}"
+cf engine tick --repo "$C_REPO" >/dev/null 2>&1
+check "CI passed: landable" "landable landable" "$(cl cn .state) $(cl ch .state)"
+cf session setting gate-policy clear >/dev/null
+
 echo "== cihold: a gate that runs on an older head than the branch is stale (item 3) =="
 C_OLD="$C_HEAD"
 git -C "$C_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m newer

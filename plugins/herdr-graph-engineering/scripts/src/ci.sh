@@ -6,14 +6,16 @@
 # for the lane (session.sh setting ignore-ci, or the committed repository file), or (3) ignore-ci has
 # no explicit value and a set gate-policy's remote part does not wait for CI (gp_ci_ignored,
 # src/gatepolicy.sh; the reason is then "(gate-policy)"). Every other check
-# that did not pass blocks the merge. The local gate stays the gate. It changes only this plugin's
+# that did not pass blocks the merge. With the gate policy ci-browser (gp_ci_required) and CI not
+# ignored, CI must really have passed: a job never started over billing blocks too, and so does a head
+# with no passed check or with checks that were not read. The local gate stays the gate. It changes only this plugin's
 # merge check: a check GitHub itself requires (branch protection, a ruleset) still makes GitHub
 # refuse the merge, and merge.sh reports that.
 # Needs: $repo, gh_read and the cache helpers (src/gh.sh), and setting_state (src/afk.sh).
 # shellcheck disable=SC2154,SC2034  # $repo comes from merge.sh; merge.sh reads the CI_ results
 # A head younger than HERDR_GRAPH_CI_GRACE seconds (900) with no check at all, in a repository with
 # workflows at that head, has "no CI run yet": it counts as a check that still runs, never as green.
-# Sets CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs) and CI_TEXT,
+# Sets CI_REQUIRED (1 when CI must really have passed, else ""), CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs) and CI_TEXT,
 # the real state of the checks in words, whatever blocks: "every CI check passed" only with at least
 # one check and all of them passed, else "CI: 9 passed, 1 failed (test), ignored: ignore-ci is on".
 
@@ -56,9 +58,10 @@ ci_count() {
 ci_verdict() { # pr-json session repo-root lane [head: the commit the facts must be of]
     local pj="$1" slug checks id verdict_of name ignore=0 why
     local total=0 passed=0 failed="" cancelled="" running="" skipped="" neutral="" billed="" held=""
-    CI_FAILED="" CI_RUNNING=1 CI_TEXT=""
+    CI_FAILED="" CI_RUNNING=1 CI_TEXT="" CI_REQUIRED=""
     why="$(ci_ignored "$2" "$3" "$4")"
     [ -z "$why" ] || ignore=1
+    [ "$ignore" -eq 1 ] || ! gp_ci_required "$2" "$3" "$4" || CI_REQUIRED=1
     # one line per check: its check run's id when it is a failed job whose
     # annotations may say it never started (an Actions job's id is its check run's id), else "-";
     # its state (pass, skip, neutral, bad, cancel, or run while it has no verdict yet); its name
@@ -85,6 +88,7 @@ ci_verdict() { # pr-json session repo-root lane [head: the commit the facts must
         esac
         if [ "$id" != - ] && [ -n "$slug" ] && billing_not_started "$slug" "$id"; then
             billed="$billed$name"$'\n'
+            [ -z "$CI_REQUIRED" ] || { CI_FAILED="${CI_FAILED:+$CI_FAILED, }$name (not started by GitHub for billing)" CI_RUNNING=0; }
             continue
         fi
         case "$verdict_of" in
@@ -129,6 +133,11 @@ ci_verdict() { # pr-json session repo-root lane [head: the commit the facts must
         ci_count neutral "$neutral"
         ci_count "not started by GitHub for billing" "$billed"
         [ "${missing:-0}" -eq 0 ] || CI_TEXT="$CI_TEXT, $missing missing (not read)" held=1
+    fi
+    # ci-browser: nothing failed, but nothing shows that CI passed either
+    if [ -n "$CI_REQUIRED" ] && [ -z "$CI_FAILED" ]; then
+        if [ "${missing:-0}" -gt 0 ]; then CI_FAILED="no CI verdict on head ${h:0:7}: $missing checks not read" CI_RUNNING=1
+        elif [ "$passed" -eq 0 ]; then CI_FAILED="no CI check passed on head ${h:0:7}" CI_RUNNING=1; fi
     fi
     case "${held:+$why}" in
         ignore-ci) CI_TEXT="$CI_TEXT, ignored: ignore-ci is on" ;;

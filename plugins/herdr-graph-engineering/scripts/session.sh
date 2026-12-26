@@ -58,7 +58,7 @@
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
-#   session.sh setting gate-policy hotfix|fast|strict|ci-only|none|custom|status|clear [--text T]
+#   session.sh setting gate-policy hotfix|fast|strict|ci-browser|ci-only|none|custom|status|clear [--text T]
 #                                         [--repo DIR [--lane L] | --pattern TYPE]   (alias: session.sh gate-policy)
 #                                         what must pass locally before an agent pushes and reports done, and
 #                                         on GitHub before merge.sh calls a lane landable (src/gatepolicy.sh,
@@ -66,7 +66,9 @@
 #                                         lane > lane type (--pattern) > repository > session > the default of
 #                                         the lane type; the committed settings.yaml may hold gate-policy.
 #                                         status prints one row per lane type and lane, with where it comes from;
-#                                         a plain clear clears every scope
+#                                         a plain clear clears every scope. A set policy is in each brief made from
+#                                         then on; a change prints one NOTE with the open lanes whose agent
+#                                         works without it (nothing is sent to them)
 #   session.sh setting closed-keep N|all|clear|status [--repo DIR]   (alias: session.sh closedkeep)
 #                                         at most N CLOSED lanes per repository (1 to 10000; all, the default,
 #                                         keeps every one): each tick clears the oldest past N (lane.sh
@@ -622,19 +624,24 @@ gate-policy)
     elif [ "$pattern_given" -eq 1 ]; then gpath='.gatepolicy.patterns[$p]' where="lane type $pattern"
     elif [ -n "$root" ]; then gpath='.gatepolicy.repos[$r]' where="$root"
     else gpath='.gatepolicy.session' where="this session"; fi
+    # the scope for gp_unaware: a lane type is one of every repository
+    gtype="" groot="$root"
+    [ "$pattern_given" -eq 0 ] || { gtype="$pattern" groot=""; }
     case "$sub" in
         status)
             [ -n "$root" ] || root="$(gp_root "$(pwd)")"
             gp_status "$session" "$root" ;;
         clear)
             if [ "$where" = "this session" ]; then update 'del(.gatepolicy)'; else update "del($gpath)" --arg r "$root" --arg l "$lane" --arg p "$pattern"; fi
-            printf 'GATE-POLICY cleared for %s\n' "$where" ;;
+            printf 'GATE-POLICY cleared for %s\n' "$where"
+            gp_unaware "$session" "$groot" "$gtype" "$lane" ;;
         *)
             gp_check_value "$sub" "$text"
             no_secret "$text"
             [ "$sub" = custom ] || text=""
             update "$gpath = {preset: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
-            printf 'GATE-POLICY %s for %s\n' "$sub" "$where" ;;
+            printf 'GATE-POLICY %s for %s\n' "$sub" "$where"
+            gp_unaware "$session" "$groot" "$gtype" "$lane" ;;
     esac ;;
 artifactproofs)
     # artifact-proofs (src/artifactproofs.sh): off by default; scopes as gate-policy

@@ -717,9 +717,10 @@ pj_merge() {
     # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
     ci_verdict "$pj" "$session" "$repo" "$lane" "$head"
     # a hotfix lane does not wait for CI that still runs (it has no gate); a check that failed blocks
-    # it like any lane (a shellcheck finding is a failed CI job); GitHub's required checks still hold
+    # it like any lane (a shellcheck finding is a failed CI job); GitHub's required checks still hold.
+    # With the gate policy ci-browser it waits too: CI must have passed
     hotci=""
-    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ] && [ "$CI_RUNNING" -eq 1 ]; then
+    if [ "$pattern" = hotfix ] && [ -z "$CI_REQUIRED" ] && [ -n "$CI_FAILED" ] && [ "$CI_RUNNING" -eq 1 ]; then
         hotci="$CI_FAILED" CI_FAILED="" CI_RUNNING=0
     fi
     [ "$CI_RUNNING" -eq 0 ] || land=land

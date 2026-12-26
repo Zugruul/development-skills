@@ -1883,9 +1883,9 @@ ci_hold() {
     CI_NO_GH=""; [ "$no_gh" -eq 0 ] || CI_NO_GH=1
     ci_verdict "$pj" "$sess" "$repo" "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" 2>/dev/null || return 0
     [ -n "$CI_FAILED" ] || return 0
-    [ "$CI_RUNNING" -eq 0 ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" != hotfix ] || return 0
+    [ "$CI_RUNNING" -eq 0 ] || [ -n "$CI_REQUIRED" ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" != hotfix ] || return 0
     tag="(PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj"), head $(jq -r '.facts.pr.headRefOid // "?" | .[0:7]' <<<"$lj"))"
-    case "$CI_FAILED" in "no CI run yet"*) printf '%s\n' "$CI_FAILED" ;;
+    case "$CI_FAILED" in "no CI "*) printf '%s\n' "$CI_FAILED" ;;
         *) if [ "$CI_RUNNING" -eq 1 ]; then printf 'CI runs: %s %s\n' "$CI_FAILED" "$tag"; else printf 'CI check failed: %s %s\n' "$CI_FAILED" "$tag"; fi ;;
     esac
 }
@@ -3748,6 +3748,8 @@ node_brief() {
     brief_pr "$node" "$lj" "$brief"
     # artifact-proofs on for the lane: proof goes to its pull request (src/artifactproofs.sh); off: nothing
     ap_brief "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$(jq -r '.pattern // ""' <<<"$lj")" "$n" "$role" "$scr"
+    # a set gate policy: which tests run here and which on GitHub (src/gatepolicy.sh); none set: nothing
+    gp_brief "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$(jq -r '.pattern // ""' <<<"$lj")" "$n" "$role"
     [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
     printf '\n## Brief\n%s\n' "$BRIEF_TEXT"
     # the environment await-env.sh found for the pull request head (read before the node ran:
