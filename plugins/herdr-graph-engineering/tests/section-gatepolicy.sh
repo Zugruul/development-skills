@@ -42,7 +42,7 @@ check "a preset for the session" "GATE-POLICY fast for this session" "$(gn setti
 check "a preset for the repository" "GATE-POLICY strict for $G_ROOT" "$(gc session setting gate-policy strict --repo "$G_REPO" 2>&1)"
 check "a preset for one lane type" "GATE-POLICY hotfix for lane type pair" "$(gn setting gate-policy hotfix --pattern pair 2>&1)"
 check "free text for one lane" "GATE-POLICY custom for lane panel-ux of $G_ROOT" "$(gc session setting gate-policy custom --text "only the panel tests, then CI on GitHub" --repo "$G_REPO" --lane panel-ux 2>&1)"
-check "an unknown preset is refused" "hotfix, fast, strict, ci-only, none or custom" "$(gn setting gate-policy speedy 2>&1)"
+check "an unknown preset is refused" "hotfix, fast, strict, ci-browser, ci-only, none or custom" "$(gn setting gate-policy speedy 2>&1)"
 check_rc "with a usage error" 2 "$(gn setting gate-policy speedy >/dev/null 2>&1; echo $?)"
 check "custom needs its text" "custom needs --text" "$(gn setting gate-policy custom 2>&1)"
 check "a secret in the text is refused" "SECRET" "$(gn setting gate-policy custom --text "token=abcdefghijklmnop1234" 2>&1)"
@@ -175,6 +175,9 @@ check "the settings description names it" "gate-policy" "$(sed -n 3p "$PLUGIN/sk
 ref="$(cat "$PLUGIN/references/gate-policy.md" 2>/dev/null)"
 check "the reference holds the default per lane type" "| \`investigate\`, \`plan\`, \`review\`, \`adopt\`, \`task\` |" "$ref"
 check "the reference holds the presets" "| \`ci-only\` |" "$ref"
+for f in references/gate-policy.md skills/gate-policy/SKILL.md skills/settings/SKILL.md docs/settings.md README.md; do
+    check "$f names the preset ci-browser" "\`ci-browser\`" "$(cat "$PLUGIN/$f")"
+done
 check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$ref"
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the README names the skill" "gate-policy" "$(plugin_docs)"
