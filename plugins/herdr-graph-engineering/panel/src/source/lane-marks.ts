@@ -3,7 +3,7 @@
 // can have the same name. So each lane is kept by its creation time, with its mark and where its file is:
 //   - an open or closed lane: its entry (created, section, data.tags) in view-panel.json, else view.json
 //     (references/view-contract.md), read when it changed;
-//   - a cleared lane, which no view has: the lines of its file closed/cleared/<lane>[.N].yaml.
+//   - a cleared lane, which no view has: its file closed/cleared/<lane>[.N].yaml, read by model/lane-yaml.ts.
 // The rule is in model/stream-history.ts (markFor, holderOf). What cannot be read counts as marked: a lane
 // file (the view's entry "not migrated"), a cleared file, the folder of the cleared files, and a view that
 // was never read. A failed read is tried again at each pass. A lane once read stays while the pane runs: a
@@ -14,28 +14,31 @@ import {readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {readBounded, readBoundedSync, stampOf, statOf, type Bounded} from './bounded-read.js';
 import {SLIM_FILE, SLIM_LAG_MS, VIEW_MAX} from './file-source.js';
+import {readLaneYaml} from '../model/lane-yaml.js';
 import {tagsOf, type LaneMark, type LaneOfName} from '../model/stream-history.js';
 
 const FULL_FILE = 'view.json';
 
-/** Whether a lane file's text looks whole: the writer's own block style (src/common.sh write_yaml), to its last line. */
-const whole = (text: string): boolean =>
-  /^"?lane"?:/m.test(text) && text.endsWith('\n') && text.split('\n').every((l) =>
-    l === '' || /^[\s#]/.test(l) || /^-(?: |$|--)/.test(l) || (/^[^:]+:(?: |$)/.test(l) && !/^[^:]+: (?:\[[^\]]*|\{[^}]*)$/.test(l)));
+const unreadable = (rank: LaneOfName['rank']): LaneOfName => ({rank, created: null, tags: []});
+// a time as the scripts write it; another text is no time for them (STREAM_LOCK_JQ)
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/;
 
-/** The lane of a cleared file; null: the read failed (a later one can work). A file that is cut or broken counts as marked. */
+/**
+ * The lane of a cleared file; null: the read failed (a later one can work). As stream_name_lanes
+ * (scripts/src/stream.sh) reads it: a file that is cut, that cannot be read or that names no lane counts as marked.
+ */
 export function clearedLane(r: Bounded): LaneOfName | null {
   if (!r.ok) return null;
-  if (r.cut || !whole(r.text)) return {rank: 0, created: null, tags: []};
-  const created = /^"?created"?: *["']?([^"'\s]+)/m.exec(r.text)?.[1] ?? null;
-  // a top-level key starts its line, and the lines of its value are indented
-  const block = /^"?data"?:(.*(?:\n[ \t-].*)*)/m.exec(r.text)?.[1]?.trim() ?? '';
-  if (!block || block === 'null' || block === '{}') return {rank: 0, created, tags: null};
-  const tags = /(?:^|\n|\{)\s*"?tags"?:\s*(\[[^\]]*\]|(?:\n?\s*- .*)+|.*)/.exec(block)?.[1] ?? '';
-  return {rank: 0, created, tags: [...new Set(tags.match(/\b(?:phi|pii|baa)\b/g) ?? [])]};
+  const file = r.cut || r.utf8 === false ? null : readLaneYaml(r.text);
+  if (typeof file?.get('lane') !== 'string') return unreadable(0);
+  const made = file.get('created');
+  const created = typeof made === 'string' && TIME.test(made) ? made : null;
+  const data = file.get('data') ?? null;
+  if (data === null || (data instanceof Map && !data.size)) return {rank: 0, created, tags: null};
+  const tags = data instanceof Map ? data.get('tags') : null;
+  return {rank: 0, created, tags: Array.isArray(tags) ? [...new Set(tags.filter((t) => t === 'phi' || t === 'pii' || t === 'baa'))] : []};
 }
 
-const unreadable = (rank: LaneOfName['rank']): LaneOfName => ({rank, created: null, tags: []});
 const isGone = (err: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
 
 export class LaneMarks {

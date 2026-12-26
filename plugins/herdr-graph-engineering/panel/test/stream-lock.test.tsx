@@ -117,6 +117,11 @@ test('stream lock: the mark of a cleared file, in each form that can be read', (
   assert.deepEqual(read(`${head}idea: a\ufffdb\n`), is(null), 'the replacement character itself is text');
   assert.deepEqual(read(Buffer.concat([Buffer.from(`${head}idea: a`), Buffer.from([0xf0, 0x9f, 0x98]), Buffer.from('b\n')])), broken, 'bytes that are no text');
   assert.deepEqual(read(`${head}state: clo`), broken, 'a file cut in its last line');
+  // yq takes only a space as a space, and U+2028 as the end of a line
+  assert.deepEqual(read(`${head}data: ~\u00a0\n`), is([]), 'a no-break space is text');
+  assert.deepEqual(read(`${head}notes: |-\n  a\u2028  b\n  c\nstate: closed\n`), is(null), 'a line separator in a block text');
+  assert.deepEqual(read(`${head}notes: |-\n  a\u2028b\n  c\nstate: closed\n`), broken, 'a line after a separator with no column');
+  assert.deepEqual(read(`${head}# a\u2028words with no key\n`), broken, 'a separator in a comment');
 });
 
 test('stream lock: a view that cannot be read locks, until it is read', async () => {

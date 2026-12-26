@@ -693,7 +693,7 @@ A streams folder goes by the lane's name, and a new lane can take the name of a 
 
 The pane reads the lanes from `view-panel.json`, else `view.json`. A cleared lane is in no view, so the pane reads its file in `closed/cleared/`. A close never overwrites the closed file of an earlier lane of the name: that file moves to `closed/cleared/` first.
 
-What cannot be read counts as marked: a lane file, a cleared file, the folder of the cleared files, a view that was never read, and a stream whose lane has no file. The pane tries a failed read again at each pass, so the lock goes when the read works.
+What cannot be read counts as marked: a lane file, a cleared file, the folder of the cleared files, a view that was never read, and a stream whose lane has no file. The pane tries a failed read again at each pass, so the lock goes when the read works. A cleared file cannot be read when it is not whole YAML of the form that the scripts write, or when it names no lane. The pane has its own strict reader for it (`panel/src/model/lane-yaml.ts`), which refuses each file that `yq` refuses.
 
 A `released` class that an older plugin version wrote names no lane. Its stream shows as locked until the next released push. That push writes the lane into the class when the stream is no older than the lane and all its records pass the check of the release; a running feeder does it with no step of yours. Else the push is refused as above. On a closed lane no push comes: the stream stays locked until its grace ends, and `r` reveals it.
 
