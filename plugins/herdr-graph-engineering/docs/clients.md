@@ -25,6 +25,7 @@ Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks. Th
 | A lane agent's result at turn end | `Stop` hook | `Stop` hook | `session.idle` |
 | Its question | `AskUserQuestion` hooks | `request_user_input` hooks, where Codex offers that tool. By default Codex asks in text; its result line and screen report the question | `question.*` events |
 | Its permission request | `PermissionRequest` hook | `PermissionRequest` hook | `permission.asked` |
+| An action that the client's own check refused | `PermissionDenied` hook (auto mode). It does not run when a `deny` rule of the settings refuses the action | **Codex has no such hook**. The lane shows as `stopped`, and the engine prompts the agent once | **OpenCode has no such event**. The same as Codex |
 | Its client's own error | `StopFailure` hook | **Codex has no such hook**. The lane shows as `stopped` or from its screen, and the orchestrator reads the screen | `session.error` |
 | The orchestrator must not leave a question unasked; the AFK reminder | `Stop`, `UserPromptSubmit` hooks | The same hooks | `session.idle`, `chat.message` |
 | Waking the orchestrator | The waiter (`asyncRewake`) | **No waiter** (Codex ignores `asyncRewake`). The push of the Herdr plugin wakes it | The waiter, run by the OpenCode plugin. It sends the message through the API of OpenCode |

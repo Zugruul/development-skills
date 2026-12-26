@@ -5,10 +5,10 @@
 # exits; every response closes the connection (HTTP/1.0).
 #
 #   GET  /, /index...       the hub page (templates/hub.html)
-#   GET  /api/state         {hubRev, stateDir, hubId, pending[], answered[last 20]}
+#   GET  /api/state         {hubRev, stateDir, hubId, indexUrl, pending[], answered[last 20]}
 #                           (drafts are not pending: they wait in drafts/)
 #   GET  /decision/<id>     the page asked for that card; once answered, with an
-#                           Answered box first (the answer, the next pending round)
+#                           Answered box first (the answer in plain words, the next pending round)
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
 #   GET  /shots/<id>/<file>.png  a screenshot ui-gate.sh --shots wrote
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
@@ -65,15 +65,19 @@ state() {
             [[ -f "$f" ]] && cat "$f" && echo
         done | jq -s 'sort_by(.answered // 0) | .[-20:]'
     } | jq -s --arg rev "$hub_rev" --arg sd "$S" --arg hid "$(cat "$S/hub-id" 2>/dev/null)" \
-        '{hubRev: $rev, stateDir: $sd, hubId: $hid, pending: .[0], answered: .[1]}'
+        --arg ix "$([[ "${UI_INDEX_OFF:-0}" == 1 ]] || echo "http://127.0.0.1:${UI_INDEX_PORT:-4747}")" \
+        '{hubRev: $rev, stateDir: $sd, hubId: $hid, indexUrl: $ix, pending: .[0], answered: .[1]}'
 }
 
 # answered_banner <id> -- the "Answered" box of a card the human sent a final answer for
 # (outbox/<id>.json; archive/answers/<id>.json once the agent read it): the answer, and a link to the
 # next pending round of the same design (<design>-r<M> in inbox/, the lowest M above this round's N).
-# Prints nothing for a card with no final answer.
+# The answer shows in plain words (plain-answer.jq), with the text the agent reads behind a summary.
+# The options page (template v5) takes the box over; an older page shows it as it is.
+# Prints nothing for a card with no final answer, or one that waits again under the same id.
 answered_banner() {
-    local did="$1" f got base n m c cid best="" next=""
+    local did="$1" f got base n m c cid best="" next="" later=""
+    [[ -f "$INBOX/$did.json" ]] && return 0
     if [[ -f "$ARCHIVE/answers/$did.json" ]]; then f="$ARCHIVE/answers/$did.json"; got=yes
     elif [[ -f "$OUTBOX/$did.json" ]]; then f="$OUTBOX/$did.json"; got=no
     else return 0; fi
@@ -85,11 +89,23 @@ answered_banner() {
             [[ "$cid" == "$base-r$m" && "$m" =~ ^[0-9]+$ ]] || continue
             if (( 10#$m > 10#$n )) && { [[ -z "$best" ]] || (( 10#$m < 10#$best )); }; then best="$m"; next="$cid"; fi
         done
+        # no round waits, but a newer one was answered: the page must not promise a next round
+        for c in "$OUTBOX/$base"-r*.json "$ARCHIVE/answers/$base"-r*.json; do
+            m="${c##*-r}"; m="${m%.json}"
+            [[ -f "$c" && "${c##*/}" == "$base-r$m.json" && "$m" =~ ^[0-9]+$ ]] || continue
+            if (( 10#$m > 10#$n )); then later="$base-r$m"; n="$m"; fi
+        done
     fi
-    jq -r --arg got "$got" --arg next "$next" '"<div id=\"hub-answered\" role=\"status\" style=\"position: sticky; top: 0; z-index: 2147483647; margin: 0 0 12px; padding: 12px 16px; border: 2px solid #2e7d32; border-radius: 8px; background: #e8f5e9; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
+    jq -r -L "$HERE" --arg got "$got" --arg next "$next" --arg later "$later" 'include "plain-answer";
+        "<div id=\"hub-answered\" role=\"status\" data-next=\"" + ($next | @html) + "\" data-later=\"" + ($later | @html) + "\" style=\"margin: 0 0 12px; padding: 12px 16px; border: 1px solid #2e7d32; border-radius: 8px; background: #e8f5e9; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
         + "<p style=\"margin: 0 0 6px;\"><b>Answered.</b> "
-        + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + " This round is closed.</p>"
-        + "<pre style=\"margin: 0; white-space: pre-wrap; font: 13px/1.4 ui-monospace, monospace;\">" + ((.selection // "") | tostring | @html) + "</pre>"
+        + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + "</p>"
+        + "<ul style=\"margin: 0 0 6px; padding: 0 0 0 20px;\">" + (.selection | plain | map("<li"
+            + (if .kind == "note" then " data-option=\"\(.option | @html)\" data-path=\"\(.path | @html)\" data-quote=\"\(.quote | @html)\" data-note=\"\(.note | @html)\" data-state=\"\(.state // "" | @html)\" data-part=\"\(.testid // "" | @html)\""
+               elif .kind == "approve" then " data-approve" else "" end)
+            + ">" + (.text | @html) + "</li>") | join("")) + "</ul>"
+        + "<details><summary style=\"cursor: pointer;\">The text that the agent reads</summary>"
+        + "<pre style=\"margin: 6px 0 0; white-space: pre-wrap; font: 13px/1.4 ui-monospace, monospace;\">" + ((.selection // "") | tostring | @html) + "</pre></details>"
         + (if $next != "" then "<p style=\"margin: 8px 0 0;\"><a style=\"color: #0b57d0;\" href=\"/decision/" + ($next | @uri) + "\">Next round: " + ($next | @html) + "</a></p>" else "" end)
         + "</div>"' "$f" 2>/dev/null
 }

@@ -11,8 +11,13 @@
        the mockup inside .preview, and the aspect <label> chips (4–8 per option,
        each a short keyword describing a UI trait, e.g. "dense layout").
     3. adds a matching <button class="tab" data-tab="__OPTION_ID__"> to .tabbar,
-       right before the fixed "Review" tab button.
-    4. THEMES ARE MANDATORY: the page has a light/dark toggle (top right) and every
+       right before the fixed "Review" tab button (it is hidden, and stays last).
+       When the tabs are views of ONE design (desktop, phone), put data-one-design on
+       .tabbar: the tabs keep their order and an approval is for all of them.
+       About the design, 1-3 sentences: in the <div> of <header>; it shows in Help.
+       Switches of the design (number of cards, a state): in <div class="switches">,
+       see the comment before .tabbar; the bar shows them under "This design".
+    4. THEMES ARE MANDATORY: the page has a light/dark toggle ("Theme" in the bar) and every
        mockup must render correctly in BOTH themes. Inside .preview, take colors from
        the page vars (var(--card), var(--fg), var(--muted), var(--surface), var(--bg),
        var(--accent), var(--border)) — never the Canvas keyword, never a hardcoded
@@ -42,12 +47,15 @@
        script (en/pt/es and any language the spec names), mark every translatable
        mockup text with data-i18n="key" (text-only elements) and translatable
        attributes with data-i18n-placeholder / data-i18n-aria. A language toggle
-       appears next to the theme toggle automatically when 2+ languages are
+       appears in the bar automatically when 2+ languages are
        defined, and the audit enforces coverage: hardcoded mockup text,
        untranslated placeholders, and keys missing from any language all fail.
   Options are single-panel tabs (toggle, not scroll) — only one option is on
-  screen at a time. "Review" is the last tab: it summarizes every pick across
-  options and holds the send/copy controls (no fixed bottom bar).
+  screen at a time. The runtime builds the page around them: one bar with the name,
+  the tabs, "Help", the answer ("Approve this design" or "Ask for changes", then Send), the view
+  (size, theme, colour vision, language), the score, "Favorite", "Annotate" and the controls of
+  the design itself, and the answer panel with the list of the notes. The markup of
+  the Review panel holds the text field and the send/copy controls it uses.
   No external assets — everything inline.
 -->
 <head>
@@ -62,17 +70,19 @@
      pair for both themes. Light is the default; dark applies via prefers-color-scheme
      and either wins when the user hits the toggle (data-theme on <html>). */
   :root { color-scheme: light dark; --accent:#4f6ef7; --accent-strong:#3b5bdb; --border:#8884;
+          --edge:#81879a; --soft:#eceffc; --good:#1a7f37; --bad:#b3261e;
           --bg:#fdfdfe; --fg:#1b1e28; --card:#ffffff; --surface:#eef0f4; --muted:#5a5f6e; --link:#3947b8; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#14161d; --fg:#e8eaf2; --card:#1d2029; --surface:#232733; --muted:#9aa0b0; --link:#a5b4ff; }
+    :root { --edge:#7b8294; --soft:#2a3047; --good:#4ac26b; --bad:#ff9b94; --bg:#14161d; --fg:#e8eaf2; --card:#1d2029; --surface:#232733; --muted:#9aa0b0; --link:#a5b4ff; }
   }
   :root[data-theme="light"] { color-scheme: light;
+          --edge:#81879a; --soft:#eceffc; --good:#1a7f37; --bad:#b3261e;
           --bg:#fdfdfe; --fg:#1b1e28; --card:#ffffff; --surface:#eef0f4; --muted:#5a5f6e; --link:#3947b8; }
   :root[data-theme="dark"] { color-scheme: dark;
+          --edge:#7b8294; --soft:#2a3047; --good:#4ac26b; --bad:#ff9b94;
           --bg:#14161d; --fg:#e8eaf2; --card:#1d2029; --surface:#232733; --muted:#9aa0b0; --link:#a5b4ff; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 1.5rem .75rem 3rem;
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 0 .75rem 3rem;
          background: var(--bg); color: var(--fg); }
-  .toggles { position: fixed; top: .75rem; right: .75rem; z-index: 100; display: flex; gap: .5rem; }
   .seg { display: inline-flex; gap: .15rem; background: var(--card); border: 1px solid var(--border);
          border-radius: 999px; padding: .18rem; box-shadow: 0 1px 4px #0002; }
   .seg button { background: none; border: 0; border-radius: 999px; padding: .22rem .7rem; font: inherit;
@@ -83,29 +93,14 @@
   html[data-vision="deutan"] .preview { filter: url(#cvd-deutan); }
   html[data-vision="tritan"] .preview { filter: url(#cvd-tritan); }
   html[data-vision="mono"] .preview { filter: url(#cvd-mono); }
-  /* N21 screenshot mode (?shot=1): only the active option, no page chrome */
-  html.shot .toggles, html.shot header, html.shot .hint, html.shot .tabbar, html.shot #a11y-report, html.shot .option > .head, html.shot .aspects { display: none !important; }
-  html.shot body { padding: 0; max-width: none; }
-  /* the page uses the full window width; long prose keeps a reading column, and a
+  /* the page uses the full window width, and a
      mock with a fixed data-canvas (a phone, a round screen) keeps its size, centred */
-  header, .hint, #summary { max-width: 80ch; }
-  .preview[data-canvas*="x"], .preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: center; }
-  @media (max-width: 480px) { body { padding-left: .5rem; padding-right: .5rem; } }
-  .shots-block .shots { display: flex; flex-wrap: wrap; gap: 1rem; margin: .4rem 0 1rem; }
-  .shots-block figure { margin: 0; }
-  .shots-block figure img { width: 260px; height: auto; border: 1px solid var(--border); border-radius: 6px; margin-right: .3rem; }
+  .preview[data-canvas*="x"], .preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: safe center; }
   .panel.axe-sweep { display: block; position: absolute; left: -9999px; top: 0; width: 1100px; }
-  header h1 { margin: 0 0 .1rem; font-size: 1.05rem; }
-  header .sub { color: var(--muted); font-size: .8rem; }
-  .hint { color: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: .3rem .7rem; margin: .6rem 0; font-size: .75rem; }
-  .hint code { background: #8883; padding: 0 .3em; border-radius: 4px; }
-
-  .tabbar { position: sticky; top: .75rem; z-index: 50; display: inline-flex; gap: .2rem; background: #8882; border: 1px solid var(--border); border-radius: 10px; padding: .25rem; margin: 1.25rem 0; }
   .tab { background: none; border: 0; border-radius: 7px; padding: .5rem 1rem; font: inherit; font-size: .9rem; font-weight: 600; color: inherit; opacity: .6; cursor: pointer; }
   .tab:hover { opacity: .85; }
   .tab.active { background: var(--card); opacity: 1; box-shadow: 0 1px 3px #0003; }
   .tab.done::after { content: ' \2713'; opacity: .7; }
-  .tab[data-tab="review"] { margin-left: .4rem; border-left: 1px solid var(--border); border-radius: 0 7px 7px 0; padding-left: 1.1rem; }
 
   .panel { display: none; }
   .panel.active { display: block; }
@@ -113,46 +108,16 @@
   .option { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
   .ghost { background: none; border: 1px solid var(--border); color: inherit; border-radius: 999px;
            padding: .28rem .8rem; font: inherit; font-size: .8rem; cursor: pointer; }
-  .option.annotating .preview { cursor: crosshair; }
-  .option.annotating .preview *:hover { outline: 2px dashed var(--accent); outline-offset: 1px; }
-  .option .tgl-annot.on { border-color: var(--accent); color: var(--accent); }
-  .preview .noted { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
-  .option > .head { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; border-bottom: 1px solid var(--border); }
-  .option > .head h2 { margin: 0; font-size: 1.05rem; flex: 1; }
-  .option .fav { background: none; border: 1px solid var(--border); border-radius: 999px; padding: .3rem .9rem;
-                 font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; color: inherit; }
-  .option .fav.on { border-color: #e0a300; color: #e0a300; background: #e0a30014; }
-  .option .use { background: none; border: 1.5px solid var(--accent); color: var(--accent); border-radius: 999px;
-                 padding: .3rem .9rem; font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
-  .option .use:hover { background: #4f6ef71a; }
   .preview { padding: 1rem; background: #8881; overflow-x: auto; }
-  .aspects { display: flex; flex-wrap: wrap; gap: .5rem; padding: .75rem 1rem 1rem; }
+  .aspects { display: flex; flex-wrap: wrap; gap: .5rem; padding: .75rem 1rem 1rem; align-items: center; }
+  .aspects-h { font-size: .85rem; margin-inline-end: .25rem; }
   .aspects label { border: 1px solid var(--border); border-radius: 999px; padding: .25rem .75rem; cursor: pointer; user-select: none; font-size: .85rem; }
   .aspects input { vertical-align: -2px; margin-right: .35rem; }
   .aspects label:has(input:checked) { background: var(--accent-strong); color: #fff; border-color: var(--accent-strong); }
 
-  #review-panel h2 { margin-top: 0; }
-  #summary { border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1rem; margin-bottom: 1.25rem; }
-  #summary .empty { opacity: .7; }
-  #summary ul { margin: .3rem 0 .8rem; padding-left: 1.2rem; }
-  #summary h3 { margin: 0 0 .2rem; font-size: .95rem; }
   textarea { width: 100%; box-sizing: border-box; min-height: 4rem; border-radius: 8px; border: 1px solid var(--border); padding: .6rem; font: inherit; margin: .4rem 0 1rem; }
-  .actions { display: flex; gap: 1rem; align-items: center; }
   button { background: var(--accent-strong); color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.2rem; font: inherit; font-weight: 600; cursor: pointer; }
-  #out { display: none; white-space: pre-wrap; background: #8881; border: 1px dashed var(--border); border-radius: 8px; padding: .75rem; margin-top: 1rem; }
-  .score-wrap { position: relative; }
-  .score-wrap .score.good { border-color: #1a7f37; color: #1a7f37; }
-  .score-wrap .score.bad { border-color: #b3261e; color: #b3261e; }
-  .score-panel { display: none; position: absolute; top: calc(100% + .4rem); right: 0; z-index: 80; width: 270px;
-                 background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
-                 padding: .7rem .9rem; box-shadow: 0 6px 20px #0003; font-size: .82rem; text-align: left; }
-  .score-wrap:hover .score-panel, .score-wrap:focus-within .score-panel { display: block; }
-  .score-panel h4 { margin: 0 0 .4rem; font-size: .85rem; }
-  .score-panel .row { display: flex; justify-content: space-between; gap: .6rem; padding: .15rem 0; }
-  .score-panel .ok { color: #1a7f37; font-weight: 600; }
-  .score-panel .fail { color: #b3261e; font-weight: 600; }
-  .score-panel .note { color: var(--muted); margin-top: .4rem; font-size: .75rem; }
-  #a11y-report { position: fixed; inset: auto 0 0 0; z-index: 200; background: #b3261e; color: #fff;
+  #a11y-report { position: fixed; inset: auto 0 var(--foot, 0px) 0; z-index: 200; background: #b3261e; color: #fff;
                  font: 13px/1.4 system-ui, sans-serif; }
   #a11y-report.warn-only { background: #7a4a00; }
   #a11y-toggle { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0;
@@ -171,6 +136,129 @@
   /* N4 text-spacing probe (WCAG 1.4.12 values), on for a moment during the audit */
   .preview.ts-probe, .preview.ts-probe * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }
   .preview.ts-probe p { margin-bottom: 2em !important; }
+  /* --- the page around the design: one thin bar, the answer beside it. The design gets the
+     rest. The runtime builds these from the static markup, so an upgraded page has them too. */
+  html { scroll-padding: calc(var(--bar, 4rem) + 1rem) 0 calc(var(--foot, 0px) + 1rem); }
+  body > header, body > .hint, body > .toggles, #hub-answered, .option > .head, .tab[data-tab="review"], #review-panel { display: none; }
+  #bar, #bar *, #answer, #answer *, #note-pop, #note-pop *, #shots, #shots * { box-sizing: border-box; }
+  #bar [hidden], #answer [hidden], #answer[hidden], #note-pop[hidden], #hint-pop[hidden] { display: none; }
+  #bar button, #answer button, #note-pop button, #hint-pop button, #shots button, #home { font: inherit; font-size: .875rem; font-weight: 600; line-height: 1.25; min-height: 2.25rem;
+    padding: .4rem .8rem; border: 1px solid transparent; border-radius: .55rem; background: none; color: var(--fg); cursor: pointer; }
+  #bar button:hover, #answer button:hover, #note-pop button:hover, #shots button:hover, #home:hover { background: var(--surface); }
+  #bar :focus-visible, #answer :focus-visible, #note-pop :focus-visible, #hint-pop :focus-visible, #shots :focus-visible { outline: 3px solid var(--link); outline-offset: 1px; }
+  #bar { position: sticky; top: 0; z-index: 160; margin: 0 -.75rem .75rem; background: var(--card); color: var(--fg); border-bottom: 1px solid var(--edge); font: 1rem/1.4 system-ui, sans-serif; }
+  .bar-row { display: flex; align-items: center; gap: .5rem .75rem; padding: .4rem .75rem; }
+  #home { display: inline-grid; place-items: center; min-width: 2.25rem; padding: .2rem; text-decoration: none; font-size: 1.25rem; margin-inline-end: -.4rem; }
+  #who { flex: 0 1 auto; min-width: 6rem; line-height: 1.2; }
+  #name { margin: 0; font-size: .9375rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #round { color: var(--muted); font-size: .75rem; }
+  #bar .tabbar { position: static; flex: 0 1 auto; min-width: 0; overflow-x: auto; margin: 0; display: flex; gap: .15rem; padding: .15rem; background: var(--surface); border: 0; border-radius: .65rem; }
+  #bar .tab { flex: none; padding: .3rem .8rem; min-height: 2rem; border-radius: .5rem; opacity: 1; color: var(--muted); box-shadow: none; }
+  #bar .tab.active { background: var(--card); color: var(--fg); box-shadow: inset 0 0 0 1px var(--edge); }
+  #bar .tab[data-tab="review"] { display: none; }
+  #bar .tabbar.alone { display: none; }
+  #b-help { margin-inline-start: auto; }
+  #bar-tools { flex-wrap: wrap; gap: .3rem .5rem; padding-top: 0; }
+  #views, #own, #checks-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+  #own { order: 3; } #own::before { content: 'This design'; font-size: .8125rem; font-weight: 600; margin-inline: .15rem .2rem; } #checks-row { margin-inline-start: auto; }
+  #bar #bar-tools button { min-height: 2rem; padding: .2rem .65rem; border-color: var(--border); font-size: .8125rem; white-space: nowrap; }
+  #bar .chip .lab { color: var(--muted); font-weight: 500; } #bar .chip[aria-expanded]::after { content: '\25BE'; margin-inline-start: .3rem; color: var(--muted); }
+  #bar #bar-tools .chip[aria-expanded="true"], #bar #b-help[aria-expanded="true"] { background: var(--surface); border-color: var(--edge); }
+  #bar #bar-tools .chip.changed, #bar #bar-tools #b-fav[aria-pressed="true"], #bar #bar-tools #b-annot[aria-pressed="true"] { border-color: var(--link); background: var(--soft); }
+  #bar #b-score.good .val { color: var(--good); } #bar #b-score.bad .val, #bar #b-score.bad .lab { color: var(--bad); } #bar #bar-tools #b-score.bad { border-color: var(--bad); }
+  #size-now { font-size: .8125rem; color: var(--muted); padding-inline: .3rem; white-space: nowrap; }
+  #answer-row { display: flex; gap: .4rem; flex: none; }
+  #answer-row button { border-color: var(--edge); }
+  #answer-row button[aria-pressed="true"] { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); background: var(--soft); }
+  #bar #send, #note-pop #note-save, #answer .main { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+  #bar #send:hover, #note-pop #note-save:hover, #answer .main:hover { background: #2f4bbf; }
+  #bar #send[aria-disabled="true"] { background: var(--surface); border-color: var(--surface); color: var(--muted); }
+  #pop-own [role="group"], #pop-own fieldset, #pop-own .switches { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; border: 0; margin: 0; padding: 0; min-width: 0; font-size: .875rem; }
+  #pop-own { font-size: .875rem; } #pop-own .own-off { display: none; } #pop-own b, #pop-own legend { font-size: .8125rem; flex-basis: 100%; }
+  #bar #pop-own button { min-height: 2.25rem; padding: .25rem .8rem; font: inherit; font-weight: 600; border: 1px solid var(--border); border-radius: .5rem; background: none; color: var(--fg); }
+  #bar #pop-own button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], .on, .active), #bar .seg button.on { background: var(--accent-strong); color: #fff; }
+  .pop { position: absolute; top: calc(100% + .35rem); left: 12px; width: max-content; min-width: 13rem; max-width: min(27rem, calc(100vw - 1.5rem)); box-sizing: border-box; max-height: calc(100vh - var(--bar, 4rem) - var(--foot, 0px) - 1.5rem); overflow: auto;
+         background: var(--card); border: 1px solid var(--edge); border-radius: .8rem; box-shadow: 0 10px 30px #0004; padding: 1rem 1.1rem; font-size: .9375rem; }
+  .pop h2 { font-size: 1rem; margin: 0 0 .4rem; } .pop * + h2 { margin-top: 1.1rem; }
+  .pop ol { margin: 0; padding-inline-start: 1.25rem; } .pop p { margin: .3rem 0; }
+  .pop details { margin-top: .8rem; } .pop summary { cursor: pointer; font-weight: 600; min-height: 1.5rem; }
+  .pop code { background: var(--surface); padding: 0 .3em; border-radius: 4px; overflow-wrap: anywhere; }
+  .view-row + .view-row { margin-top: .8rem; } #pop-theme > button { margin-top: .6rem; border-color: var(--border); }
+  #bar .pop .seg { background: none; padding: 0; gap: .25rem; } #bar .pop .seg button { min-height: 2.25rem; padding: .25rem .8rem; border: 1px solid var(--border); font-size: .875rem; }
+  #pop-score { width: 27rem; } #pop-score .row { padding: .2rem 0; } #pop-score ul { margin: 0 0 .5rem; padding-inline-start: 1.1rem; font-size: .8125rem; overflow-wrap: anywhere; } #pop-score .warn { font-weight: 600; } .pop .soft { color: var(--muted); font-size: .8125rem; } .view-row > b { display: block; font-size: .8125rem; margin-bottom: .2rem; }
+  #bar .seg { display: flex; flex-wrap: wrap; box-shadow: none; background: var(--surface); border: 0; border-radius: .65rem; padding: .15rem; }
+  #bar .seg.hidden { display: none; }
+  #bar .seg button { min-height: 2rem; padding: .25rem .7rem; border-radius: .5rem; font-size: .8125rem; }
+  .pop .row { display: flex; justify-content: space-between; gap: 1rem; } .pop .fail { color: var(--bad); font-weight: 600; } .pop .ok { color: var(--good); }
+
+  #answer { position: fixed; z-index: 140; top: var(--bar, 4rem); bottom: calc(var(--foot, 0px) + var(--report, 0px)); inset-inline-end: 0; width: 22rem; max-width: 100vw; overflow: auto; padding: 1rem 1.1rem 1.5rem;
+            background: var(--card); color: var(--fg); border-inline-start: 1px solid var(--edge); font: .9375rem/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
+  html.answering body { padding-inline-end: 22.75rem; }
+  html.answering #bar { margin-inline-end: -22.75rem; }
+  #answer h2 { font-size: 1.125rem; margin: .2rem 0 0; } #answer h3 { font-size: .875rem; margin: 1.1rem 0 .3rem; }
+  .answer-top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+  #answer p { margin: .4rem 0; } #answer .soft { color: var(--muted); }
+  #answer fieldset { border: 0; padding: 0; margin: 1rem 0 0; min-width: 0; } #answer legend { font-size: .875rem; font-weight: 600; padding: 0; margin-bottom: .2rem; }
+  #answer fieldset label { display: flex; gap: .5rem; align-items: center; min-height: 1.9rem; cursor: pointer; }
+  #answer #point { width: 100%; margin-top: 1rem; border-color: var(--edge); min-height: 2.75rem; }
+  #answer #point[aria-pressed="true"] { border-color: var(--link); background: var(--soft); }
+  #notes-list, #sent-list { list-style: none; margin: 0; padding: 0; }
+  #notes-list li, #sent-list li { padding: .55rem 0; border-bottom: 1px solid var(--border); }
+  #answer .show { display: block; width: calc(100% + 1rem); margin: 0 -.5rem; padding: .3rem .5rem; text-align: start; font-weight: 400; font-size: .9375rem; min-height: 1.75rem; }
+  #answer .show b { display: block; font-size: .8125rem; color: var(--link); }
+  #answer .away { display: block; margin-top: .2rem; color: var(--muted); font-size: .8125rem; } #answer .away[hidden] { display: none; }
+  #answer .small { min-height: 1.75rem; padding: .15rem .5rem; margin-inline-start: -.5rem; margin-inline-end: .5rem; font-size: .8125rem; color: var(--link); }
+  #answer label.text { display: block; font-size: .875rem; font-weight: 600; margin-top: 1.1rem; }
+  #answer textarea, #note-pop textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--edge); border-radius: .55rem; min-height: 5.5rem; margin: .3rem 0 .6rem; font: 1rem/1.4 system-ui, sans-serif; resize: vertical; }
+  #answer details { margin-top: 1rem; } #answer summary { cursor: pointer; color: var(--muted); font-size: .8125rem; min-height: 1.5rem; }
+  #answer pre { white-space: pre-wrap; font: .8125rem/1.45 ui-monospace, monospace; background: var(--surface); border: 0; border-radius: .5rem; padding: .6rem; margin: .5rem 0 0; }
+  #answer pre:empty { display: none; }
+  #answer .main { display: inline-flex; align-items: center; min-height: 2.75rem; border-radius: .55rem; padding: .4rem 1.1rem; font-weight: 600; text-decoration: none; margin-top: .4rem; }
+  #answer .tick { color: var(--good); }
+
+  .preview [data-note] { outline: 2px solid var(--link) !important; outline-offset: 2px; }
+  .preview [data-point], .preview [data-flash] { outline: 3px solid #d9480f !important; outline-offset: 2px; }
+  html.pointing .preview, html.pointing .preview * { cursor: crosshair !important; }
+  #note-pop { position: fixed; z-index: 210; width: min(21rem, calc(100vw - 1.5rem)); background: var(--card); color: var(--fg); border: 1px solid var(--edge); border-radius: .8rem; box-shadow: 0 10px 30px #0005; padding: .9rem 1rem; font: .9375rem/1.4 system-ui, sans-serif; }
+  #note-pop label { font-weight: 600; display: block; overflow-wrap: anywhere; } #note-pop .acts { display: flex; gap: .4rem; }
+  #hint-pop, #status:not(:empty) { position: fixed; z-index: 205; left: 50%; transform: translateX(-50%); bottom: calc(var(--foot, 0px) + var(--report, 0px) + 1rem); width: max-content; max-width: calc(100vw - 1.5rem); display: flex; gap: .75rem; align-items: center;
+    background: var(--fg); color: var(--bg); border-radius: .75rem; padding: .7rem 1.1rem; font: 600 .9375rem/1.35 system-ui, sans-serif; box-shadow: 0 8px 24px #0005; }
+  #hint-pop button { color: var(--bg); text-decoration: underline; text-underline-offset: .2em; }
+  #hint-pop button:hover { background: none; } #hint-pop button:focus-visible { outline-color: var(--bg); }
+  #shots { max-width: min(60rem, 95vw); background: var(--card); color: var(--fg); border: 1px solid var(--edge); border-radius: .8rem; }
+  #shots .shots { display: flex; flex-wrap: wrap; gap: 1rem; margin: .6rem 0 1rem; } #shots figure { margin: 0; }
+  #shots img { width: 260px; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; margin-inline-end: .3rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* the size the user chose: a screen of that size, for a design that takes any width */
+  html[data-size] .option[data-free] { overflow-x: auto; }
+  html[data-size] .option[data-free] > .preview { box-sizing: content-box; width: var(--size-w); height: var(--size-h); padding: 0; overflow: auto; margin: .75rem auto; border: 1px solid var(--edge); border-radius: .6rem; }
+  html[data-size] .option[data-free] > .aspects { position: sticky; left: 0; }
+  html.shot .option[data-free] > .preview { width: auto; height: auto; }
+
+  /* not enough room for one row (measure() sets these classes from the width in rem, so large
+     text counts too): the tabs get their own row, and the answer goes to the bottom edge */
+  html.narrow .bar-row { flex-wrap: wrap; }
+  html.narrow #who { flex: 1 1 0; }
+  html.narrow #bar .tabbar { order: 5; flex: 1 1 100%; }
+  html.narrow #answer-row { position: fixed; inset: auto 0 0; z-index: 1; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--edge); justify-content: flex-end; }
+  html.narrow #answer-row button { min-height: 2.75rem; }
+  html.narrow #answer { top: auto; max-height: 62vh; width: 26rem; border-top: 1px solid var(--edge); border-start-start-radius: 1rem; box-shadow: 0 -8px 24px #0003; }
+  html.narrow.answering body { padding-inline-end: .75rem; }
+  html.narrow.answering #bar { margin-inline-end: -.75rem; }
+  html.narrow body { padding-bottom: calc(var(--foot, 0px) + 3rem); }
+  html.tiny #answer { width: 100vw; border-inline-start: 0; border-radius: 1rem 1rem 0 0; }
+  html.tiny #answer-row { flex-wrap: wrap; }
+  html.tiny #answer-row button { flex: 1 1 auto; padding-inline: .5rem; }
+  html.tiny #answer-row .wide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html.tiny #b-help { padding-inline: .55rem; }
+  html.narrow .bar-row { position: relative; }
+  html.tiny #bar { position: relative; }   /* it scrolls away; the answer stays at the bottom */
+  html.tiny #views, html.tiny #checks-row { display: contents; } html.tiny #bar-tools { gap: .3rem; padding-bottom: .5rem; }
+  html.tiny :is(#b-size, #b-theme, #b-lang) .lab { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } html.tiny #own { flex-basis: 100%; }
+  @media (forced-colors: active) { #answer-row button[aria-pressed="true"], #bar .tab.active, #bar .seg button.on, #pop-own button[aria-pressed="true"] { outline: 2px solid Highlight; } }
+  /* N21 screenshot mode (?shot=1): only the active option */
+  html.shot #bar, html.shot #answer, html.shot #hint-pop, html.shot #a11y-report, html.shot .aspects, html.shot .tabbar { display: none !important; }
+  html.shot body { padding: 0; max-width: none; }
 </style>
 <!-- END UI-OPTIONS STYLE -->
 </head>
@@ -182,11 +270,11 @@
     <button type="button" data-dir="rtl">RTL</button>
   </div>
   <div id="vision-toggle" class="seg" role="group" aria-label="Color vision (simulation)">
-    <button type="button" data-vision="" title="Normal color vision">Normal</button>
-    <button type="button" data-vision="protan" title="Protanopia (no red cones)">Protan</button>
-    <button type="button" data-vision="deutan" title="Deuteranopia (no green cones)">Deutan</button>
-    <button type="button" data-vision="tritan" title="Tritanopia (no blue cones)">Tritan</button>
-    <button type="button" data-vision="mono" title="Achromatopsia (no color)">Mono</button>
+    <button type="button" data-vision="">Normal</button>
+    <button type="button" data-vision="protan">No red</button>
+    <button type="button" data-vision="deutan">No green</button>
+    <button type="button" data-vision="tritan">No blue</button>
+    <button type="button" data-vision="mono">No colour</button>
   </div>
   <div id="theme-toggle" class="seg" role="group" aria-label="Theme">
     <button type="button" data-theme-opt="dark">Dark</button>
@@ -202,7 +290,7 @@
 </svg>
 <header>
   <h1>UI options — __DESIGN_ID__: __DESIGN_TITLE__</h1>
-  <div>Switch between options with the tabs below — <b>Use this one</b> on an option decides it right away. Or explore: mark a <b>Favorite</b>, tick the aspects you like in any option, use <b>Annotate</b> to pin a note to a specific element inside a mockup (click the element, type the note), then open the <b>Review</b> tab to see your picks and send them.</div>
+  <div><!-- 1-3 sentences about the design, when the user needs them --></div>
 </header>
 
 <div class="hint">
@@ -211,6 +299,11 @@
   <br>Way back to the agent: reopen the building session in a terminal: <code>__RESUME_COMMAND__</code>.
 </div>
 
+<!-- The switches of the design itself, when it has any; no script is needed. The runtime sets
+     data-sw-cards="4" on each .preview and sends a "design-switch" event ({name, value}):
+     <div class="switches"><div role="group" aria-label="Cards" data-switch="cards"><b>Cards</b>
+       <button type="button" data-value="0">0</button>
+       <button type="button" data-value="4" aria-pressed="true">4</button></div></div> -->
 <div class="tabbar" role="tablist">
 <!-- BEGIN TAB BUTTONS (one per option, in the same order as the panels below; Review stays last) -->
 <button class="tab" type="button" data-tab="__OPTION_ID__">__OPTION_ID__ · __OPTION_NAME__</button>
@@ -221,14 +314,6 @@
 <div class="panels">
 <!-- BEGIN OPTION (duplicate this whole section per option) -->
 <section class="option panel" data-option="__OPTION_ID__" data-name="__OPTION_NAME__" data-tab="__OPTION_ID__">
-  <div class="head">
-    <h2>Option __OPTION_ID__ — __OPTION_NAME__</h2>
-    <button class="ghost tgl-annot" type="button">Annotate</button>
-    <span class="score-wrap"><button class="ghost score" type="button" aria-haspopup="true">Score</button>
-      <div class="score-panel" role="status"></div></span>
-    <button class="fav" type="button">☆ Favorite</button>
-    <button class="use" type="button">Use this one</button>
-  </div>
   <div class="preview">
     <!-- self-contained mockup of this option (inline HTML+CSS, no external assets) -->
     __OPTION_SUMMARY__
@@ -241,15 +326,11 @@
 <!-- END OPTION -->
 
 <section class="panel" data-tab="review" id="review-panel">
-  <h2>Review your selection</h2>
-  <div id="summary"></div>
-  <label for="notes"><b>Notes for the agent</b> (optional)</label>
-  <textarea id="notes" placeholder="e.g. option B, but with option A's color palette; avoid modals"></textarea>
-  <div class="actions">
-    <button id="send">Send selection</button>
-    <button id="copy" class="ghost">Copy instead</button>
-    <span id="status"></span>
-  </div>
+  <label for="notes">Notes for the agent</label>
+  <textarea id="notes"></textarea>
+  <button id="send" type="button">Send</button>
+  <button id="copy" type="button">Copy</button>
+  <span id="status"></span>
   <pre id="out"></pre>
 </section>
 </div>
@@ -267,35 +348,159 @@ const I18N = {};
 </script>
 <!-- BEGIN UI-OPTIONS RUNTIME (ui-options.sh upgrade replaces this block: edit nothing in it) -->
 <script>
-// theme toggle: segmented Dark | Light, always visible top right; choice persists
-const themeSeg = document.getElementById('theme-toggle');
+const _qp = new URLSearchParams(location.search);
+// N21 screenshots: ?shot=1 hides the page around the design, ?tab=X opens one option
+const SHOT = _qp.get('shot') === '1';
+if (SHOT) document.documentElement.classList.add('shot');
+const _measured = SHOT || _qp.get('audit') === 'all';   // the gate looks at the design, not at the user's choices
+const el$ = id => document.getElementById(id);
+const html$ = s => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
+const text$ = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---- the bar: the name, the tabs, the tools and the answer ----------------
+// Built here from the static markup (#theme-toggle and the other switches, .tabbar, .hint,
+// #notes, #send, #copy, #status, #out), so a page from an older template has it after
+// ui-options.sh upgrade.
+const tabbar = document.querySelector('.tabbar');
+const ONE_DESIGN = tabbar.hasAttribute('data-one-design');   // the tabs are views of one design
+document.body.prepend(html$(`<div id="bar" lang="en"><div class="bar-row">
+  <a id="home" hidden aria-label="All designs" title="All designs"><span aria-hidden="true">‹</span></a>
+  <div id="who"><h1 id="name"></h1><div id="round"></div></div>
+  <button type="button" id="b-help" aria-expanded="false">Help</button>
+  <div id="answer-row" role="group" aria-label="Your answer">
+    <button type="button" id="c-approve" aria-pressed="false">Approve<span class="wide"> this design</span></button>
+    <button type="button" id="c-change" aria-pressed="false">Ask for changes</button></div>
+  </div>
+  <div class="bar-row" id="bar-tools"><div id="views" role="group" aria-label="How the design shows"></div>
+    <div id="own" role="group" aria-label="Controls of this design" hidden></div>
+    <div id="checks-row" role="group" aria-label="Score, favorite and notes"><button type="button" class="chip" id="b-score" aria-expanded="false"><span class="lab">Score</span> <span class="val">…</span></button>
+      <button type="button" id="b-fav" aria-pressed="false" hidden>☆ Favorite</button><button type="button" id="b-annot" aria-pressed="false">Annotate</button></div></div>
+  <div id="pop-own" class="pop" role="group" aria-label="Controls of this design" hidden></div>
+  <div id="pop-help" class="pop" role="group" aria-label="Help" hidden></div></div>`));
+el$('bar').after(html$(`<aside id="answer" lang="en" aria-labelledby="answer-h" hidden>
+  <div class="answer-top"><h2 id="answer-h"></h2><button type="button" id="answer-hide">Hide</button></div>
+  <div id="ask"><p id="answer-lead" class="soft"></p>
+    <fieldset id="closest" hidden><legend>Which one is your favorite?</legend></fieldset>
+    <button type="button" id="point" aria-pressed="false">Point at something in the design</button>
+    <div id="my-notes" hidden><h3 id="notes-h"></h3><ul id="notes-list"></ul></div>
+    <p id="liked" class="soft"></p>
+    <label class="text" for="notes" id="notes-label"></label></div>
+  <div id="sent" hidden></div></aside>`));
+{
+  const notes = el$('notes'), copy = el$('copy'), send = el$('send');
+  document.querySelector('label[for="notes"]:not(#notes-label)')?.remove();
+  el$('notes-label').after(notes); notes.removeAttribute('placeholder');
+  const d = html$('<details><summary>The text that the agent gets</summary></details>');
+  copy.textContent = 'Copy instead'; copy.type = 'button'; copy.className = 'small'; d.append(el$('out')); el$('ask').append(copy, d);
+  d.addEventListener('toggle', () => { if (d.open && !_sending) el$('out').textContent = answerText(); });
+  send.type = 'button'; el$('answer-row').append(send);
+  el$('status').remove(); document.body.append(html$('<div id="status" role="status" lang="en"></div>'));
+}
+// the name: "UI options — <id>: <title>" shows its title
+el$('name').textContent = (document.querySelector('body > header h1')?.textContent || document.title).trim().replace(/^UI options — [^:]*: ?/, '') || document.title;
+el$('name').title = el$('name').textContent;
+el$('who').after(tabbar);
+el$('pop-help').append(html$('<div id="own-text"></div>'));
+
+// say -- one short line over the page; it goes away by itself unless stay
+let _sayTimer = null;
+function say(text, stay) {
+  clearTimeout(_sayTimer); el$('status').textContent = text;
+  if (!stay) _sayTimer = setTimeout(() => { el$('status').textContent = ''; }, 7000);
+}
+// ---- the second line of the bar: how the design shows, its own controls, the score ------
+// Each button shows its value and opens a small choice under it. A control that would do
+// nothing is not there: no Size for a design with one fixed size, no Language with one language.
+const POPS = {};   // pop id -> its button
+function chip(id, label, into, before) {
+  const b = html$(`<button type="button" class="chip" aria-expanded="false"><span class="lab">${text$(label)}</span> <span class="val"></span></button>`);
+  b.id = id; into.insertBefore(b, before || null); return b;
+}
+function setChip(b, val, special) { const v = b.querySelector('.val'); if (v.textContent !== val) v.textContent = val; b.classList.toggle('changed', !!special); }
+function popFor(b, id, title) {
+  const p = el$(id) || html$(`<div id="${id}" class="pop" role="group" hidden></div>`);
+  if (title) p.setAttribute('aria-label', title);
+  if (!p.isConnected) el$('bar').append(p);
+  POPS[id] = b; b.setAttribute('aria-controls', id);
+  b.addEventListener('click', () => openPop(p.hidden ? id : null));
+  return p;
+}
+function openPop(id, b) {   // one at a time, under its button; null closes them
+  for (const k in POPS) { el$(k).hidden = k !== id; POPS[k].setAttribute('aria-expanded', String(k === id)); }
+  ownChips().forEach(c => c.setAttribute('aria-expanded', String(id === 'pop-own' && c === b)));
+  el$('pop-own').hidden = id !== 'pop-own';
+  const p = id && el$(id); b = b || POPS[id]; _popBtn = b || null;
+  if (!p || !b) return;
+  const bar = el$('bar').getBoundingClientRect(), r = b.getBoundingClientRect();
+  p.style.left = Math.max(12, Math.min(r.left - bar.left, bar.width - p.offsetWidth - 12)) + 'px';
+}
+let _popBtn = null;
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.pop, [aria-controls^="pop-"]')) openPop(null); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && _popBtn) { const b = _popBtn; openPop(null); b.focus(); } });
+const VIEWS = el$('views'), SCORE_AT = el$('b-score');
+popFor(el$('b-help'), 'pop-help', 'Help'); popFor(SCORE_AT, 'pop-score', 'Score');
+
+// the sizes other parts keep clear of
+const roomIs = c => document.documentElement.classList.contains(c);   // narrow, tiny
+function measure() {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, wide = innerWidth / rem;
+  for (const [c, max] of [['narrow', 64], ['tiny', 34]]) document.documentElement.classList.toggle(c, wide < max);
+  const st = document.documentElement.style, row = el$('answer-row'), rep = el$('a11y-report');
+  st.setProperty('--bar', (roomIs('tiny') ? 0 : el$('bar').offsetHeight) + 'px');
+  st.setProperty('--foot', (getComputedStyle(row).position === 'fixed' ? row.offsetHeight : 0) + 'px');
+  st.setProperty('--report', (rep ? rep.offsetHeight : 0) + 'px');
+}
+{ const ro = new ResizeObserver(measure); ro.observe(el$('bar')); ro.observe(el$('answer-row')); addEventListener('resize', measure); measure(); }
+
+// ---- the view: size, theme, colour vision, language, direction ---------------
+// The choices are kept in one cookie: every hub has a port of its own, and a cookie is the
+// same for all ports (localStorage is not). A page opened as a file uses localStorage.
+const View = (() => {
+  const parse = s => { try { return JSON.parse(s) || {}; } catch { return {}; } };
+  let v = {}, old = {};
+  try { v = parse(localStorage.getItem('ui-design-view')); old = { theme: localStorage.getItem('ui-options-theme'), lang: localStorage.getItem('ui-options-lang') }; } catch {}
+  try { v = { ...old, ...v, ...parse(decodeURIComponent((document.cookie.match(/(?:^|; )ui_design_view=([^;]*)/) || [])[1])) }; } catch { v = { ...old, ...v }; }
+  return v;
+})();
+function keepView(k, val) {
+  View[k] = val;
+  const s = JSON.stringify(View);
+  try { document.cookie = 'ui_design_view=' + encodeURIComponent(s) + '; path=/; max-age=31536000; samesite=lax'; } catch {}
+  try { localStorage.setItem('ui-design-view', s); } catch {}
+}
+const markSeg = (seg, isOn) => seg.querySelectorAll('button').forEach(b => { b.classList.toggle('on', isOn(b)); b.setAttribute('aria-pressed', String(isOn(b))); });
+function viewRow(pop, name, seg) { const r = html$(`<div class="view-row"><b>${name}</b></div>`); r.append(seg); seg.setAttribute('aria-label', name); pop.append(r); return r; }
+const THEME_AT = chip('b-theme', 'Theme', VIEWS), themePop = popFor(THEME_AT, 'pop-theme', 'Theme of the page');
+const themeSeg = el$('theme-toggle');
+viewRow(themePop, 'Theme of the page', themeSeg);
+const THEMES = { light: 'Light', dark: 'Dark' };
 function currentTheme() {
   return document.documentElement.dataset.theme
       || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }
 function applyTheme(t, persist) {
   document.documentElement.dataset.theme = t;
-  themeSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.themeOpt === t));
-  if (persist) { try { localStorage.setItem('ui-options-theme', t); } catch {} }
+  markSeg(themeSeg, b => b.dataset.themeOpt === t); setChip(THEME_AT, THEMES[t] || t);
+  if (persist) keepView('theme', t);
   setTimeout(auditA11y, 60);
 }
 themeSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.themeOpt, true)));
-const _qp = new URLSearchParams(location.search);
-try { const saved = _qp.get('theme') || localStorage.getItem('ui-options-theme'); if (saved) applyTheme(saved, false); } catch {}
-themeSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.themeOpt === currentTheme()));
+{ const saved = _qp.get('theme') || View.theme; if (saved === 'light' || saved === 'dark') applyTheme(saved, false); }
+markSeg(themeSeg, b => b.dataset.themeOpt === currentTheme()); setChip(THEME_AT, THEMES[currentTheme()]);
 
 const LANGS = Object.keys(I18N);
-const langSeg = document.getElementById('lang-toggle');
+const langSeg = el$('lang-toggle');
 // N13 pseudo-locale "qps": the base language's strings with accents and 40%
 // padding, to show truncation before translators do. Not a language of the
-// coverage checks; the QPS button shows it, the audit measures it.
+// coverage checks; "Long words" under Language shows it, the audit measures it.
 function _pseudo(s) {
   const map = { a: 'á', e: 'é', i: 'í', o: 'ö', u: 'ü', c: 'ç', n: 'ñ', s: 'š', y: 'ý', A: 'Á', E: 'É', I: 'Í', O: 'Ö', U: 'Ü', C: 'Ç', N: 'Ñ', S: 'Š', Y: 'Ý' };
   return '[' + s.replace(/[aeioucnsyAEIOUCNSY]/g, ch => map[ch]) + ' ' + '~'.repeat(Math.max(3, Math.ceil(s.length * .4))) + ']';
 }
 const PSEUDO_BASE = LANGS.includes('en') ? 'en' : LANGS[0];
 const PSEUDO = PSEUDO_BASE ? Object.fromEntries(Object.entries(I18N[PSEUDO_BASE]).map(([k, v]) => [k, _pseudo(String(v))])) : null;
-let _curLang = null;
+let _curLang = null, LANG_AT = null;
+const langChip = () => { if (LANG_AT) setChip(LANG_AT, (langSeg.querySelector('.on')?.textContent || '') + (document.documentElement.dir === 'rtl' ? ', right to left' : ''), document.documentElement.dir === 'rtl' || _curLang === 'qps-ploc'); };
 function setLang(l, persist) {
   const dict = l === 'qps' ? PSEUDO : I18N[l];
   if (!dict) return;
@@ -304,39 +509,154 @@ function setLang(l, persist) {
   document.querySelectorAll('[data-i18n]').forEach(el => { const v = dict[el.dataset.i18n]; if (v != null) el.textContent = v; });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const v = dict[el.dataset.i18nPlaceholder]; if (v != null) el.setAttribute('placeholder', v); });
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { const v = dict[el.dataset.i18nAria]; if (v != null) el.setAttribute('aria-label', v); });
-  langSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
-  if (persist) { try { localStorage.setItem('ui-options-lang', l); } catch {} setTimeout(auditA11y, 60); }
+  markSeg(langSeg, b => b.dataset.lang === l); langChip();
+  if (persist) { keepView('lang', l); setTimeout(auditA11y, 60); }
 }
-// N14 text direction: LTR | RTL beside the language toggle
-const dirSeg = document.getElementById('dir-toggle');
+// N14 text direction: left to right | right to left, with two or more languages
+// a page of an older template has no such row: the runtime makes it
+const seg = (id, label, attr, values) => el$(id) || (() => {
+  const g = html$(`<div id="${id}" class="seg hidden" role="group" aria-label="${label}"></div>`);
+  for (const v of values) { const b = document.createElement('button'); b.type = 'button'; b.dataset[attr] = v; g.append(b); }
+  return g;
+})();
+const dirSeg = seg('dir-toggle', 'Text direction', 'dir', ['ltr', 'rtl']);
 function setDir(d, persist) {
   document.documentElement.dir = d;
-  dirSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dir === d));
+  markSeg(dirSeg, b => b.dataset.dir === d); langChip();
   if (persist) setTimeout(auditA11y, 60);
 }
-dirSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setDir(b.dataset.dir, true)));
+dirSeg.querySelectorAll('button').forEach(b => {
+  b.textContent = b.dataset.dir === 'rtl' ? 'Right to left' : 'Left to right';
+  b.addEventListener('click', () => setDir(b.dataset.dir, true));
+});
 if (LANGS.length > 1) {
   langSeg.classList.remove('hidden');
+  LANG_AT = chip('b-lang', 'Language', VIEWS); const langPop = popFor(LANG_AT, 'pop-lang', 'Language');
+  viewRow(langPop, 'Language', langSeg);
+  const own = l => { try { const n = new Intl.DisplayNames([l], { type: 'language' }).of(l); return n[0].toUpperCase() + n.slice(1); } catch { return l.toUpperCase(); } };
   for (const l of [...LANGS, 'qps']) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lang = l;
-    b.textContent = l.toUpperCase(); if (l === 'qps') b.title = 'Pseudo-locale: 40% longer strings with accents';
+    b.textContent = l === 'qps' ? 'Long words' : own(l); if (l === 'qps') b.title = 'A test: every text 40% longer, with accents';
     b.addEventListener('click', () => setLang(l, true)); langSeg.appendChild(b); }
-  let savedL = null; try { savedL = localStorage.getItem('ui-options-lang'); } catch {}
-  const want = _qp.get('lang') || savedL || (navigator.language || 'en').slice(0, 2);
+  const want = _qp.get('lang') || View.lang || (navigator.language || 'en').slice(0, 2);
   setLang(I18N[want] || want === 'qps' ? want : LANGS[0], false);
   dirSeg.classList.remove('hidden');
+  viewRow(langPop, 'Text direction', dirSeg);
   setDir(_qp.get('dir') === 'rtl' ? 'rtl' : 'ltr', false);
 }
 // N16 color vision: a view switch for the human (filters only; the audit reads real colors)
-const visionSeg = document.getElementById('vision-toggle');
-function setVision(v) {
+const visionSeg = seg('vision-toggle', 'Color vision (simulation)', 'vision', ['', 'protan', 'deutan', 'tritan', 'mono']);
+const VISION_AT = chip('b-vision', 'Colour vision', VIEWS, LANG_AT);
+viewRow(popFor(VISION_AT, 'pop-vision', 'Colour vision'), 'Colours as other people see them', visionSeg);
+const VISION = { '': ['Normal', ''], protan: ['Protan', 'sees no red'], deutan: ['Deutan', 'sees no green'], tritan: ['Tritan', 'sees no blue'], mono: ['Mono', 'sees no colour'] };
+function setVision(v, persist) {
   if (v) document.documentElement.dataset.vision = v; else delete document.documentElement.dataset.vision;
-  visionSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.vision === v));
+  markSeg(visionSeg, b => b.dataset.vision === v); setChip(VISION_AT, VISION[v][0], v);
+  if (persist) keepView('vision', v);
 }
-visionSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setVision(b.dataset.vision)));
-setVision('');
-// N21 screenshots: ?shot=1 hides the page chrome, ?tab=X opens one option
-const SHOT = _qp.get('shot') === '1';
-if (SHOT) document.documentElement.classList.add('shot');
+visionSeg.classList.remove('hidden');
+visionSeg.querySelectorAll('button').forEach(b => { const [n, t] = VISION[b.dataset.vision]; b.innerHTML = n + (t ? ` <small>${t}</small>` : ''); b.removeAttribute('title'); b.addEventListener('click', () => setVision(b.dataset.vision, true)); });
+setVision(!_measured && View.vision in VISION ? View.vision : '');
+// the size: a design that takes any width shows in the true size of a screen, or fits here. Its
+// sizes are data-sizes="390x844 1280x800" on <html>, else these. A mock with a fixed data-canvas
+// has one size: the bar says it, and there is nothing to choose.
+const isFixed = s => { const pv = s.querySelector('.preview'); return pv.matches('[data-canvas*="x"]') ? pv : pv.querySelector(':scope > [data-canvas*="x"]'); };
+const FREE = [...document.querySelectorAll('.option.panel')].filter(s => !isFixed(s));
+FREE.forEach(s => s.setAttribute('data-free', ''));
+const SIZES = ['', ...(document.documentElement.dataset.sizes || '1280x800 768x1024 390x844 844x390').split(/[ ,]+/).filter(x => /^\d+x\d+$/.test(x))];
+const sizeName = x => { if (!x) return 'Fit here'; const [w, h] = x.split('x').map(Number); return (w <= 500 && h > w ? 'Phone' : h <= 500 && w > h ? 'Phone on its side' : w < 1024 ? 'Tablet' : 'Desktop') + ' ' + w + ' x ' + h; };
+const SIZE_AT = chip('b-size', 'Size', VIEWS, THEME_AT), sizeNow = html$('<span id="size-now" hidden></span>');
+VIEWS.insertBefore(sizeNow, THEME_AT);
+const sizeSeg = html$('<div id="size-toggle" class="seg" role="group"></div>');
+viewRow(popFor(SIZE_AT, 'pop-size', 'Size'), 'Size of the design', sizeSeg);
+function setSize(x, persist) {
+  const root = document.documentElement, [w, h] = x.split('x');
+  if (x) { root.dataset.size = x; root.style.setProperty('--size-w', w + 'px'); root.style.setProperty('--size-h', h + 'px'); } else delete root.dataset.size;
+  markSeg(sizeSeg, b => b.dataset.size === x); setChip(SIZE_AT, sizeName(x), x);
+  if (persist) keepView('size', x);
+}
+for (const x of SIZES) { const b = html$(`<button type="button" data-size="${x}">${sizeName(x)}</button>`); b.addEventListener('click', () => setSize(x, true)); sizeSeg.append(b); }
+setSize(!_measured && SIZES.includes(View.size) ? View.size : '');
+function sizeOf(s) {   // for the option on the screen
+  const c = s && isFixed(s), [, w, h] = /^(\d+)x(\d+)/.exec(c?.dataset.canvas || '') || [];
+  SIZE_AT.hidden = !!c || SIZES.length < 2; sizeNow.hidden = !c;
+  if (c) sizeNow.textContent = 'Size ' + (w ? w + ' x ' + h : '');
+}
+document.querySelector('body > .toggles')?.remove();
+
+// ---- the controls the design brings itself: states, themes, sizes, actions ------
+// <div class="switches"> before the tab bar; an older page has its own rows there, or in its
+// text. They stay as they are, with their code, inside one place (#pop-own); each group gets a
+// button in the bar with its value. A group with data-switch="cards" and buttons with
+// data-value="4" needs no script: the runtime puts data-sw-cards="4" on every .preview (for
+// CSS) and sends a "design-switch" event ({name, value}) to the document.
+const CONTROL = 'button, select, input:not([type="hidden"])';
+for (const c of [...document.body.children, ...document.querySelectorAll('body > header [role="group"], body > header .switches, body > .hint [role="group"], body > .hint .switches')]) {
+  if (c.matches('#bar, #answer, #status, #hub-answered, #cvd-filters, header, .hint, .toggles, .tabbar, .panels, style, script, template, noscript, link, meta, dialog, #a11y-report') || el$('pop-own').contains(c)) continue;
+  const cs = getComputedStyle(c), first = c.compareDocumentPosition(document.querySelector('.panels')) & Node.DOCUMENT_POSITION_FOLLOWING;
+  if (!first || cs.display === 'none' || ['fixed', 'absolute'].includes(cs.position)) continue;
+  if (c.querySelector(CONTROL)) el$('pop-own').append(c); else if (c.textContent.trim()) el$('own-text').append(c);
+}
+// ownGroups -- the groups as they are now; the design may draw its controls again
+function ownGroups() {
+  const found = [], look = e => {
+    if (!e.querySelector(CONTROL)) return;
+    const kids = [...e.children].filter(k => !k.matches(CONTROL) && k.tagName !== 'LABEL' && k.querySelector(CONTROL));
+    if (!e.matches('[role="group"], fieldset') && (kids.length > 1 || (kids.length === 1 && ![...e.children].some(k => k.matches(CONTROL))))) kids.forEach(look);
+    else found.push(e);
+  };
+  [...el$('pop-own').children].forEach(look);
+  return found.map(e => {
+    const text = x => (x?.textContent || '').trim().replace(/\s+/g, ' ').replace(/:$/, ''), buttons = [...e.querySelectorAll('button')], sel = e.querySelector('select');
+    const isOn = b => ['aria-pressed', 'aria-checked', 'aria-selected'].some(a => b.getAttribute(a) === 'true') || b.matches('.on, .active');
+    const label = (e.getAttribute('aria-label') || text(e.querySelector('legend, b, strong, label, h2, h3, h4')) || [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).find(Boolean) || 'States').replace(/[;=\n]/g, ' ').replace(/:$/, '');
+    const value = (sel ? text(sel.selectedOptions[0]) : buttons.filter(isOn).map(text).join(', ')).replace(/[;=\n]/g, ' ');
+    return { el: e, label, value, set(v) {
+      if (sel) { const o = [...sel.options].find(x => text(x) === v); if (o) { sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); } }
+      else buttons.find(b => text(b).replace(/[;=\n]/g, ' ') === v)?.click();
+    } };
+  });
+}
+const ownChips = () => [...document.querySelectorAll('#own .chip')];
+function showOwn(i) {   // #pop-own shows one group
+  ownGroups().forEach((g, k) => { const off = k !== i; if (g.el.classList.contains('own-off') !== off) g.el.classList.toggle('own-off', off); });
+  el$('pop-own').dataset.at = i;
+}
+function refreshOwn() {
+  const groups = ownGroups(), chips = ownChips();
+  el$('own').hidden = !groups.length;
+  groups.forEach((g, i) => {
+    const b = chips[i] || chip('own-' + i, g.label, el$('own'));
+    if (!chips[i]) { b.setAttribute('aria-controls', 'pop-own'); b.addEventListener('click', () => { const open = b.getAttribute('aria-expanded') === 'true'; showOwn(i); openPop(open ? null : 'pop-own', b); }); }
+    const lab = b.querySelector('.lab'); if (lab.textContent !== g.label) lab.textContent = g.label;
+    setChip(b, g.value);
+  });
+  chips.slice(groups.length).forEach(b => b.remove());
+  if (el$('pop-own').dataset.at) showOwn(+el$('pop-own').dataset.at);
+}
+document.querySelectorAll('[data-switch]').forEach(g => {
+  const name = g.dataset.switch, set = b => {
+    g.querySelectorAll('[data-value]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    document.querySelectorAll('.option .preview').forEach(pv => pv.setAttribute('data-sw-' + name, b.dataset.value));
+    document.dispatchEvent(new CustomEvent('design-switch', { detail: { name, value: b.dataset.value } }));
+  };
+  g.querySelectorAll('[data-value]').forEach(b => b.addEventListener('click', () => set(b)));
+  const start = g.querySelector('[data-value][aria-pressed="true"]') || g.querySelector('[data-value]');
+  if (start) set(start);
+});
+refreshOwn();
+new MutationObserver(refreshOwn).observe(el$('pop-own'), { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-checked', 'aria-selected', 'class'], characterData: true });
+let _rescore = null;   // the score is for what is on the screen: a new state is checked again
+for (const ev of ['click', 'change']) el$('pop-own').addEventListener(ev, e => { if (!e.target.closest(CONTROL)) return; refreshOwn(); clearTimeout(_rescore); _rescore = setTimeout(() => { sizeOf(chosen()); auditA11y(); }, 500); });
+
+// ---- Help: how to answer, about this design, the checks, this mode ----------
+{
+  const help = el$('pop-help'), about = document.querySelector('body > header > div'), hint = document.querySelector('body > .hint');
+  help.append(html$(`<div><h2>How to answer</h2><ol><li>Look at the design. It works: click in it${tabbar.querySelectorAll('.tab').length > 2 ? ', and use the tabs' : ''}.</li>
+    <li>Choose <b>Approve this design</b>, or <b>Ask for changes</b>. <b>Annotate</b> puts a note on a part of the design.</li><li>Press <b>Send</b>. Before that, nothing is sent.</li></ol></div>`));
+  const more = el$('own-text'), std = !about?.textContent.trim() || /^Switch between options with the tabs below/.test(about.textContent.trim());
+  if (!std || more.children.length) help.append(html$('<h2>About this design</h2>'), ...(std ? [] : [about]), more);
+  if (hint) { hint.classList.remove('hint'); help.append(html$('<h2>This mode, and the way back to the agent</h2>'), hint); }
+}
 
 // ---- automated a11y + contrast audit --------------------------------------
 // Lints every mockup inside .preview on load, on every theme toggle and on
@@ -351,12 +671,12 @@ if (SHOT) document.documentElement.classList.add('shot');
 //    styled clickable (cursor:pointer) must be a real interactive element or
 //    carry role + tabindex.
 // Each issue is an object {option, rule, wcag, selector, message, severity};
-// the red bar, the Score panels and ui-gate.sh all read the same objects.
+// the red bar, the score in the bar and ui-gate.sh all read the same objects.
 // Failures show a fixed red banner and land in window.__a11yIssues (text) and
 // window.__a11yIssueObjects. A page whose banner shows (in either theme) must
 // NOT be served to the human. ?audit=all (ui-gate.sh) loops both themes and
 // every language in one load and writes the result into #audit-result.
-const UI_OPTIONS_TEMPLATE_VERSION = 4;
+const UI_OPTIONS_TEMPLATE_VERSION = 5;
 const AUDIT_ALL = _qp.get('audit') === 'all';
 // rule id -> [score category, WCAG reference]
 const RULES = {
@@ -505,6 +825,8 @@ function panelChecks(p, opt) {
   const prevFocus = document.activeElement;
   for (const el of els) {
     if (el.disabled || el.getAttribute('tabindex') === '-1') continue;
+    const noted = el.getAttribute('data-note');   // the outline of the user's note hides the focus outline
+    if (noted !== null) { el.removeAttribute('data-note'); setTimeout(() => { if ([...Answer.notes, ...SENT].some(n => n.el === el)) el.setAttribute('data-note', noted); }); }
     const before = focusLook(el);
     try { el.focus({ preventScroll: true, focusVisible: true }); } catch (e) { el.focus(); }
     if (document.activeElement !== el) continue;
@@ -626,7 +948,7 @@ function panelChecks(p, opt) {
     let hit = false;
     for (let i = 0; i < cols.length && !hit; i++) for (let j = i + 1; j < cols.length && !hit; j++)
       if (key(cols[i]) !== key(cols[j]) && _ratio({ ...cols[i], a: 1 }, { ...cols[j], a: 1 }) < 3) hit = true;
-    if (hit) issues.push(mk(opt, 'color-only', elPath(same[0], pv), `${same.length} sibling marks differ only by color: add text, an icon or a pattern (check them with the Color vision switch)`, { wcag: '1.4.1', severity: 'warn' }));
+    if (hit) issues.push(mk(opt, 'color-only', elPath(same[0], pv), `${same.length} sibling marks differ only by color: add text, an icon or a pattern (check them with the colour switch in View)`, { wcag: '1.4.1', severity: 'warn' }));
   }
   return issues;
 }
@@ -834,27 +1156,30 @@ async function axeSweep() {
   return issues;
 }
 
-// per-option Score panel (hover/focus the Score button): category scores fed by
-// the audit's rule ids (RULES); new categories plug in through CATEGORIES.
+// the score of the option on screen: the button in the bar says the result, its panel has the
+// eight lines and what failed. Fed by the audit's rule ids (RULES); new categories plug in
+// through CATEGORIES.
+const SCORES = {};
+function showChecks() {
+  const s = document.querySelector('.option.panel.active'), x = s && SCORES[s.dataset.option];
+  if (!x) return;
+  setChip(SCORE_AT, x.bad ? x.bad + (x.bad === 1 ? ' failure' : ' failures') : '✓');
+  SCORE_AT.classList.toggle('bad', x.bad > 0); SCORE_AT.classList.toggle('good', !x.bad);
+  SCORE_AT.setAttribute('aria-label', 'Score ' + (x.bad ? SCORE_AT.querySelector('.val').textContent : '✓ passed'));
+  if (el$('pop-score').innerHTML !== x.html) el$('pop-score').innerHTML = x.html;
+}
 function updateScores(issues) {
-  const page = issues.filter(i => i.option == null);
+  const page = issues.filter(i => i.option == null), text = i => `<li>${text$(i.message)}${i.selector ? ` <code>${text$(i.selector)}</code>` : ''}</li>`;
   document.querySelectorAll('.option').forEach(s => {
-    const btn = s.querySelector('.score'), panel = s.querySelector('.score-panel');
-    if (!btn || !panel) return;
-    const mine = issues.filter(i => i.option === s.dataset.option && i.severity === 'error');
-    const warns = issues.filter(i => i.option === s.dataset.option && i.severity !== 'error');
-    const cat = Object.fromEntries(CATEGORIES.map(c => [c, 0]));
-    for (const i of mine) { const c = ruleCategory(i.rule); cat[c] = (cat[c] || 0) + 1; }
-    btn.classList.toggle('bad', mine.length > 0);
-    btn.classList.toggle('good', mine.length === 0);
-    btn.textContent = mine.length ? `Score · ${mine.length}✗` : 'Score ✓';
-    const axeNote = _axeState === 'skipped' ? ' axe: skipped (opened as a file; the hub runs it).' : '';
-    panel.innerHTML = `<h4>Option ${s.dataset.option} — audit scores</h4>` +
-      Object.entries(cat).map(([k, v]) => `<div class="row"><span>${k}</span><span class="${v ? 'fail' : 'ok'}">${v ? v + ' issue' + (v > 1 ? 's' : '') : '✓ pass'}</span></div>`).join('') +
-      (warns.length ? `<div class="row"><span>Warnings</span><span>${warns.length}</span></div>` : '') +
-      (page.length ? `<div class="row"><span>Page-wide</span><span class="fail">${page.length} issue${page.length > 1 ? 's' : ''}</span></div>` : '') +
-      `<div class="note">Re-scored on every theme/language change. Details in the red banner when failing.${axeNote}</div>`;
+    const mine = issues.filter(i => i.option === s.dataset.option && i.severity === 'error'), warns = issues.filter(i => i.option === s.dataset.option && i.severity !== 'error');
+    const row = (name, list, bad) => `<div class="row"><span>${name}</span><span class="${list.length ? bad : 'ok'}">${list.length ? list.length + (bad === 'fail' ? ' failed' : '') : '✓ pass'}</span></div>${list.length ? '<ul>' + list.map(text).join('') + '</ul>' : ''}`;
+    const axeNote = _axeState === 'skipped' ? ' axe-core did not run: the page is open as a file.' : '';
+    SCORES[s.dataset.option] = { bad: mine.length + page.filter(i => i.severity === 'error').length, html: `<h2>Score of “${text$(s.dataset.name)}”</h2>` +
+      CATEGORIES.map(c => row(c, mine.filter(i => ruleCategory(i.rule) === c), 'fail')).join('') +
+      (warns.length ? row('Warnings', warns, 'warn') : '') + (page.length ? row('The whole page', page, 'fail') : '') +
+      `<p class="soft">Checked again after each change of theme, language or state.${axeNote}</p>` };
   });
+  showChecks();
 }
 // elements whose text is code, not content: never audited as text
 const NOT_CONTENT = new Set(['STYLE', 'SCRIPT', 'TEMPLATE', 'NOSCRIPT']);
@@ -976,6 +1301,7 @@ async function auditA11y() {
     if (document.documentElement.dir !== 'rtl') issues.push(...rtlIssues());
   }
   if (run !== _auditRun) return issues;   // superseded by a newer audit run
+  if (issues.every(i => i.severity !== 'error')) _a11yCollapsed = true;   // warnings alone do not cover the design
   showIssues(issues);
   return issues;
 }
@@ -1021,12 +1347,13 @@ async function auditAll() {
 // red failure bar: collapsible, grouped per option (A, B, C..., plus Page-wide);
 // warnings alone turn it amber. Each line is tickable: the human sends the
 // ticked ones back as "### A11y fixes requested".
-let _a11yCollapsed = false;
+let _a11yCollapsed = innerWidth < 600;   // on a phone the score says it, and the design stays in view
 function renderA11yReport(issues) {
   let bar = document.getElementById('a11y-report');
-  if (!issues.length) { if (bar) bar.remove(); return; }
+  if (!issues.length) { if (bar) bar.remove(); measure(); return; }
+  setTimeout(measure);
   if (!bar) {
-    bar = document.createElement('div'); bar.id = 'a11y-report';
+    bar = document.createElement('div'); bar.id = 'a11y-report'; bar.lang = 'en';
     bar.innerHTML = '<button id="a11y-toggle" type="button" aria-expanded="true"></button><div id="a11y-body"></div>';
     document.body.appendChild(bar);
     bar.querySelector('#a11y-toggle').addEventListener('click', () => {
@@ -1037,6 +1364,7 @@ function renderA11yReport(issues) {
     });
   }
   bar.classList.toggle('collapsed', _a11yCollapsed);
+  bar.querySelector('#a11y-toggle').setAttribute('aria-expanded', String(!_a11yCollapsed));
   const errors = issues.filter(i => i.severity === 'error').length;
   bar.classList.toggle('warn-only', errors === 0);
   const groups = {};
@@ -1083,24 +1411,37 @@ function renderA11yReport(issues) {
   });
 }
 
-
 // Served by the decision hub (ui-hub.sh) the page POSTs the answer back; opened
 // as a plain file it falls back to clipboard -> execCommand -> auto-select.
 const HUB_ID = location.pathname.startsWith('/decision/') ? decodeURIComponent(location.pathname.split('/').pop()) : null;
-const statusEl = () => document.getElementById('status');
+let INDEX_URL = '';   // the list of all designs, from the hub
+const EMBEDDED = window.top !== window;   // a card on the hub's own page
+async function hubState() { return (await fetch('/api/state')).json(); }
+if (HUB_ID && !_measured) hubState().then(st => { INDEX_URL = st.indexUrl || ''; if (INDEX_URL && !EMBEDDED) { el$('home').href = INDEX_URL; el$('home').hidden = false; } }).catch(() => {});
+const wait$ = ms => new Promise(r => setTimeout(r, ms));
+let _sending = false;
 async function deliver(text, forceCopy = false, keep = false) {
-  const out = document.getElementById('out');
+  const out = el$('out');
   out.textContent = text; out.style.display = 'block';
   if (HUB_ID && !forceCopy) {
-    try {
-      const r = await fetch('/api/answer', { method: 'POST', headers: {'Content-Type': 'application/json'},
-                                             body: JSON.stringify({ id: HUB_ID, selection: text, keep }) });
-      if (r.ok) { statusEl().textContent = keep ? 'Sent to the agent — this card stays open for your final pick.'
-                                                : 'Sent to the agent — keep this tab open, it picks it up automatically.';
-                  // a final answer: reload, so the hub shows this round as Answered (and the next round's link)
-                  if (!keep) setTimeout(() => location.reload(), 800);
-                  return; }
-    } catch {}
+    for (let turn = 0; turn < 6; turn++) {
+      try {
+        const r = await fetch('/api/answer', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                                               body: JSON.stringify({ id: HUB_ID, selection: text, keep }) });
+        if (!r.ok) break;
+        if (keep) { say('Sent to the agent. You can still answer here.'); return true; }
+        say('Thank you. Your answer is sent.', true);
+        dropDraft(); try { sessionStorage.setItem('ui-sent-' + HUB_ID, '1'); } catch {}
+        // a final answer: reload, so the hub shows this round as Answered (and the next round's link)
+        if (!keep) setTimeout(() => location.reload(), 800);
+        return true;
+      } catch {
+        // the hub stopped while this page was open: the list can start it again, on the same port
+        if (!INDEX_URL) break;
+        if (turn === 0) { say('One moment: the page connects again…', true); fetch(INDEX_URL + '/api/restore', { method: 'POST', mode: 'no-cors', body: JSON.stringify({ id: HUB_ID }) }).catch(() => {}); }
+        await wait$(1500);
+      }
+    }
   }
   let copied = false;
   try { await navigator.clipboard.writeText(text); copied = true; } catch {}
@@ -1111,108 +1452,43 @@ async function deliver(text, forceCopy = false, keep = false) {
     try { copied = document.execCommand('copy'); } catch {}
     ta.remove();
   }
-  if (copied) {
-    statusEl().textContent = 'Copied — paste it to the agent.';
-  } else {
+  const lost = HUB_ID && !forceCopy ? 'Not sent: this page has no connection. ' : '';
+  if (copied) say(lost + 'Your answer is copied. Paste it to the agent.', true);
+  else {
+    openAnswer(true); out.closest('details').open = true;
     window.getSelection().selectAllChildren(out);
-    statusEl().textContent = 'Clipboard blocked — the text above is selected, press Ctrl/Cmd+C.';
+    say(lost + 'Your answer is selected. Press Ctrl+C or Cmd+C, and paste it to the agent.', true);
   }
+  return false;
 }
-function withNotes(lines) {
-  const notes = document.getElementById('notes').value.trim();
-  if (notes) lines.push(`- Notes: ${notes}`);
-  return lines.join('\n');
-}
-document.querySelectorAll('.use').forEach(btn => btn.addEventListener('click', () => {
-  const s = btn.closest('.option');
-  setFavorite(s);
-  const lines = [`### UI selection — __DESIGN_ID__`,
-                 `- Use: Option ${s.dataset.option} — ${s.dataset.name} (as-is, final)`];
-  const en = elementNotes(s, '  ');
-  if (en.length) lines.push('- Element notes (apply to the chosen option):', ...en);
-  deliver(withNotes(lines));
-}));
-function composed() {
-  const fav = document.querySelector('.option.favorite');
-  const lines = ['### UI selection — __DESIGN_ID__'];
-  if (fav) {
-    lines.push(`- Favorite: Option ${fav.dataset.option} — ${fav.dataset.name}`);
-  } else {
-    lines.push('- Favorite: (none picked)');
+
+// ---- the answer: Approve or Ask for changes, then one Send ------------------
+const OPTIONS = [...document.querySelectorAll('.option.panel')];
+const optionOf = o => OPTIONS.find(s => s.dataset.option === o);
+const Answer = { choice: null, closest: null, notes: [] };   // a note: {option, path, quote, name, note, state} and what aboutEl adds
+const DRAFT = 'ui-draft-' + (HUB_ID || location.pathname);
+let _seen = null;   // the option the user looks at, or looked at last
+const chosen = () => _seen || OPTIONS[0];
+const likedOf = s => [...s.querySelectorAll('.aspects input:checked')].map(i => i.value);
+
+// a name a person knows for an element: the button “Save”, the icon in “Total”
+function nameOf(el) {
+  const short = s => { s = (s || '').trim().replace(/\s+/g, ' '); return s.length > 40 ? s.slice(0, 38).trimEnd() + '…' : s; };
+  const tag = el.tagName.toUpperCase(), role = el.getAttribute('role') || '';
+  const label = el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute('placeholder') || '';
+  const kind = { BUTTON: 'button', A: 'link', INPUT: 'field', TEXTAREA: 'field', SELECT: 'list', IMG: 'picture', SVG: 'icon', CANVAS: 'picture', LABEL: 'label', LI: 'row', TR: 'row',
+    H1: 'title', H2: 'title', H3: 'title', H4: 'title', NAV: 'menu', FORM: 'form', TABLE: 'table', UL: 'list', OL: 'list' }[tag] || ({ button: 'button', tab: 'tab', link: 'link' }[role]) || '';
+  const words = /[\p{L}\p{N}]/u.test(el.textContent) ? el.textContent : '';   // "−" says nothing: its label does
+  const own = short(words) || short(label) || short(el.textContent);
+  if (!own || ((tag === 'SVG' || tag === 'IMG') && !label)) {
+    for (let p = el.parentElement; p && !p.classList.contains('preview'); p = p.parentElement) {
+      const t = short(p.getAttribute('aria-label') || p.textContent);
+      if (t) return `the ${kind || 'part'} in “${t}”`;
+    }
+    return `the ${kind || 'empty part'}`;
   }
-  const liked = [];
-  document.querySelectorAll('.option').forEach(s => {
-    const ks = [...s.querySelectorAll('.aspects input:checked')].map(i => i.value);
-    if (ks.length) liked.push(`  - Option ${s.dataset.option} (${s.dataset.name}): ${ks.join(', ')}`);
-  });
-  if (liked.length) lines.push('- Liked aspects:', ...liked);
-  const en = elementNotes(document, '  ');
-  if (en.length) lines.push('- Element notes:', ...en);
-  return withNotes(lines);
+  return kind ? `the ${kind} “${own}”` : `“${own}”`;
 }
-document.getElementById('send').addEventListener('click', () => deliver(composed()));
-document.getElementById('copy').addEventListener('click', () => deliver(composed(), true));
-
-// favorite: at most one option at a time (radio-like), toggled by a plain button
-function setFavorite(section) {
-  document.querySelectorAll('.option').forEach(s => {
-    const on = s === section;
-    s.classList.toggle('favorite', on);
-    const btn = s.querySelector('.fav');
-    btn.classList.toggle('on', on);
-    btn.textContent = on ? '★ Favorite' : '☆ Favorite';
-  });
-  refreshTabDone();
-}
-document.querySelectorAll('.option .fav').forEach(btn => btn.addEventListener('click', () => {
-  const s = btn.closest('.option');
-  setFavorite(s.classList.contains('favorite') ? null : s);
-}));
-
-// tabs: toggle between one option (or Review) at a time — no scrolling
-const tabs = [...document.querySelectorAll('.tab')];
-const panels = [...document.querySelectorAll('.panel')];
-function showTab(name) {
-  tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  panels.forEach(p => p.classList.toggle('active', p.dataset.tab === name));
-  if (name === 'review') renderSummary();
-}
-tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
-
-function renderSummary() {
-  const el = document.getElementById('summary');
-  const fav = document.querySelector('.option.favorite');
-  const parts = [];
-  parts.push(`<h3>Favorite</h3><div>${fav ? `Option ${fav.dataset.option} — ${fav.dataset.name}` : '<span class="empty">none picked yet</span>'}</div>`);
-  const liked = [...document.querySelectorAll('.option')].map(s => {
-    const ks = [...s.querySelectorAll('.aspects input:checked')].map(i => i.value);
-    return ks.length ? `<li>Option ${s.dataset.option} (${s.dataset.name}): ${ks.join(', ')}</li>` : null;
-  }).filter(Boolean);
-  parts.push(`<h3>Liked aspects</h3>${liked.length ? `<ul>${liked.join('')}</ul>` : '<div class="empty">none ticked</div>'}`);
-  const notes = elementNotes(document, '');
-  parts.push(`<h3>Element notes</h3>${notes.length ? `<ul>${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : '<div class="empty">none pinned</div>'}`);
-  // N21: light and dark screenshots per option, when `ui-gate.sh <id> --shots` made them
-  if (HUB_ID) {
-    const gone = "const f=this.closest('figure'),b=this.closest('.shots-block');if(f)f.remove();if(b&&!b.querySelector('figure'))b.remove();";
-    const src = (o, t) => `/shots/${encodeURIComponent(HUB_ID)}/${encodeURIComponent(o)}-${t}.png`;
-    parts.push('<div class="shots-block"><h3>Light and dark, side by side</h3><div class="shots">' +
-      [...document.querySelectorAll('.option.panel')].map(s => `<figure><figcaption>Option ${s.dataset.option}</figcaption>` +
-        ['light', 'dark'].map(t => `<img src="${src(s.dataset.option, t)}" alt="Option ${s.dataset.option}, ${t} theme" onerror="${gone}">`).join('') +
-        '</figure>').join('') + '</div></div>');
-  }
-  el.innerHTML = parts.join('');
-}
-function refreshTabDone() {
-  document.querySelectorAll('.tab').forEach(t => {
-    if (t.dataset.tab === 'review') return;
-    const s = document.querySelector(`.option[data-option="${t.dataset.tab}"]`);
-    const hasPick = s && (s.classList.contains('favorite') || s.querySelectorAll('.aspects input:checked').length);
-    t.classList.toggle('done', !!hasPick);
-  });
-}
-
-// element-level annotation: toggle Annotate, click an element in the mockup, type the note.
-// Notes live on the element (data-note) and are collected at send time with a selector path.
 function elPath(el, root) {
   const parts = [];
   while (el && el !== root && parts.length < 5) {
@@ -1223,47 +1499,508 @@ function elPath(el, root) {
   }
   return parts.join(' > ');
 }
-function elementNotes(scope, indent) {
-  const out = [];
-  scope.querySelectorAll('.preview [data-note]').forEach(el => {
-    const s = el.closest('.option');
-    const txt = el.textContent.trim().slice(0, 40).replace(/\s+/g, ' ');
-    out.push(`${indent}- Option ${s.dataset.option} [${elPath(el, s.querySelector('.preview'))}] "${txt}": ${el.dataset.note}`);
-  });
+// ---- a note belongs to the design, not to the live element --------------------
+// The design may draw a part again, hide it or change its text at any time. A note keeps what
+// it knows of its element: the test id (n.id) or that of the part around it (n.within), the
+// path, the words (n.key) and, when others look the same, the words around it (near). The mark
+// goes only on an element that is certainly the same one; else the note waits in the list.
+const testidOf = e => e.getAttribute('data-testid') || '';
+const tagPath = p => p.split(' > ').map(x => x.split('.')[0]).join(' > ');
+const noNumbers = s => s.replace(/\d+/g, '#');
+function saysOf(el) {   // the words of an element, piece by piece; translated words count by their key
+  const out = [], label = el.dataset?.i18nAria ? '§' + el.dataset.i18nAria : el.getAttribute('aria-label') || el.getAttribute('alt') || '';
+  if (label) out.push(label);
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let t = w.nextNode(), n = 0; t && n < 80; t = w.nextNode()) {
+    if (NOT_CONTENT.has(t.parentElement.tagName)) continue;
+    const k = t.parentElement.closest('[data-i18n]'), s = k ? '§' + k.dataset.i18n : t.data.trim().replace(/\s+/g, ' ');
+    if (s) { out.push(s); n += s.length; }
+  }
   return out;
 }
-document.querySelectorAll('.tgl-annot').forEach(btn => btn.addEventListener('click', () => {
-  const s = btn.closest('.option');
-  const on = s.classList.toggle('annotating');
-  btn.textContent = on ? 'Done annotating' : 'Annotate';
-  btn.classList.toggle('on', on);
-}));
-document.querySelectorAll('.option .preview').forEach(pv => pv.addEventListener('click', e => {
-  const s = pv.closest('.option');
-  if (!s.classList.contains('annotating')) return;
+const keyOf = el => saysOf(el).join(' ').slice(0, 80);
+const HEAD = a => saysOf(a)[0] || '', NEAR = { head: HEAD, plain: a => noNumbers(keyOf(a)), all: keyOf };
+const above = (e, k, pv) => { while (k-- && e && e !== pv) e = e.parentElement; return e && e !== pv && pv.contains(e) ? e : null; };
+// the smallest part around el with words that the part around no look-alike has
+function nearOf(el, same, pv) {
+  for (const by of Object.keys(NEAR)) for (let k = 1, a; (a = above(el, k, pv)); k++) {
+    const t = NEAR[by](a);
+    if (t && same.every(o => o === el || (above(o, k, pv) !== a && (!above(o, k, pv) || NEAR[by](above(o, k, pv)) !== t)))) return { k, by, t };
+  }
+  return null;
+}
+const isNear = (e, near, pv) => { const a = above(e, near.k, pv); return !!a && NEAR[near.by](a) === near.t; };
+// from the surest way to the weakest one: a class or a number may change with the state
+const WAYS = [(e, n, pv) => elPath(e, pv) === n.path && keyOf(e) === n.key,
+              (e, n, pv) => tagPath(elPath(e, pv)) === tagPath(n.path) && keyOf(e) === n.key,
+              (e, n, pv) => tagPath(elPath(e, pv)) === tagPath(n.path) && noNumbers(keyOf(e)) === noNumbers(n.key)];
+function poolOf(n, pv) {
+  const by = id => [...pv.querySelectorAll('[data-testid]')].filter(e => testidOf(e) === id);
+  if (n.id) return by(n.id);
+  const tag = n.path.split(' > ').pop().split('.')[0], like = root => [...root.querySelectorAll('*')].filter(e => e.tagName.toLowerCase() === tag);
+  if (n.within) { const a = by(n.within); return a.length === 1 ? like(a[0]) : []; }
+  return like(pv);
+}
+function aboutEl(el) {   // what a note keeps of its element
+  const pv = el.closest('.preview'), n = { path: elPath(el, pv), key: keyOf(el), id: testidOf(el) };
+  if (!n.id) for (let a = el.parentElement; a && a !== pv; a = a.parentElement) if (testidOf(a) && poolOf({ id: testidOf(a) }, pv).length === 1) { n.within = testidOf(a); break; }
+  const pool = poolOf(n, pv);
+  n.of = pool.length;
+  n.alone = pool.filter(e => tagPath(elPath(e, pv)) === tagPath(n.path)).length === 1;
+  n.ways = WAYS.map(w => { const same = pool.filter(e => w(e, n, pv)); return { of: same.length, nth: same.indexOf(el), near: same.length > 1 ? nearOf(el, same, pv) : null }; });
+  return n;
+}
+function findNoted(n) {   // the element of a note, or null when it is not there or not certain
+  const pv = optionOf(n.option)?.querySelector('.preview');
+  if (!pv) return null;
+  const pool = poolOf(n, pv);
+  if (n.id && pool.length === 1 && (n.of ?? 1) === 1) return pool[0];
+  const live = n.live && pool.includes(n.live) ? n.live : null;
+  if (!n.ways) {   // a note of an older page, or of an answer: only its path and its words
+    const path = n.path.replace(/\.noted\b/g, ''), same = pool.filter(e => elPath(e, pv) === path && e.textContent.trim().slice(0, 40).replace(/\s+/g, ' ') === n.quote);
+    const named = same.length > 1 && n.name ? same.filter(e => nameOf(e) === n.name) : same;
+    return live || (named.length === 1 ? named[0] : null);
+  }
+  if (live && keyOf(live) === n.key && (!n.ways[0].near || isNear(live, n.ways[0].near, pv))) return live;
+  for (let i = 0; i < WAYS.length; i++) {
+    const { of, nth, near } = n.ways[i], same = pool.filter(e => WAYS[i](e, n, pv));
+    if (near) { const m = same.filter(e => isNear(e, near, pv)); if (m.length === 1) return m[0]; }
+    else if (same.length && same.length === of && nth >= 0) return same[nth];
+  }
+  return live && n.alone && pool.filter(e => tagPath(elPath(e, pv)) === tagPath(n.path)).length === 1 ? live : null;
+}
+function isShown(el) {
+  for (let e = el; e && !e.classList.contains('preview'); e = e.parentElement) {
+    const c = getComputedStyle(e), d = e.parentElement;
+    if (c.display === 'none' || c.opacity === '0' || (e === el && c.visibility !== 'visible')) return false;
+    if (d && d.tagName === 'DETAILS' && !d.open && e.tagName !== 'SUMMARY') return false;
+  }
+  return true;
+}
+const SENT = [];   // the notes of an answer that was sent
+// placeNotes -- each mark on its element, and the list says which notes have none now
+function placeNotes() {
+  if (_measured) return;
+  const on = new Map();
+  for (const n of [...Answer.notes, ...SENT]) {
+    n.el = findNoted(n); if (n.el) { n.live = n.el; on.set(n.el, n.note); }
+    n.away = !n.el || !isShown(n.el);
+  }
+  document.querySelectorAll('.preview [data-note]').forEach(e => { if (!on.has(e)) e.removeAttribute('data-note'); });
+  on.forEach((t, e) => { if (e.getAttribute('data-note') !== t) e.setAttribute('data-note', t); });
+  if (_at && !_at.isConnected) mark(null);
+  document.querySelectorAll('#notes-list li, #sent-list li').forEach(li => { const s = li.querySelector('.away'); if (!s || !li.note) return; s.hidden = !li.note.away; const t = li.note.away ? awayText(li.note) : ''; if (s.textContent !== t) s.textContent = t; });
+}
+function awayText(n) {   // only what is another way now
+  const s = optionOf(n.option), now = s && n.state ? stateNow(s) : [], other = (n.state || []).filter(x => !now.includes(x));
+  return 'Not shown in this state.' + (other.length ? ' Made with ' + other.map(x => x.replace(' = ', ': ')).join(', ') + '.' : '');
+}
+let _placing = null;
+const placeSoon = () => { if (!_placing) _placing = setTimeout(() => { _placing = null; placeNotes(); }, 40); };
+const OWN_MARKS = ['data-note', 'data-point', 'data-flash'];
+if (!_measured) {
+  const mo = new MutationObserver(list => { if ((Answer.notes.length || SENT.length || _at) && list.some(m => !OWN_MARKS.includes(m.attributeName))) placeSoon(); });
+  document.querySelectorAll('.option .preview').forEach(pv => mo.observe(pv, { childList: true, subtree: true, characterData: true, attributes: true }));
+  addEventListener('resize', placeSoon); document.addEventListener('design-switch', placeSoon); document.addEventListener('toggle', placeSoon, true);
+}
+
+// the state of the design: its own controls in the bar (all of them), and what the user
+// switched inside it since the page opened (tabs, opened parts, ticks)
+function innerState(pv) {
+  const all = new Map();
+  for (const e of pv.querySelectorAll('[aria-selected], [aria-pressed], [aria-expanded], details, input[type="checkbox"], input[type="radio"]')) {
+    const on = e.tagName === 'DETAILS' ? e.open : e.tagName === 'INPUT' ? e.checked : ['aria-selected', 'aria-pressed', 'aria-expanded'].some(a => e.getAttribute(a) === 'true');
+    const label = nameOf(e.tagName === 'DETAILS' ? e.querySelector('summary') || e : e).replace(/^the /, '').replace(/[;=\n]/g, ' '), id = testidOf(e) || label;
+    if (!all.has(id)) all.set(id, { label, on, e, one: e.type === 'radio' || e.hasAttribute('aria-selected') });
+  }
+  return all;
+}
+const START = new Map(OPTIONS.map(s => [s, innerState(s.querySelector('.preview'))]));
+function stateNow(s) {
+  const start = START.get(s), inner = [...innerState(s.querySelector('.preview'))].filter(([id, x]) => x.on !== !!start.get(id)?.on && (x.on || !x.one)).slice(0, 6);
+  return [...ownGroups().filter(g => g.value).map(g => `${g.label} = ${g.value}`), ...inner.map(([, x]) => `${x.label} = ${x.on ? 'on' : 'off'}`)];
+}
+// bringBack -- presses the controls that differ from the state of the note, until its element shows
+async function bringBack(n) {
+  const s = optionOf(n.option), shown = async () => { await wait$(80); placeNotes(); return !n.away; };
+  if (!s || !n.state) return false;
+  const want = new Map(n.state.map(x => { const i = x.lastIndexOf(' = '); return [x.slice(0, i), x.slice(i + 3)]; }));
+  for (const label of ownGroups().map(g => g.label)) { const g = ownGroups().find(x => x.label === label); if (g && want.has(label) && g.value !== want.get(label)) g.set(want.get(label)); }
+  for (let turn = 0; turn < 3; turn++) {
+    if (await shown()) return true;
+    for (const [id, x] of innerState(s.querySelector('.preview'))) {
+      const on = want.has(x.label) ? want.get(x.label) === 'on' : !!START.get(s).get(id)?.on;
+      if (x.on === on || !x.e.isConnected || x.e.disabled || (x.one && !on)) continue;
+      if (x.e.tagName === 'DETAILS') x.e.open = on; else x.e.click();
+    }
+  }
+  return shown();
+}
+async function showNoted(n, open) {
+  if (optionOf(n.option)) showTab(optionOf(n.option).dataset.tab);
+  placeNotes(); const away = n.away;
+  if (away && !await bringBack(n)) {
+    say(open ? 'This part is not shown in this state of the design. Your note is kept.' : 'This part is not shown in this state of the design.');
+    if (open) writeNote(n, null);
+    return;
+  }
+  if (roomIs('tiny')) openAnswer(false);
+  n.el.scrollIntoView({ block: 'center', inline: 'center', behavior: away || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const el = n.el; el.setAttribute('data-flash', ''); setTimeout(() => el.removeAttribute('data-flash'), 2500);
+  if (away) { say('The design is back in the state of this note.'); if (open) writeNote(n, el); }
+}
+// one line for each note as always, and under it only what the agent needs to find the element
+function elementNotes(option, indent) {
+  return Answer.notes.filter(n => !option || n.option === option).flatMap(n => {
+    const [of, nth] = n.twins || [1, 0], twins = of > 1;   // equal ones for the agent: the same path and text
+    return [`${indent}- Option ${n.option} [${n.path}] "${n.quote}": ${n.note}`,
+      ...(n.state?.length ? [`${indent}  - State: ${n.state.join('; ')}`] : []),
+      ...(twins && n.id ? [`${indent}  - Element: test id ${n.id}`] : twins && n.around ? [`${indent}  - Element: in “${n.around}”`] : twins ? [`${indent}  - Element: number ${nth + 1} of ${of}`] : [])];
+  });
+}
+
+function withNotes(lines) {
+  const notes = el$('notes').value.trim();
+  if (notes) lines.push(`- Notes: ${notes}`);
+  return lines.join('\n');
+}
+function approved() {
+  const s = chosen();
+  const lines = [`### UI selection — __DESIGN_ID__`,
+                 `- Use: Option ${s.dataset.option} — ${s.dataset.name} (as-is, final)`];
+  if (ONE_DESIGN && OPTIONS.length > 1) lines.push('- Applies to: ' + OPTIONS.map(o => o.dataset.name).join(', '));
+  const en = elementNotes(ONE_DESIGN ? null : s.dataset.option, '  ');
+  if (en.length) lines.push('- Element notes (apply to the chosen option):', ...en);
+  return withNotes(lines);
+}
+function composed() {
+  const fav = Answer.closest && optionOf(Answer.closest);
+  const lines = ['### UI selection — __DESIGN_ID__'];
+  if (fav) lines.push(`- Favorite: Option ${fav.dataset.option} — ${fav.dataset.name}`);
+  else lines.push('- Favorite: (none picked)');
+  const liked = OPTIONS.filter(s => likedOf(s).length).map(s => `  - Option ${s.dataset.option} (${s.dataset.name}): ${likedOf(s).join(', ')}`);
+  if (liked.length) lines.push('- Liked aspects:', ...liked);
+  const en = elementNotes(null, '  ');
+  if (en.length) lines.push('- Element notes:', ...en);
+  return withNotes(lines);
+}
+const answerText = () => (Answer.choice === 'approve' ? approved() : composed());
+// why Send cannot go yet, or '' when it can
+function missing() {
+  if (!Answer.choice) return 'First choose “Approve this design” or “Ask for changes”.';
+  if (Answer.choice === 'change' && !Answer.notes.length && !el$('notes').value.trim() && !Answer.closest && !OPTIONS.some(s => likedOf(s).length))
+    return 'First say what must change: point at something, or write it.';
+  return '';
+}
+function openAnswer(on) {
+  el$('answer').hidden = !on;
+  document.documentElement.classList.toggle('answering', on);
+}
+function choose(c) {
+  const again = Answer.choice === c && !el$('answer').hidden;
+  Answer.choice = c; openAnswer(!again); refreshAnswer();
+}
+const count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+function refreshAnswer() {
+  if (document.documentElement.classList.contains('sent')) return;
+  const yes = Answer.choice === 'approve', s = chosen(), many = OPTIONS.length > 1 && !ONE_DESIGN;
+  const mine = yes && many ? Answer.notes.filter(n => n.option === s.dataset.option) : Answer.notes, left = Answer.notes.length - mine.length;
+  el$('c-approve').setAttribute('aria-pressed', String(yes));
+  el$('c-change').setAttribute('aria-pressed', String(Answer.choice === 'change'));
+  el$('answer-h').textContent = yes ? 'Approve this design' : 'Ask for changes';
+  el$('answer-lead').textContent = !yes ? 'Your notes go to the agent. It makes a new round for you.'
+    : many ? `You approve “${s.dataset.name}”. To approve another one, open its tab.`
+    : ONE_DESIGN && OPTIONS.length > 1 ? `You approve the whole design: ${OPTIONS.map(o => o.dataset.name).join(' and ')}. The agent builds it.` : 'The agent builds it as you see it.';
+  el$('closest').hidden = yes || !many;
+  if (many) el$('closest').querySelectorAll('input').forEach(i => { i.checked = i.value === (Answer.closest || ''); });
+  el$('point').hidden = yes && !mine.length;
+  el$('point').textContent = Answer.notes.length ? 'Point at something else' : 'Point at something in the design';
+  el$('my-notes').hidden = !mine.length;
+  el$('notes-h').textContent = yes ? 'Small changes that go with it' : 'Your notes (' + mine.length + ')';
+  const ul = el$('notes-list'); ul.innerHTML = '';
+  for (const n of mine) {
+    const li = html$(`<li><button type="button" class="show"><b>On ${text$(n.name)}</b>${text$(n.note)}<small class="away" hidden></small></button><button type="button" class="small">Edit</button><button type="button" class="small">Remove</button></li>`);
+    const [show, edit, del] = li.querySelectorAll('button');
+    show.title = 'Show it in the design'; edit.setAttribute('aria-label', 'Edit the note on ' + n.name); del.setAttribute('aria-label', 'Remove the note on ' + n.name);
+    li.note = n; show.addEventListener('click', () => showNoted(n, true)); edit.addEventListener('click', () => writeNote(n, findNoted(n)));
+    del.addEventListener('click', () => { removeNote(n); say('The note is removed.'); (ul.querySelector('button') || el$('point')).focus(); });
+    ul.append(li);
+  }
+  const liked = OPTIONS.filter(o => likedOf(o).length).map(o => (many ? o.dataset.name + ': ' : '') + likedOf(o).join(', '));
+  el$('liked').textContent = [!yes && liked.length ? 'You like: ' + liked.join('; ') + '.' : '', left ? count(left, 'note') + ' on other designs ' + (left === 1 ? 'is' : 'are') + ' not sent.' : ''].filter(Boolean).join(' ');
+  el$('notes-label').textContent = yes ? 'Anything to add? (you can leave it empty)' : 'Anything else?';
+  el$('send').textContent = _sending ? 'Sending…' : yes ? 'Send approval' : Answer.choice && mine.length ? 'Send ' + count(mine.length, 'note') : Answer.choice ? 'Send changes' : 'Send';
+  el$('send').setAttribute('aria-disabled', String(!!missing() || _sending));
+  const fav = Answer.closest === s?.dataset.option;
+  el$('b-fav').hidden = !many; el$('b-fav').setAttribute('aria-pressed', String(fav)); el$('b-fav').textContent = (fav ? '★' : '☆') + ' Favorite';
+  placeNotes(); keepDraft();
+}
+el$('b-fav').addEventListener('click', () => {
+  const s = chosen(), on = Answer.closest !== s.dataset.option;
+  Answer.closest = on ? s.dataset.option : null; if (!Answer.choice) Answer.choice = 'change';
+  refreshAnswer(); refreshTabDone(); say(on ? `“${s.dataset.name}” is your favorite. Nothing is sent yet.` : 'No favorite now.');
+});
+el$('b-annot').addEventListener('click', () => point(!pointing()));
+function removeNote(n) {
+  Answer.notes = Answer.notes.filter(x => x !== n);
+  placeNotes(); refreshAnswer(); refreshTabDone();
+}
+el$('c-approve').addEventListener('click', () => choose('approve'));
+el$('c-change').addEventListener('click', () => choose('change'));
+el$('answer-hide').addEventListener('click', () => { openAnswer(false); (document.querySelector('#answer-row [aria-pressed="true"]') || el$('b-sent')).focus(); });
+el$('notes').addEventListener('input', refreshAnswer);
+el$('send').addEventListener('click', async () => {
+  if (_sending) return;
+  if (_editing && el$('note-text').value.trim()) closeNote(true);   // the note that is open goes too
+  const m = missing();
+  if (m) { say(m); if (Answer.choice) openAnswer(true); return; }
+  _sending = true; refreshAnswer();
+  if (!await deliver(answerText())) { _sending = false; refreshAnswer(); }
+});
+el$('copy').addEventListener('click', () => deliver(answerText(), true));
+if (OPTIONS.length > 1 && !ONE_DESIGN) {
+  for (const [v, name] of [...OPTIONS.map(s => [s.dataset.option, s.dataset.name]), ['', 'None of them yet']]) {
+    const l = html$(`<label><input type="radio" name="closest" value="${text$(v)}">${text$(name)}</label>`);
+    l.firstChild.addEventListener('change', () => { Answer.closest = v || null; refreshAnswer(); refreshTabDone(); });
+    el$('closest').append(l);
+  }
+}
+document.querySelectorAll('.aspects').forEach(a => { if (a.querySelector('input')) a.prepend(html$('<b class="aspects-h">What do you like here?</b>')); });
+document.querySelectorAll('.aspects input').forEach(i => i.addEventListener('change', () => { if (!Answer.choice) Answer.choice = 'change'; refreshAnswer(); refreshTabDone(); }));
+
+// a draft survives a reload: the notes are work of the user
+function keepDraft() {
+  if (_measured) return;
+  const d = { choice: Answer.choice, closest: Answer.closest, notes: Answer.notes.map(bare), text: el$('notes').value,
+              liked: OPTIONS.flatMap(s => likedOf(s).map(v => [s.dataset.option, v])) };
+  if (_editing) d.writing = { at: Answer.notes.indexOf(_editing), note: bare(_editing), text: el$('note-text').value };
+  try { if (!d.choice && !d.writing) localStorage.removeItem(DRAFT); else localStorage.setItem(DRAFT, JSON.stringify(d)); } catch {}
+}
+const bare = ({ el, live, away, ...n }) => n;   // a note without its element
+function dropDraft() { try { localStorage.removeItem(DRAFT); } catch {} }
+function readDraft() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT)); } catch {}
+  if (!d || _measured) return;
+  Answer.choice = d.choice; Answer.closest = d.closest && optionOf(d.closest) ? d.closest : null; Answer.notes = d.notes || []; el$('notes').value = d.text || '';
+  for (const [o, v] of d.liked || []) optionOf(o)?.querySelectorAll('.aspects input').forEach(i => { if (i.value === v) i.checked = true; });
+  for (const n of Answer.notes) if (!n.ways) { const el = findNoted(n); if (el) Object.assign(n, aboutEl(el), { path: n.path }); }
+  placeNotes(); _writing = d.writing;
+}
+let _writing = null;   // a note that was open when the page went away
+function writeOn() {
+  const w = _writing; if (!w) return;
+  _writing = null; const n = Answer.notes[w.at] || w.note;
+  writeNote(n, findNoted(n)); el$('note-text').value = w.text;
+}
+
+// ---- point at a part of the design, and write a note on it -------------------
+document.body.append(html$(`<div id="hint-pop" lang="en" hidden><span id="hint-text"></span><button type="button" id="hint-stop">Stop</button></div>`),
+  html$(`<div id="note-pop" role="dialog" aria-labelledby="note-h" lang="en" hidden><label for="note-text" id="note-h"></label><textarea id="note-text"></textarea>
+    <div class="acts"><button type="button" id="note-save">Save the note</button><button type="button" id="note-cancel">Cancel</button></div></div>`));
+const POINT_HINT = 'Click the part that you want to change.';
+let _at = null, _editing = null;
+const pointing = () => document.documentElement.classList.contains('pointing');
+function mark(el) { if (_at) _at.removeAttribute('data-point'); _at = el; if (el) el.setAttribute('data-point', ''); }
+function point(on) {
+  document.documentElement.classList.toggle('pointing', on);
+  for (const b of [el$('point'), el$('b-annot')]) b.setAttribute('aria-pressed', String(on)); el$('hint-pop').hidden = !on; el$('hint-text').textContent = POINT_HINT; mark(null);
+  const s = chosen(); if (!s) return;
+  const pv = s.querySelector('.preview');
+  if (on) {
+    openPop(null); el$('status').textContent = '';
+    if (roomIs('narrow')) openAnswer(false);
+    showTab(s.dataset.tab);
+    pv.tabIndex = -1; pv.setAttribute('role', 'application'); pv.setAttribute('aria-label', 'Choose a part of the design. Arrow keys move, Enter writes a note, Escape stops.');
+    pv.focus({ preventScroll: true });
+  } else for (const p of document.querySelectorAll('.option .preview[role="application"]')) { p.removeAttribute('tabindex'); p.removeAttribute('role'); p.removeAttribute('aria-label'); }
+}
+const pointable = t => { const pv = t.closest?.('.option .preview'); return pv && t !== pv ? t.closest('svg') || t : null; };
+for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+  document.addEventListener(ev, e => {
+    if (!pointing() || !e.target.closest?.('.option .preview')) return;
+    e.preventDefault(); e.stopPropagation();
+    if (ev === 'click' && pointable(e.target)) take(pointable(e.target));
+  }, true);
+document.addEventListener('mouseover', e => { if (pointing()) mark(pointable(e.target)); });
+document.addEventListener('keydown', e => {
+  if (!pointing()) return;
+  if (e.key === 'Escape') { e.preventDefault(); point(false); openAnswer(true); el$('point').focus(); return; }
+  const pv = e.target.closest?.('.option .preview');
+  if (!pv) return;
+  const ok = x => !NOT_CONTENT.has(x.tagName) && x.getClientRects().length && !x.parentElement.closest('svg');
+  const kids = x => [...x.children].filter(ok);
+  let to = null;
+  if (e.key === 'Enter' && _at) { e.preventDefault(); take(_at); return; }
+  if (!e.key.startsWith('Arrow')) return;
   e.preventDefault(); e.stopPropagation();
-  const t = e.target;
-  if (t === pv) return;
-  const note = window.prompt(`Note for ${elPath(t, pv)} "${t.textContent.trim().slice(0, 40)}" (empty removes):`, t.dataset.note || '');
-  if (note === null) return;
-  if (note.trim()) { t.dataset.note = note.trim(); t.classList.add('noted'); }
-  else { delete t.dataset.note; t.classList.remove('noted'); }
-  refreshTabDone();
-}, true));
-document.querySelectorAll('.aspects input').forEach(i => i.addEventListener('change', refreshTabDone));
+  if (!_at) to = kids(pv)[0];
+  else if (e.key === 'ArrowRight') to = kids(_at)[0];
+  else if (e.key === 'ArrowLeft') to = _at.parentElement === pv ? null : _at.parentElement;
+  else { const sib = kids(_at.parentElement), i = sib.indexOf(_at); to = sib[i + (e.key === 'ArrowDown' ? 1 : -1)]; }
+  if (to) { mark(to); to.scrollIntoView({ block: 'nearest' }); el$('status').textContent = ''; el$('hint-text').textContent = nameOf(to) + '. Enter writes a note.'; }
+}, true);
+function take(el) {
+  const s = el.closest('.option'); if (!s) return;
+  placeNotes(); const old = Answer.notes.find(n => n.el === el);
+  const n = old || { option: s.dataset.option, ...aboutEl(el), quote: el.textContent.trim().slice(0, 40).replace(/\s+/g, ' '), name: nameOf(el), note: '', state: stateNow(s), live: el };
+  if (!old) {
+    const pv = s.querySelector('.preview'), same = [...pv.querySelectorAll(el.tagName)].filter(e => elPath(e, pv) === n.path && e.textContent.trim().slice(0, 40).replace(/\s+/g, ' ') === n.quote);
+    n.twins = [same.length, same.indexOf(el)];
+  }
+  if (!old && n.ways[0].near) n.around = above(el, n.ways[0].near.k, s.querySelector('.preview')).textContent.trim().replace(/\s+/g, ' ').slice(0, 60);
+  point(false); writeNote(n, el);
+}
+function writeNote(n, el) {
+  if (_editing && _editing !== n) keepNote(el$('note-text').value);
+  _editing = n; const pop = el$('note-pop');
+  el$('note-h').textContent = 'What must change on ' + n.name + '?';
+  el$('note-text').value = n.note; pop.hidden = false;
+  const r = el && el.getClientRects().length ? el.getBoundingClientRect() : { left: innerWidth / 2 - 160, bottom: innerHeight / 3, top: innerHeight / 3 };
+  if (el) el.setAttribute('data-flash', '');
+  const low = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--foot')) || 0, h = pop.offsetHeight, room = innerHeight - low - h - 8;
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+  pop.style.top = Math.max(8, Math.min(r.bottom + 10 <= room ? r.bottom + 10 : r.top - h - 10 >= 8 ? r.top - h - 10 : room, room)) + 'px';
+  el$('note-text').focus(); keepDraft();
+}
+// keepNote -- the words of the open note go into the list
+function keepNote(text) {
+  const n = _editing, t = text.trim().replace(/\s*\n\s*/g, ' ');
+  if (!t) return false;
+  n.note = t; if (!Answer.notes.includes(n)) Answer.notes.push(n);
+  if (!Answer.choice) Answer.choice = 'change';
+  return true;
+}
+function closeNote(save) {
+  const n = _editing; if (!n) return;
+  const kept = save && keepNote(el$('note-text').value);
+  _editing = null; el$('note-pop').hidden = true;
+  document.querySelectorAll('[data-flash]').forEach(x => x.removeAttribute('data-flash'));
+  if (kept) say('Note saved. Nothing is sent yet.');
+  else if (save && Answer.notes.includes(n)) removeNote(n);
+  openAnswer(true); refreshAnswer(); refreshTabDone(); el$('point').hidden ? el$('answer-hide').focus() : el$('point').focus();
+}
+el$('point').addEventListener('click', () => point(!pointing()));
+el$('hint-stop').addEventListener('click', () => { point(false); openAnswer(true); el$('point').focus(); });
+el$('note-save').addEventListener('click', () => closeNote(true));
+el$('note-cancel').addEventListener('click', () => closeNote(false));
+el$('note-text').addEventListener('input', keepDraft);
+el$('note-pop').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.stopPropagation(); closeNote(false); }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) closeNote(true);
+});
 
-// shuffle option tab order on every load — kills position bias in the pick.
-// Review's button always stays last; option panels can stay in source order
-// since only the active one is ever visible.
-const bar = document.querySelector('.tabbar');
-const reviewBtn = bar.querySelector('[data-tab="review"]');
+// ---- tabs: one option at a time -----------------------------------------------
+const tabs = [...document.querySelectorAll('.tab')];
+const panels = [...document.querySelectorAll('.panel')];
+tabbar.setAttribute('role', 'tablist'); tabbar.setAttribute('aria-label', ONE_DESIGN ? 'Views of the design' : 'Designs');
+tabs.forEach(t => {
+  t.setAttribute('role', 'tab'); t.id = t.id || 'tab-' + t.dataset.tab;
+  const p = panels.find(x => x.dataset.tab === t.dataset.tab);
+  if (p && t.dataset.tab !== 'review') { p.id = p.id || 'panel-' + t.dataset.tab; t.setAttribute('aria-controls', p.id); p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', t.id); }
+});
+function showTab(name) {
+  tabs.forEach(t => { const on = t.dataset.tab === name; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; if (on) t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  panels.forEach(p => p.classList.toggle('active', p.dataset.tab === name));
+  const s = OPTIONS.find(o => o.dataset.tab === name); if (s) { _seen = s; sizeOf(s); }
+  refreshAnswer(); showChecks();
+}
+tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+tabbar.addEventListener('keydown', e => {
+  const list = [...tabbar.querySelectorAll('.tab:not([data-tab="review"])')], i = list.indexOf(document.activeElement);
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key] * (document.documentElement.dir === 'rtl' ? -1 : 1);
+  const to = e.key === 'Home' ? list[0] : e.key === 'End' ? list[list.length - 1] : step ? list[(i + step + list.length) % list.length] : null;
+  if (to && i >= 0) { e.preventDefault(); showTab(to.dataset.tab); to.focus(); }
+});
+function refreshTabDone() {   // a tick on the tab of each option with a note, a like or the closest one
+  tabs.forEach(t => {
+    const s = OPTIONS.find(o => o.dataset.tab === t.dataset.tab);
+    t.classList.toggle('done', !!s && (Answer.closest === s.dataset.option || likedOf(s).length > 0 || Answer.notes.some(n => n.option === s.dataset.option)));
+  });
+}
+// N21: light and dark screenshots per option, when `ui-gate.sh <id> --shots` made them
+if (HUB_ID && !_measured && OPTIONS.length) {
+  const src = (o, t) => `/shots/${encodeURIComponent(HUB_ID)}/${encodeURIComponent(o)}-${t}.png`, first = new Image();
+  first.onload = () => {
+    const dlg = html$(`<dialog id="shots" lang="en" aria-label="Light and dark, side by side"><button type="button">Close</button><div class="shots">${OPTIONS.map(s =>
+      `<figure><figcaption>${text$(s.dataset.name)}</figcaption>${['light', 'dark'].map(t => `<img src="${src(s.dataset.option, t)}" alt="${text$(s.dataset.name)}, ${t} theme">`).join('')}</figure>`).join('')}</div></dialog>`);
+    dlg.querySelector('button').addEventListener('click', () => dlg.close()); document.body.append(dlg);
+    const b = html$('<button type="button">Light and dark, side by side</button>');
+    b.addEventListener('click', () => { openPop(null); dlg.showModal(); }); themePop.append(b);
+  };
+  first.src = src(OPTIONS[0].dataset.option, 'light');
+}
+
+// ---- after the answer: what was sent, and the next round -----------------------
+// The hub puts #hub-answered in the page of an answered card (hub-handler.sh): the answer in
+// plain words, the text itself, and the next round when there is one.
+function showSent(box) {
+  const root = document.documentElement, yes = !!box.querySelector('[data-approve]');
+  let just = false; try { just = sessionStorage.getItem('ui-sent-' + HUB_ID) === '1'; } catch {}
+  root.classList.add('sent'); dropDraft();
+  el$('answer-row').innerHTML = '<button type="button" id="b-sent" aria-controls="answer">✓ Answered</button>';
+  el$('b-sent').addEventListener('click', () => openAnswer(el$('answer').hidden));
+  el$('answer-h').textContent = just ? 'Thank you' : 'You answered this';
+  el$('b-fav').remove(); el$('b-annot').remove();
+  el$('ask').hidden = true; const sent = el$('sent'); sent.hidden = false;
+  sent.append(html$(`<p id="next" role="status">${yes ? 'The agent builds this design now. You can close this page.' : 'The agent works on the next round. This page changes by itself when it is ready.'}</p>`),
+    html$('<h3>What you sent</h3>'), html$('<ul id="sent-list"></ul>'));
+  for (const li of box.querySelectorAll('li')) {
+    const d = li.dataset, item = document.createElement('li');
+    if (d.path !== undefined) {
+      const n = { option: d.option, path: d.path, quote: d.quote, note: d.note, id: d.part || '', of: 1, state: d.state ? d.state.split('; ') : null }, el = findNoted(n);
+      SENT.push(n); item.note = n;
+      const b = html$(`<button type="button" class="show" title="Show it in the design"><b>On ${text$(el ? nameOf(el) : d.quote ? '“' + d.quote + '”' : 'a part of the design')}</b>${text$(d.note)}<small class="away" hidden></small></button>`);
+      b.addEventListener('click', () => showNoted(n)); item.append(b);
+    } else item.textContent = li.textContent;
+    el$('sent-list').append(item);
+  }
+  placeNotes();
+  const d = html$('<details><summary>The text that the agent reads</summary></details>'); d.append(box.querySelector('pre')); sent.append(d);
+  openAnswer(!roomIs('tiny') || just);
+  const [, base, num] = /^(.+)-r(\d+)$/.exec(HUB_ID || '') || [];
+  const link = (href, text) => { el$('next').textContent = 'The next round is ready. '; const a = html$(`<a class="main" href="${text$(href)}">${text}</a>`); el$('next').append(document.createElement('br'), a); };
+  if (box.dataset.next && !just) { link('/decision/' + encodeURIComponent(box.dataset.next), 'Open the next round'); return; }
+  if (box.dataset.later) { el$('next').textContent = 'There is a newer round, and you answered it too. '; el$('next').append(html$(`<a href="/decision/${encodeURIComponent(box.dataset.later)}">Look at it</a>`)); return; }
+  if (!HUB_ID || EMBEDDED) return;
+  let failed = 0;
+  (async function look() {
+    try {
+      const st = await hubState(); failed = 0;
+      if (st.pending.some(p => p.id === HUB_ID)) { location.reload(); return; }   // asked again under the same name
+      const next = base && st.pending.map(p => [p.id, /^(.+)-r(\d+)$/.exec(p.id)]).filter(([, m]) => m && m[1] === base && +m[2] > +num).sort((a, b) => a[1][2] - b[1][2])[0];
+      if (next) {
+        try { sessionStorage.removeItem('ui-sent-' + HUB_ID); } catch {}
+        say('The next round is here.', true); setTimeout(() => { location.href = '/decision/' + encodeURIComponent(next[0]); }, 1200);
+        return;
+      }
+    } catch { if (++failed === 4 && !yes) { el$('next').textContent = 'This page has no connection now. The next round comes in the list of designs. '; if (INDEX_URL) el$('next').append(html$(`<a href="${text$(INDEX_URL)}">All designs</a>`)); } }
+    setTimeout(look, 3000);
+  })();
+}
+
+{ // "Round 2" under the name
+  const m = /-r(\d+)$/.exec(HUB_ID || ''); let n = m && +m[1];
+  try { n = n || JSON.parse(el$('design-meta').textContent).round; } catch {}
+  el$('round').textContent = n > 1 ? 'Round ' + n : ''; el$('round').hidden = !(n > 1);
+}
+
+// shuffle option tab order on every load — kills position bias in the pick. The views of
+// one design keep their order. Review's button (hidden) always stays last; option panels can
+// stay in source order since only the active one is ever visible.
+const reviewBtn = tabbar.querySelector('[data-tab="review"]');
 const optionTabs = tabs.filter(t => t.dataset.tab !== 'review');
-optionTabs.sort(() => Math.random() - 0.5).forEach(t => bar.insertBefore(t, reviewBtn));
+if (!ONE_DESIGN) optionTabs.sort(() => Math.random() - 0.5).forEach(t => tabbar.insertBefore(t, reviewBtn));
+tabbar.classList.toggle('alone', optionTabs.length < 2);
 
+readDraft();
 // open on the first (post-shuffle) option tab
 const _wantTab = _qp.get('tab');   // ?tab=X opens one option (screenshots)
 showTab(_wantTab && panels.some(p => p.dataset.tab === _wantTab) ? _wantTab : (optionTabs[0]?.dataset.tab || 'review'));
 refreshTabDone();
+if (el$('hub-answered') && !_measured) showSent(el$('hub-answered'));
+else if (Answer.choice && !_measured && !roomIs('narrow')) openAnswer(true);
+if (_editing) el$('note-text').focus();
+writeOn(); measure();
 if (SHOT) { /* screenshot mode: no audit */ } else if (AUDIT_ALL) auditAll(); else auditA11y();
 </script>
 <!-- END UI-OPTIONS RUNTIME -->

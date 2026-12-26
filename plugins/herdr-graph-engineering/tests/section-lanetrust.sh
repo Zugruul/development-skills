@@ -39,7 +39,7 @@ CASES
 echo "== lanetrust: a send that was stopped while the dialog was open =="
 jlane t4; jst '{}'
 L_STOP="before brief send" L_FILE="$L_DIR/t4.yaml" ltick t4 >/dev/null; qstopped
-ljq '.agents["claude-t4-impl"] += {agent_status: "blocked", screen: "Do you trust this folder?", state_change_seq: 5}'
+ljq '.agents["claude-t4-impl"] += {agent_status: "blocked", screen: "Quick safety check: one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit", state_change_seq: 5}'
 ltick t4 >/dev/null; jidle
 check_eq "it does not count as sent" "waiting claude-t4-impl 0" "$(ll t4 '.nodes.impl | .status + " " + (.trust.agent // "none")') $(tprompts t4)"
 tyes t4; ltick t4 >/dev/null; qrun t4

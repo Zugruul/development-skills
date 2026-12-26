@@ -2083,6 +2083,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.6.0 — 2026-12-26
+
+- feat(ui-design): calmer ui-mode pages, and a waiting design opens with one click (#1118) (`ef499361`)
+
 ### v0.5.2 — 2026-12-20
 
 - fix(ui-design): an answered decision page says Answered and links the next round (#1094) (`e4fccbc4`)

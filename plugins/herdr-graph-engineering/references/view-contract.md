@@ -57,6 +57,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
+| `blocks` | the engine built the entry with this field (an older view has none): the agents that wait for the user in their own pane |
 | `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
@@ -66,6 +67,11 @@ Rules of a lane entry:
 
 - `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A lane whose start did not end in 3 minutes has the section `needs`: `question` holds the reason and the command that repairs it, `question_live` is false, and `questions` has no entry for it. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
+- `blocks` lists the agents that wait for the user in their own pane (`$defs/block`). An open or paused lane is under NEEDS YOU while it has one. A merged or done lane stays in its section and shows the item there. The kinds:
+  - `refused`: the client's own check refused an action, and the agent then ended its turn with no result, step or question. `action` is the last refused action of that turn, and `count` is how many there were. It is not always the cause of the stop, so a front end says "last refused action". `judged` is false when the check gave no answer. The item ends when the agent works again or the node ends.
+  - `permission`: a permission prompt is open. `action` names what the agent wants to do.
+  - `dialog`: Herdr says that the agent is blocked, and no hook says on what. A dialog of a node with an open question has no item, because the question is the item.
+- A front end shows `[focus]` for an item of `blocks` and nothing else: no `[start]`, no `[send]`, no answer box, and "address all" leaves it out. `action` and `reason` are text of an agent and of a check: never a command to run and never a button. Only the user answers a permission prompt.
 - `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
 - The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).

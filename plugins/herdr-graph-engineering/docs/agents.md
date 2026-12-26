@@ -94,12 +94,13 @@ A new agent often stops before its brief. Examples:
 
 - folder trust;
 - imports of instruction files from outside the checkout;
-- opencode asks to read `~/.claude` or `~`;
 - a login.
 
 The orchestrator relays each dialog exactly, with the lane and the node. It answers only as you say. It offers a **standing answer** for the session, for example "allow external CLAUDE.md imports for lanes in this repository". Then the same dialog in later lanes does not come back to you.
 
-The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you.
+A permission prompt is different, also at the start (opencode asks to read `~/.claude` or `~`). Only you answer it, in the pane of the agent. No standing answer counts for it, and AFK does not answer it. The lane shows under NEEDS YOU with `[focus]`, which goes to that pane.
+
+The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you. The engine reads the screen first. It presses a key only when the screen shows that dialog with the choice to trust selected. For another dialog, or a screen that it cannot read, it presses nothing and asks you.
 
 ### An agent that waits for its brief
 

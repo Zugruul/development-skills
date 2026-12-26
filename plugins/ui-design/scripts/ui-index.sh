@@ -7,7 +7,7 @@
 #
 #   ui-index.sh start                 start the index in the background (idempotent)
 #   ui-index.sh status [--json]       RUNNING <url> entries=N live=N | STOPPED (exit 1)
-#   ui-index.sh stop
+#   ui-index.sh stop                  stop it; no hub starts it again until the next start
 #   ui-index.sh list [--json]         every entry from disk (also with the index stopped):
 #       ENTRY <id> <pending|answered> <live|down> lane=L title=T
 #   ui-index.sh unregister --id ID    drop an entry and its saved state (its hub then
@@ -54,7 +54,14 @@ cmd="${1:-status}"
 
 case "$cmd" in
     start)
-        if pid_alive >/dev/null; then echo "RUNNING $(ui_index_url)"; exit 0; fi
+        rm -f "$IS/stopped"
+        if pid="$(pid_alive)"; then
+            if ui_design_is_listener "$pid" || ui_design_hub_probe "$(ui_index_port)" >/dev/null; then
+                echo "RUNNING $(ui_index_url)"
+                exit 0
+            fi
+            rm -f "$PIDFILE"   # another program has that number now (after a restart of the computer)
+        fi
         port="$(ui_index_port)"
         if ui_design_hub_probe "$port" >/dev/null; then
             echo "FAILED to start the index on port $port -- another program answers there; stop it (only the index binds $port)"
@@ -89,6 +96,7 @@ case "$cmd" in
         fi
         [[ "$running" == true ]] ;;
     stop)
+        : >"$IS/stopped"
         if pid="$(pid_alive)"; then
             kill -TERM "$pid" 2>/dev/null
             for _ in $(seq 1 20); do

@@ -140,12 +140,18 @@ case "$cmd" in
         [ "$mode" != fail ] || fail agent_start_failed "refused"
         # state.start = "dialog": the start is ok, but the new agent shows its folder trust dialog;
         # "late_error": the agent is made, but the answer is an error (a timeout)
-        new="$(st | jq -c --arg n "$name" --arg p "$pane" --arg k "$kind" --arg m "$mode" '
+        # state.start = "not_ready": the agent waits on its client's folder trust dialog, or on state.start_screen
+        case "$kind" in
+            codex) trust=$'Folder access\n\nTrust this folder?\n  Codex can read, edit, and run files here.\n\n› 1. Trust and continue\n  2. Open restricted' ;;
+            agy) trust=$'Do you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n\nenter Confirm' ;;
+            *) trust=$'Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel' ;;
+        esac
+        new="$(st | jq -c --arg n "$name" --arg p "$pane" --arg k "$kind" --arg m "$mode" --arg trust "$trust" '
             .agents[$n] = {name: $n, pane_id: $p, tab_id: (($p | split(":")[0]) + ":t1"),
                            workspace_id: ($p | split(":")[0]), agent: $k,
                            agent_status: (if $m == "not_ready" or $m == "dialog" then "blocked" else "idle" end),
                            state_change_seq: 1, cwd: (if .start_cwd == "pane" then ([(.pane_list // [])[] | select(.pane_id == $p) | .cwd // empty][0] // "/w") else "/w" end),
-                           screen: (if $m == "not_ready" or $m == "dialog" then "Do you trust this folder?" elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
+                           screen: (if $m == "not_ready" or $m == "dialog" then (.start_screen // $trust) elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
         save "$new"
         unlock_state
         # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
@@ -170,7 +176,7 @@ case "$cmd" in
         [ "$mode" = "stalled" ] && fail agent_prompt_stalled
         # state.prompt = "dialog": the folder trust dialog comes up as the text is sent, and takes it
         if [ "$mode" = dialog ]; then
-            save "$(st | jq -c --arg k "$k" '.prompt = "ok" | .agents[$k] += {agent_status: "blocked", screen: "Do you trust this folder?", state_change_seq: ((.agents[$k].state_change_seq // 0) + 1)}')"
+            save "$(st | jq -c --arg k "$k" '.prompt = "ok" | .agents[$k] += {agent_status: "blocked", screen: "Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit", state_change_seq: ((.agents[$k].state_change_seq // 0) + 1)}')"
             fail agent_prompt_stalled
         fi
         new="$(st | jq -c --arg k "$k" --arg m "$mode" --arg t "${4:-}" '

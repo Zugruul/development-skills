@@ -263,7 +263,7 @@ start_late_step() {
            elif .queue != null and lane_ws == "" then {node: "-", why: ("its worktree is not ready" + (if (.lane_start.why // "") != "" then ": \(.lane_start.why)" else "" end)), run: $start}
            else ([.graph | keys_unsorted[] | . as $k | select($l | current == $k and .graph[$k].agent != null)][0]) as $k
                | if $k == null then {} else .nodes[$k] as $s
-                   | if $s.trust != null then {node: $k, why: "\($k): its agent \($s.trust.agent) waits on the folder trust dialog in pane \($s.trust.pane)", run: "herdr agent focus \($s.trust.agent)"}
+                   | if $s.trust != null then {node: $k, why: "\($k): \(if ($s.wait // "" | test(" waits on ")) then $s.wait else "its agent \($s.trust.agent) waits on a dialog in pane \($s.trust.pane)" end)", run: "herdr agent focus \($s.trust.agent)"}
                      elif ($s.start_error // "") == "" and (($s.wait // "") | test("^agent cap [0-9]+ reached$")) then {}
                      else {node: $k, why: "\($k): \([$s.start_error, $s.wait, "its agent is not there yet"] | map(select((. // "") != ""))[0])", run: $start} end end end)
         | [(.why // "" | gsub("[\r\n\t\u001f]+"; " ") | .[0:240]), (.run // ""), $was, (.node // "-")] | join("\u001f")' <<<"$lj" 2>/dev/null)
