@@ -19,6 +19,12 @@ SERVERS_JQ='
     # %xx of the printable ASCII characters only
     def decoded: [match("%([2-7][0-9A-Fa-f])|%?[^%]*"; "g") | if .captures[0].string != null then ([.captures[0].string | hex] | implode) else .string end] | join("");
     def url_host: (capture("^https?://(?<h>\\[[^\\]]*\\]|[^/:?#]+)"; "i").h // "") | ascii_downcase;
+    # the port of a URL, a number: as written, else that of its scheme
+    def url_port: ((capture("^https?://(\\[[^\\]]*\\]|[^/:?#]+):(?<p>[0-9]+)"; "i").p) // (if test("^https:"; "i") then "443" else "80" end)) | tonumber;
+    # a host (url_host) that the check may ask with no word of the user
+    def loopback: test("^(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])$");
+    # a host (url_host) that is this computer or a private address (panel/src/model/servers.ts LOCAL_HOST)
+    def local_host: test("^(([^.]+\\.)*localhost|0\\.0\\.0\\.0|(127|10)(\\.[0-9]{1,3}){3}|(192\\.168|169\\.254|172\\.(1[6-9]|2[0-9]|3[01]))(\\.[0-9]{1,3}){2}|\\[(::1?|(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:.]*)\\])$");
     # the names of the keys in the query or the fragment that carry a credential
     def secret_keys: (sub("^[^?#]*"; "")) as $q | [$q, ($q | decoded), ($q | decoded | decoded)] | map(split("[?&;#]"; null)[] | select(contains("=")) | sub("=.*"; ""; "s"))
         | map(select(test("^(code|key|sig|signature|auth|jwt|token|secret|password|session)$|[_-](key|sig|signature|jwt|token|secret|password)$|^x-(amz|goog)-"; "i"))) | unique;
@@ -89,7 +95,20 @@ SERVERS_JQ='
     def merge_item($t): ([.items[].text] | index($t.text)) as $i
         | if $i == null then .items += [{id: .next_item, text: $t.text} | with_reason($t)] | .next_item += 1
           else .items[$i] |= with_reason($t) end;
-    # one registration into the document: {doc, said}. $cwd: the repository and worktree of the current folder
+    def local_links: [.links[] | select(.url | url_host | local_host)];
+    # the ports of the links of this computer or of a private address, each one time
+    def local_ports: reduce (local_links[] | .url | url_port | select(. >= 1 and . <= 65535)) as $p ([]; if index([$p]) then . else . + [$p] end);
+    def ports: if .type == "local" then local_ports else [] end;
+    def all_local: .links != [] and (local_links | length) == (.links | length);
+    # ephemeral with links of this computer only is refused; an entry that was so before keeps its type
+    def right_type($old): if (.type | ascii_downcase) == "ephemeral" and all_local and ($old | all_local | not) then
+            refuse(2; "NOT STORED: \(name): each link is on this computer or on a private address, and ephemeral is only for an environment that is made for a short time and then goes away. For a server on this computer use --type local"
+                + (if all(.links[]; .url | url_host | loopback) then "" else "; for a lasting environment use its name (production, preview, staging, development)" end))
+        else . end;
+    def type_warning: if .type == "local" and .links != [] and local_links == [] then
+            "WARNING \(name): local is for a server on this computer, and each link is on another host. Use the name of the environment (production, preview, staging, development), or ephemeral for one that is made for a short time"
+        else empty end;
+    # one registration into the document: {doc, said}, said is a list. $cwd: the repository and worktree of the current folder
     def register($c; $cwd):
         ($c.repo // $cwd.repo) as $repo
         | ($c.project // ($repo | base)) as $project
@@ -105,10 +124,12 @@ SERVERS_JQ='
             | reduce $c.items[] as $t (.; merge_item($t))
             | if $c.check_label == null then .
               elif any(.links[]; .label == $c.check_label) then set_check($c.check_label)
-              else refuse(6; "NO LINK: \(name) has no link \($c.check_label)") end) as $new
-        | if $at == null then {doc: ($doc | .servers += [$new]), said: "ADDED \($new | name)"}
+              else refuse(6; "NO LINK: \(name) has no link \($c.check_label)") end
+            | right_type($old)) as $new
+        | (if $at == null then {doc: ($doc | .servers += [$new]), said: "ADDED \($new | name)"}
           elif $new == $old then {doc: $doc, said: "UNCHANGED \($new | name)"}
-          else {doc: ($doc | .servers[$at] = $new), said: "UPDATED \($new | name)"} end;
+          else {doc: ($doc | .servers[$at] = $new), said: "UPDATED \($new | name)"} end)
+        | .said = [.said, ($new | type_warning)];
     # the place of the server that each other command means: by type and id, then --repo and --project as given,
     # then the current repository
     def find($c; $cwd):
@@ -131,14 +152,13 @@ SERVERS_JQ='
                 elif $r.denied == true then {state: "unknown", why: $r.why, at: $r.at}
                 elif ($now - ($r.at | fromdateiso8601)) > 300 then {state: "unknown", why: "last check \((($now - ($r.at | fromdateiso8601)) / 60) | floor) min ago", at: $r.at}
                 else {state: $r.state, why: $r.why, at: $r.at} end end;
-    def loopback: test("^(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])$");
     def ended_for($seconds): .until != "" and ((.until | fromdateiso8601) + $seconds) <= $now;
     # the addresses that give a state, each once: {how, url, host, port, denied, due}. $hosts: the permitted ones
     def addresses($results; $hosts): [.servers[] | select(ended_for(0) | not) | {how: how, url: (gate_link | .url // empty)}] | unique | map(
         . as $a | (.url | url_host) as $h
         | ([$results[] | select(.url == $a.url and .how == $a.how)][0]) as $r
         | .host = $h
-        | .port = (.url | (capture("^https?://(\\[[^\\]]*\\]|[^/:?#]+):(?<p>[0-9]+)"; "i").p) // (if test("^https:"; "i") then "443" else "80" end))
+        | .port = (.url | url_port)
         | .denied = (($h | loopback | not) and ($hosts | index($h)) == null)
         | .due = ($r == null or ($r.denied == true) != .denied or (.denied | not) and (($now - ($r.at | fromdateiso8601)) | . >= 60 or . < 0)));
     # what one answer means: {state, why}. A port: rc 0 open, 1 refused, 2 no such name, else no answer.

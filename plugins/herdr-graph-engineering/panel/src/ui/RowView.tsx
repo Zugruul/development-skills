@@ -41,12 +41,14 @@ interface Props {
   readonly closed?: ClosedMarks | undefined;
   /** A selected note whose [delete] was clicked: its button reads [confirm deletion?], in red. */
   readonly noteArmed?: boolean;
+  /** The link under the mouse pointer (a server's row only: its ports are links). */
+  readonly hoverLink?: string | null;
   /** A lane head's Look part (model/look-cells.ts laneLook): the spinner and the done count. */
   readonly look?: string | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, look}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, hoverLink = null, look}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -63,7 +65,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'servershead': return <ServersHead row={row} width={width} />;
     case 'serversnone': return <Text color={theme.grey} wrap="truncate-end">  {ADD_ONE}</Text>;
-    case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} />;
+    case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} hoverLink={hoverLink} />;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
     case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
     case 'notetext': return <Text color={theme.grey} wrap="truncate-end">    │ {row.text}</Text>;

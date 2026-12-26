@@ -7,19 +7,19 @@ import {ButtonText} from './ButtonText.js';
 import {LinesView, SegText} from './LinesView.js';
 import {theme} from './theme.js';
 
-const Segs = ({line}: {readonly line: Line}) => <>{line.map((s, i) => <SegText key={i} s={s} />)}</>;
+const Segs = ({line, hoverLink = null}: {readonly line: Line; readonly hoverLink?: string | null}) => <>{line.map((s, i) => <SegText key={i} s={s} hoverOpen={hoverLink} />)}</>;
 
 /** "SERVERS (8)      5 up · 1 down · 2 unknown". */
 export function ServersHead({row, width}: {readonly row: Extract<Row, {kind: 'servershead'}>; readonly width: number}) {
   return <Text wrap="truncate-end"><Segs line={serversHeadLine(row, width)} /></Text>;
 }
 
-/** A server of the list: its mark, its name, its count; one that waits for its deletion has a red [confirm deletion?]. */
-export function ServerLine({row, selected, width, armed}: {readonly row: ServerRow; readonly selected: boolean; readonly width: number; readonly armed: boolean}) {
+/** A server of the list: its mark, its name, its ports (links), its count; one that waits for its deletion has a red [confirm deletion?]. */
+export function ServerLine({row, selected, width, armed, hoverLink}: {readonly row: ServerRow; readonly selected: boolean; readonly width: number; readonly armed: boolean; readonly hoverLink: string | null}) {
   const {line, button} = serverRowLine(row, selected, width, armed);
   return (
     <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
-      <Text><Segs line={line} /></Text>
+      <Text><Segs line={line} hoverLink={hoverLink} /></Text>
       {button && <ButtonText text={button} />}
     </Box>
   );
