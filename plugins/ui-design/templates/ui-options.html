@@ -129,10 +129,14 @@
   #a11y-body ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
   #a11y-body li { list-style: none; }
   #a11y-body li label { display: flex; gap: .45rem; align-items: baseline; cursor: pointer; font-weight: 400; }
-  .a11y-actions { display: flex; gap: .5rem; align-items: center; padding: .35rem 0 .1rem; }
+  .a11y-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .35rem 0 .1rem; }
   .a11y-actions input { flex: 1; border: 1px solid #ffffff59; background: #ffffff1a; color: #fff; border-radius: 6px; padding: .3rem .55rem; font: inherit; font-size: 13px; }
   .a11y-actions input::placeholder { color: #ffffffb3; }
-  .a11y-actions button { background: #fff; color: #7a1712; border: 0; border-radius: 6px; padding: .32rem .7rem; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  .a11y-actions button, .a11y-group > button { background: #fff; color: #7a1712; border: 0; border-radius: 6px; padding: .32rem .7rem; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  /* more than one group: its own "Select all" at the end of the title line, beside the summary and not in it */
+  .a11y-group { position: relative; }
+  .a11y-group > button { position: absolute; top: 0; inset-inline-end: 0; min-height: 24px; padding: 0 .55rem; font-size: 12px; }
+  .a11y-group > details > summary { line-height: 24px; padding-inline-end: 6rem; }
   /* N4 text-spacing probe (WCAG 1.4.12 values), on for a moment during the audit */
   .preview.ts-probe, .preview.ts-probe * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }
   .preview.ts-probe p { margin-bottom: 2em !important; }
@@ -690,7 +694,7 @@ for (const ev of ['click', 'change']) el$('pop-own').addEventListener(ev, e => {
 // window.__a11yIssueObjects. A page whose banner shows (in either theme) must
 // NOT be served to the human. ?audit=all (ui-gate.sh) loops both themes and
 // every language in one load and writes the result into #audit-result.
-const UI_OPTIONS_TEMPLATE_VERSION = 6;
+const UI_OPTIONS_TEMPLATE_VERSION = 7;
 const AUDIT_ALL = _qp.get('audit') === 'all';
 // rule id -> [score category, WCAG reference]
 const RULES = {
@@ -1390,6 +1394,15 @@ function renderA11yReport(issues) {
     (errors && warns ? ` (${warns} warning${warns > 1 ? 's' : ''})` : '');
   const body = bar.querySelector('#a11y-body');
   body.innerHTML = '';
+  // "Select all" for the boxes in root; "Clear all" when all are ticked. Each one shows the state of its boxes.
+  const alls = [], syncAlls = () => alls.forEach(f => f());
+  const allButton = (root, of) => {
+    const b = document.createElement('button'); b.type = 'button';
+    const boxes = [...root.querySelectorAll('.a11y-pick')], full = () => boxes.every(c => c.checked);
+    alls.push(() => { b.textContent = full() ? 'Clear all' : 'Select all'; if (of) b.setAttribute('aria-label', b.textContent + ': ' + of); });
+    b.addEventListener('click', () => { const on = !full(); boxes.forEach(c => { c.checked = on; }); syncAlls(); });
+    return b;
+  };
   for (const k of names) {
     const d = document.createElement('details'); d.open = true;
     const su = document.createElement('summary');
@@ -1402,17 +1415,23 @@ function renderA11yReport(issues) {
       const lab = document.createElement('label');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.value = text; cb.className = 'a11y-pick'; cb.setAttribute('aria-label', 'select issue to fix');
+      cb.addEventListener('change', syncAlls);
       lab.appendChild(cb); lab.appendChild(document.createTextNode(text));
       li.appendChild(lab); ul.appendChild(li);
     }
-    d.appendChild(ul); body.appendChild(d);
+    d.appendChild(ul);
+    if (names.length === 1) { body.appendChild(d); continue; }
+    const g = document.createElement('div'); g.className = 'a11y-group';
+    g.append(allButton(d, k === 'Page' ? 'Page-wide' : 'Option ' + k), d); body.appendChild(g);
   }
   // tick the issues you want fixed, add an optional note, send — the card stays open
   const act = document.createElement('div'); act.className = 'a11y-actions';
   const note = document.createElement('input');
   note.id = 'a11y-note'; note.placeholder = 'optional note for the agent'; note.setAttribute('aria-label', 'note for the agent');
   const send = document.createElement('button'); send.type = 'button'; send.id = 'a11y-send'; send.textContent = 'Send selected to agent';
-  act.appendChild(note); act.appendChild(send); body.appendChild(act);
+  const all = allButton(body); all.id = 'a11y-all';
+  act.appendChild(note); act.appendChild(all); act.appendChild(send); body.appendChild(act);
+  syncAlls();
   send.addEventListener('click', () => {
     const picked = [...bar.querySelectorAll('.a11y-pick:checked')].map(c => c.value);
     if (!picked.length) { send.textContent = 'Select issues first'; setTimeout(() => { send.textContent = 'Send selected to agent'; }, 1500); return; }

@@ -1,4 +1,5 @@
 // every function that the page of template 4 had, in the page of now: visible, and it works
+function contrastOf(b) { const cs = getComputedStyle(b), l = [cs.color, cs.backgroundColor].map(c => _lum(parseColor(c))).sort((x, y) => y - x); return (l[0] + .05) / (l[1] + .05); }
 run(async () => {
   await nap(1500);
   const root = document.documentElement, chip = id => q('#' + id), own = name => [...document.querySelectorAll('#own .chip')].find(c => c.querySelector('.lab').textContent === name), val = c => c.querySelector('.val').textContent;
@@ -15,6 +16,34 @@ run(async () => {
   ok('the red report is there, to send failures', seen(q('#a11y-report')) && !!q('#a11y-send') && !!q('#a11y-body input[type="checkbox"]'));
   q('#a11y-body input[type="checkbox"]').click(); q('#a11y-send').click(); await nap(100);
   ok('ticked failures go to the agent, and the card stays open', /^### A11y fixes requested/.test(__posts[0]?.body.selection) && __posts[0].body.keep === true, JSON.stringify(__posts)); __posts.length = 0;
+
+  // select all, in the red report
+  const real = window.__a11yIssueObjects, rep = q('#a11y-report'), all = () => q('#a11y-all'), picks = () => [...document.querySelectorAll('.a11y-pick')], ticked = () => picks().map(c => +c.checked).join('');
+  const groupAll = () => [...document.querySelectorAll('.a11y-group > button')], big = b => b.offsetWidth >= 24 && b.offsetHeight >= 24;
+  const two = sev => [mk('A', 'contrast', 'p.one', 'first', { severity: sev }), mk('A', 'contrast', 'p.two', 'second', { severity: sev }), mk('B', 'contrast', 'p.three', 'third', { severity: sev })];
+  for (const sev of ['error', 'warn']) {
+    showIssues(two(sev).slice(0, 2));
+    ok(sev + ': with one group, only the bar has a Select all', seen(all()) && all().textContent === 'Select all' && groupAll().length === 0);
+    showIssues(two(sev)); q('#a11y-body details').open = false; q('#a11y-note').value = 'my note';
+    all().focus(); all().click();
+    ok(sev + ': Select all ticks each issue, also in a closed group', ticked() === '111' && all().textContent === 'Clear all' && document.activeElement === all(), ticked());
+    ok(sev + ': it sends nothing and keeps the note', __posts.length === 0 && q('#a11y-note').value === 'my note');
+    all().click(); ok(sev + ': Clear all unticks them', ticked() === '000' && all().textContent === 'Select all', ticked());
+    picks().forEach(c => c.click()); ok(sev + ': the last tick by hand changes the text', all().textContent === 'Clear all' && groupAll().every(b => b.textContent === 'Clear all'));
+    picks()[0].click(); ok(sev + ': and so does an untick', all().textContent === 'Select all' && groupAll().map(b => b.textContent).join() === 'Select all,Clear all');
+    all().click(); all().click(); groupAll()[0].click();
+    ok(sev + ': the button of a group ticks only its group', ticked() === '110' && all().textContent === 'Select all' && groupAll().map(b => b.getAttribute('aria-label')).join() === 'Clear all: Option A,Select all: Option B', ticked());
+    q('#a11y-send').click(); await nap(100);
+    ok(sev + ': the message has its present form', __posts.length === 1 && __posts[0].body.keep === true && __posts[0].body.selection === ['### A11y fixes requested — cart', ...two(sev).slice(0, 2).map(i => '- ' + issueText(i)), '- Notes: my note'].join('\n'), JSON.stringify(__posts)); __posts.length = 0;
+    all().click(); showIssues(two(sev)); ok(sev + ': a bar that is made again shows the true state', ticked() === '000' && all().textContent === 'Select all');
+    for (const t of ['light', 'dark']) { root.dataset.theme = t; ok(sev + ', ' + t + ': the buttons are large enough, with enough contrast', [all(), ...groupAll()].every(b => big(b) && contrastOf(b) >= 4.5), [all(), ...groupAll()].map(b => b.offsetWidth + 'x' + b.offsetHeight + ' ' + contrastOf(b)).join()); }
+    root.dataset.theme = 'light';
+  }
+  rep.style.width = '390px'; rep.style.right = 'auto';
+  ok('at 390 px the report does not break', q('#a11y-body').scrollWidth <= q('#a11y-body').clientWidth && [all(), q('#a11y-send'), ...groupAll()].every(b => b.getBoundingClientRect().right <= 390 && b.offsetHeight < 40), q('#a11y-body').scrollWidth);
+  rep.style.width = rep.style.right = '';
+  const again = await auditA11y(); ok('the audit does not report the new buttons', again.length === real.length && !again.some(i => /a11y-|Select all|Clear all/.test(issueText(i))), JSON.stringify(again));
+  showIssues(real);
 
   // size, theme, colour vision, language, direction
   chip('b-size').click(); q('[data-size="1280x800"]').click();
