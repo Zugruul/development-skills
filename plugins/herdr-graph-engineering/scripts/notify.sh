@@ -63,6 +63,11 @@
 #   notify.sh terminal --session S --id N --round REV [--repo R --lane L] (--reason done|failed|declined|lost | --close)
 #                                      (terminal.sh) prepared terminal N ended: one terminal-<reason> event,
 #                                      open until acknowledged, staged again or closed (--close)
+#   notify.sh new-refused --repo R --lane L --owner O --note WHY  (lane.sh new --queued) no lane was made:
+#                                      one new-refused event for the session of owner O, kept until
+#                                      acknowledged or until a lane L is made; the same WHY gives no second one
+#   notify.sh new-lane --repo R --lane L  (lane.sh new) a lane L is made: the events and the
+#                                      acknowledgements of an earlier lane of that name end, and its new-refused
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
 #                                      on stdin (ACTION without its "; why: ..."): one event per lane and
 #                                      action (reason do-<first word>; none for record, merge-base and
@@ -86,6 +91,8 @@
 #                     references/prepared-terminals.md, "What to do at the end"
 #   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
 #                     the user at once (running.md, "A plan that waits for the user")
+#   new-refused       lane.sh new --queued made no lane (its text follows): no lane waits, so correct the
+#                     command and run it again
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
 #                     reads it for every merged lane (feedback.sh due), with or without the engine's event
 # An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and
@@ -141,10 +148,10 @@ epoch_guard
 # call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their
 # children may call gh.
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding|terminal [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding|terminal|new-refused|new-lane [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding | terminal) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part=""
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding | terminal | new-refused | new-lane) shift ;; *) usage "$USAGE" ;; esac
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part="" owner=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -158,6 +165,7 @@ while [ $# -gt 0 ]; do
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --index) need_value "$1" $#; index="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
+        --owner) need_value "$1" $#; owner="$2"; shift 2 ;;
         --round) need_value "$1" $#; round="$2"; shift 2 ;;
         --close) close=1; shift ;;
         --read | --drift) part="${1#--}"; shift ;;
@@ -273,6 +281,12 @@ do)
 feedback)
     if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh feedback --repo R --lane L [--note DUE]"; fi
     feedback_event "$repo" "$lane" "$note" ;;
+new-refused)
+    if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$note" ]; then usage "notify.sh new-refused --repo R --lane L --owner O --note WHY"; fi
+    refused_event "$repo" "$lane" "$owner" "$note" ;;
+new-lane)
+    if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh new-lane --repo R --lane L"; fi
+    forget_events "$repo" "$lane" ;;
 monitor-finding)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$id" ]; then usage "notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]"; fi
     case "$id" in *[!A-Za-z0-9_-]*) die "--id must be a finding id (letters, digits, - or _)" 2 ;; esac

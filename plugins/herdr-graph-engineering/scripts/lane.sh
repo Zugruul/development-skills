@@ -13,7 +13,11 @@
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--branch-new | --reuse-branch]   a branch B that exists (locally or as the push remote's tracking
 #               ref) and is not its base (--base, else the remote's primary branch) is refused (BRANCH EXISTS, 6)
-#               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B
+#               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B.
+#               B of an earlier CLOSED lane whose pull request is merged or closed, with no open lane and no open
+#               pull request on it (lane files and facts cache, no gh): the next free name is taken by itself (BRANCH NEW)
+#               The records of an earlier lane of the name L move to <lane dir>/earlier/L/ (earlier_aside)
+#               A refused --queued lane is one event new-refused for the session of --owner (notify.sh new-refused)
 #               [--why REASON] [--words WORDS]   why this lane type, and the user's words that name it (one line each,
 #               kept as .type_why and .type_words). Prints a line TYPE <lane> <type>: <reason> (words: "..."). Pattern
 #               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
@@ -462,8 +466,9 @@ pr_add="" pr_remove=""
 # branch_check REPO BRANCH BASE: a lane branch that exists already (locally, or as the push remote's
 # tracking ref) and does not equal its base would start the lane on an old tree. Prints nothing when
 # BRANCH is new or equals the base; else "<where>\t<n behind>\t<base>\t<next free name>". BASE empty:
-# the remote's copy of the primary checkout's branch. Local refs only: no network call.
-branch_check() {
+# the remote's copy of the primary checkout's branch. Local refs only: no network call. TAKEN: branch
+# names (one a line) that are not free either.
+branch_check() { # repo, branch, base, [taken]
     local r="$1" b="$2" bref="$3" rm where="" c bc tip="" ok=1 n free i=2 ref
     rm="$(git -C "$r" config --get remote.pushDefault 2>/dev/null)"
     [ -n "$rm" ] || rm=origin
@@ -483,9 +488,70 @@ branch_check() {
     n="?"
     [ -z "$bc" ] || n="$(git -C "$r" rev-list --count "$tip..$bc" 2>/dev/null)" || n="?"
     while git -C "$r" rev-parse -q --verify "refs/heads/$b-$i" >/dev/null ||
-        { [ -n "$rm" ] && git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$b-$i" >/dev/null; }; do i=$((i + 1)); done
+        { [ -n "$rm" ] && git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$b-$i" >/dev/null; } ||
+        grep -qxF -- "$b-$i" <<<"${4:-}"; do i=$((i + 1)); done
     free="$b-$i"
     printf '%s\t%s\t%s\t%s\n' "$where" "$n" "${bref:-HEAD}" "$free"
+}
+# open_branches: the branch of every open lane of $dir, one a line; 1 when a lane file cannot be read
+open_branches() {
+    local f j
+    for f in "$dir"/*.yaml; do
+        [ -f "$f" ] || continue
+        j="$(read_json "$f" 2>/dev/null)" && jq -r '.branch // ""' <<<"$j" || return 1
+    done
+}
+# branch_ended BRANCH OPEN-BRANCHES: 0 when BRANCH is the one of an earlier CLOSED lane and its work ended: the
+# pull request of each closed lane on it is merged or closed, and no open lane (OPEN-BRANCHES) and no open pull
+# request uses it. Only what the lane files and the facts cache hold: a fact that is not known is a no
+branch_ended() {
+    local b="$1" f j hit=0 gf="$dir/gh-facts.json"
+    ! grep -qxF -- "$b" <<<"$2" || return 1
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || return 1
+        [ "$(jq -r '.branch // ""' <<<"$j")" = "$b" ] || continue
+        jq -e '(.facts.pr // {}) as $p | ($p.error // "") == "" and (($p.state // "") | IN("MERGED", "CLOSED"))
+            and all((.facts.own_prs // [])[]; .state != "OPEN")' >/dev/null 2>&1 <<<"$j" || return 1
+        hit=1
+    done < <(find "$dir/closed" -maxdepth 2 -name '*.yaml' -type f -exec grep -lF -- "$b" {} + 2>/dev/null)
+    [ "$hit" -eq 1 ] || return 1
+    [ ! -e "$gf" ] || jq -e --arg b "$b" 'all((.prs // {})[]; .headRefName != $b or .state != "OPEN" or .isCrossRepository == true)' "$gf" >/dev/null 2>&1
+}
+# earlier_aside: under the lane lock, before a new lane is written: what an earlier lane of its name left under
+# that name goes to <lane dir>/earlier/<lane>/ (the same path below it; .N when it is there), so the new lane reads
+# none of it. The files that the old lane names by path stay (reports, gate logs): their readers take only
+# those of the lane's own time (newest_since, src/gatefile.sh). A monitor's default probes file stays: it is input
+earlier_aside() {
+    local p t n uf
+    for p in "merge/$lane.json" "costs/$lane.json" "autoresolve/$lane.json" "lifecycle/$lane.json" "snapshots/$lane.tsv" \
+        "$lane-status.json" "reports/$lane-snapshot.md" "reports/$lane-findings.md" \
+        "$dir/claims/$lane"/*.json "$dir/late/$lane"/*.json "$dir/gates/$lane"/*.json; do
+        p="${p#"$dir/"}"
+        [ -f "$dir/$p" ] || continue
+        t="$dir/earlier/$lane/$p" n=2
+        while [ -e "$t" ]; do t="$dir/earlier/$lane/$p.$n" n=$((n + 1)); done
+        { mkdir -p "${t%/*}" && mv "$dir/$p" "$t"; } || return 1
+    done
+    # the cards of the old lane that the user dismissed (src/uiasks.sh)
+    uf="$(state_root)/ui-dismissed.tsv" t="$(repo_entry "$repo")"
+    t="${t#*$'\t'}"$'\t'"$lane"$'\tcard\t'
+    if grep -qF -- "$t" "$uf" 2>/dev/null; then
+        T="$t" awk 'index($0, ENVIRON["T"]) != 1' "$uf" >"$uf.$$" && mv "$uf.$$" "$uf"
+    fi
+    return 0
+}
+# new_refused: at the exit of a lane.sh new --queued that made no lane, one event for the owner's session: the
+# call often runs in the background, where nobody reads its output. die and usage keep what they said
+REFUSED="" WHY_REFUSED=""
+die() { WHY_REFUSED="$1"; printf '%s\n' "$1" >&2; exit "${2:-1}"; }
+usage() { WHY_REFUSED="usage: $1"; printf 'usage: %s\n' "$1" >&2; exit 2; }
+new_refused() {
+    [ -n "$REFUSED" ] || return 0
+    REFUSED=""
+    local why="${WHY_REFUSED%%$'\n'*}"
+    ! looks_secret "$why" || why="${why%%:*}"
+    bash "$HERE/notify.sh" new-refused --repo "$repo" --lane "${lane:-unnamed}" --owner "$owner" --note "${why:-lane.sh new ended with no lane}" >/dev/null 2>&1 || true
 }
 # switch_running ".NODE" or "" (the lane's model), MODEL: the live agents of those nodes get the model now
 # (model-switch.sh), only agents the lane owns. A node with its own model.<node> keeps it over the lane's
@@ -635,9 +701,11 @@ while [ $# -gt 0 ]; do
         *) usage "$USAGE" ;;
     esac
 done
+if [ "$cmd" = new ] && [ "$queued" -eq 1 ]; then REFUSED=1; trap new_refused EXIT; fi
 require_tools jq yq git
 [ -z "$gpol" ] || [ "$cmd" = new ] || die "--gate-policy is only for lane.sh new; for a lane that exists: session.sh setting gate-policy <value> --repo DIR --lane L" 2
-repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+rdir="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $rdir" 2
+repo="$rdir"
 # a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
 # lane.sh new makes the home once and gives the lane the folder as its target input
 if [ "$(repo_or_home "$repo")" != "$repo" ]; then
@@ -672,7 +740,7 @@ request_tick() {
     bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh >/dev/null 2>&1 || true
 }
 # runs at the exit of a write command, whatever its exit code (src/common.sh calls it too)
-exit_hook() { request_tick; }
+exit_hook() { new_refused; request_tick; }
 
 # attach(TEXT): each pull request URL in TEXT added to .attached_prs once (lower case compared), in
 # order; no key for a text without one (lane.sh pr --add, a node's --ref)
@@ -1074,11 +1142,16 @@ new)
         [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
     fi
     # an existing branch that is not the base is never taken by chance: refused, or with --branch-new
-    # the next free name; --reuse-branch takes it on purpose
+    # the next free name; --reuse-branch takes it on purpose. The branch of an earlier closed lane whose
+    # work ended (branch_ended): the next free name too, never one that an open lane has
     if [ -n "$branch" ] && [ "$reuse_branch" -eq 0 ]; then
         bchk="$(branch_check "$repo" "$branch" "$base")"
         if [ -n "$bchk" ]; then
             IFS=$'\t' read -r bwhere bbehind bbase bfree <<<"$bchk"
+            if [ "$branch_new" -eq 0 ] && opened="$(open_branches)" && branch_ended "$branch" "$opened"; then
+                branch_new=1
+                IFS=$'\t' read -r _ _ _ bfree <<<"$(branch_check "$repo" "$branch" "$base" "$opened")"
+            fi
             [ "$branch_new" -eq 1 ] || die "BRANCH EXISTS: $branch ($bwhere, $bbehind commits behind $bbase); pass another --branch, for example $bfree (--branch-new takes it; --reuse-branch keeps $branch)" 6
             printf 'BRANCH NEW: %s exists (%s, %s commits behind %s); the lane takes %s\n' "$branch" "$bwhere" "$bbehind" "$bbase" "$bfree" >&2
             branch="$bfree"
@@ -1184,6 +1257,10 @@ new)
     inputs="$(jq -c --arg e "$epic_in" 'if has("epic") then (if $e == "" then del(.epic) else .epic = $e end) else . end' <<<"$inputs")"
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
+    # nothing of an earlier lane of this name counts for this one: its records, its events
+    earlier_aside || { unlock; die "NO LANE MADE: the records of the earlier lane $lane could not move to $dir/earlier/$lane" 1; }
+    ! grep -qF -- "|$lane|" "$(session_dir)"/*.events.json 2>/dev/null ||
+        bash "$HERE/notify.sh" new-lane --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
     # a lane that starts now keeps a copy of its prepared brief: a removed or changed file cannot
     # change what its first agent gets
     pbrief=""
@@ -1238,6 +1315,7 @@ new)
         [ -z "$gpreset" ] || bash "$HERE/session.sh" setting gate-policy clear --repo "$repo" --lane "$lane" --session "$gpsess" >/dev/null 2>&1
         exit 1 # write_yaml said why; no epic gets this lane
     }
+    REFUSED=""
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"

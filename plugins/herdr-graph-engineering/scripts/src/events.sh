@@ -1068,3 +1068,38 @@ monitor_event() { # repo, lane, finding id, round, [close], [note]
         [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
 }
+
+# A lane.sh new --queued that made no lane leaves no lane file, so nothing else can say it: one event for
+# the session of its owner (lane_session), reason new-refused, ref why. The same refusal gives one event:
+# its key is the text without the count of commits, which moves with the base. It stays until acknowledged
+# (report); a refusal after that is a new event. forget_events ends it when the lane is made.
+refused_event() { # repo, lane, owner, why
+    local s entry root why k
+    s="$(lane_session "" "$3")"
+    [ -f "$(session_dir)/$s.yaml" ] || return 0
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    root="${root:-$1}" why="$(printf '%s' "$4" | LC_ALL=C tr '[:cntrl:]' ' ')"
+    # shellcheck disable=SC2001  # a count of any length: no ${//} pattern takes it
+    k="$root|$2||new-refused||0|$(sed 's/[0-9?][0-9]* commits behind/commits behind/' <<<"$why")"
+    state_change "$s" 'if .open[$k] != null and .open[$k].acked != true then . else
+            del(.sent[$k], .acks[$k]) | .open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: "new-refused", ref: $why, run: "", rev: 0,
+                report: true, deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false} end' \
+        --arg k "$k" --arg r "$root" --arg l "$2" --arg why "$why" --argjson now "$(clock)"
+    [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+}
+
+# A new lane has the name of an earlier one: that one's events, sent keys and acknowledgements would
+# hide the new lane's (a question is known by its number, a conflict by its lane alone). What the
+# sweep said once and nobody acknowledged (report, but no DO line) stays.
+forget_events() { # repo, lane
+    local s entry root f
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    root="${root:-$1}"
+    for f in "$(session_dir)"/*.events.json; do
+        grep -qsF -- "|$2|" "$f" || continue
+        s="${f##*/}"
+        state_change "${s%.events.json}" 'def old: .value.repo == $r and .value.lane == $l;
+            .open |= with_entries(select((old and (.value.reason == "new-refused" or .value.report != true or .value.do == true or .value.acked == true)) | not))
+            | .sent |= with_entries(select(old | not)) | .acks |= with_entries(select(old | not))' --arg r "$root" --arg l "$2"
+    done
+}

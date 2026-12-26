@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.159.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): a lane whose name was used before starts, and a refused queued lane is an event (#1123) (`eec7c94a`)
+
 ### v0.159.0 — 2026-12-26
 
 - feat(herdr-graph-engineering): the gate policy is in each brief, and a preset moves browser tests to the CI (#1121) (`8a5fc0fa`)
