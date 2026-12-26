@@ -18,7 +18,7 @@ while IFS='|' read -r stop what; do
     L_CLAIM=.queue.claim.pid L_STOP="$stop" L_FILE="$L_DIR/$l.yaml" ltick "$l" >/dev/null
     n=0; while [ ! -e "$L_TMP/stopped" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
     check_eq "$what: the start was stopped" "yes" "$([ -e "$L_TMP/stopped" ] && echo yes || echo no)"
-    jidle
+    qstopped
     ltick "$l" >/dev/null; qrun "$l"
     check_eq "$what: one create, one workspace, one agent" "1 1 1" "$(qmade "$l") $(lcount "agent start claude-$l-impl")"
     check_eq "$what: the lane owns it, and the node runs" "worktree w-new1 running" "$(qowned "$l") $(ll "$l" .nodes.impl.status)"

@@ -52,7 +52,7 @@ check_eq "one with the same label is not taken" "worktree w-new1" "$(qowned a4)"
 qlane a5
 qst '{"workspaces": [{"workspace_id": "w-foreign", "label": "a5", "worktree": {"repo_root": "/elsewhere", "checkout_path": "/elsewhere/a5"}}]}'
 L_CLAIM=.queue.claim.pid L_STOP="after --kind worktree --intent" L_FILE="$L_DIR/a5.yaml" ltick a5 >/dev/null
-jidle; ltick a5 >/dev/null; qrun a5
+qstopped; ltick a5 >/dev/null; qrun a5
 check_eq "nor by a start that goes on" "worktree w-new1" "$(qowned a5)"
 # a workspace somebody opened on the branch's checkout before the lane started
 qlane a6

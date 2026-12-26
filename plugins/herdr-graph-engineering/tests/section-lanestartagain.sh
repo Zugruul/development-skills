@@ -21,7 +21,7 @@ check_eq "one workspace, and the lane owns it" "1 worktree w-new1" "$(jq '.works
 
 echo "== lanestartagain: git still makes the checkout =="
 qlane s2; qst '{}'
-L_CLAIM=.queue.claim.pid L_STOP="after --kind worktree --intent" L_FILE="$L_DIR/s2.yaml" ltick s2 >/dev/null; jidle
+L_CLAIM=.queue.claim.pid L_STOP="after --kind worktree --intent" L_FILE="$L_DIR/s2.yaml" ltick s2 >/dev/null; qstopped
 git -C "$L_REPO" worktree add -q "$L_TMP/wt-s2" feat/s2
 git -C "$L_REPO" worktree lock --reason initializing "$L_TMP/wt-s2"
 ltick s2 >/dev/null
@@ -34,7 +34,7 @@ check_eq "once it is whole, it is taken" "worktree w-open1 1 1 running" "$(qowne
 
 echo "== lanestartagain: a lane an older release left with no workspace =="
 qlane s3; qst '{}'
-L_CLAIM=.queue.claim.pid L_STOP="before --kind worktree --entry" L_FILE="$L_DIR/s3.yaml" ltick s3 >/dev/null; jidle
+L_CLAIM=.queue.claim.pid L_STOP="before --kind worktree --entry" L_FILE="$L_DIR/s3.yaml" ltick s3 >/dev/null; qstopped
 yq -i 'del(.queue.claim, .lane_start) | .workspace = "w-new1" | .owned[].at = "2026-01-01T00:00:00Z"' "$L_DIR/s3.yaml"
 ltick s3 >/dev/null; qrun s3
 check_eq "the next tick takes its worktree and goes on" "worktree w-new1 1 1 running" "$(qowned s3) $(qmade s3) $(ll s3 .nodes.impl.status)"

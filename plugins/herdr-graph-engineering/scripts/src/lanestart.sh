@@ -234,7 +234,7 @@ lane_start_work() {
         out=(--entry "$ent" --workspace "$ws")
         [ "$kind" != worktree ] || out+=(--path "$CO")
         i=0
-        until lane_sh own --repo "$r" --lane "$n" --kind "$kind" "${out[@]}" >/dev/null 2>&1; do
+        until lane_sh own --repo "$r" --lane "$n" --kind "$kind" ${out[@]+"${out[@]}"} >/dev/null 2>&1; do
             i=$((i + 1))
             [ "$i" -lt 3 ] || { lane_start_stop "its workspace $ws could not be recorded"; return 1; }
             sleep 1

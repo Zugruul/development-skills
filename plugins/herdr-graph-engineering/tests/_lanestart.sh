@@ -29,5 +29,14 @@ qmade() {
 qowned() { ll "$1" '[.owned[] | select((.kind == "worktree" or .kind == "workspace") and .status == "owned") | .kind + " " + .workspace] | join("|")'; }
 # qwait FILTER LANE [TENTHS]: until the yq filter of the lane file is true
 qwait() { local i=0; while [ "$i" -lt "${3:-300}" ] && [ "$(ll "$2" "$1" 2>/dev/null)" != true ]; do sleep 0.1; i=$((i + 1)); done; }
+# qstopped: nothing of a start that was stopped runs any more. jidle would wait its full time: a job that is
+# killed leaves its slot, which the next start takes
+qstopped() {
+    local i=0 q=0
+    while [ "$i" -lt 600 ] && [ "$q" -lt 10 ]; do
+        if pgrep -f "engine.sh .*$L_REPO" >/dev/null 2>&1; then q=0; else q=$((q + 1)); fi
+        sleep 0.1; i=$((i + 1))
+    done
+}
 qview() { jq -r --arg l "$1" ".[] | select(.lane == \$l) | $2" "$L_DIR/view.json"; }
-qend() { unset HERDR_GRAPH_LANE_SETTLE; unset -f qlane qst qrun qpid qmade qowned qwait qview; jend; }
+qend() { unset HERDR_GRAPH_LANE_SETTLE; unset -f qstopped qlane qst qrun qpid qmade qowned qwait qview; jend; }
