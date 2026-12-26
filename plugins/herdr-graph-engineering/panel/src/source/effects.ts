@@ -14,7 +14,7 @@ import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import {serverName, webUrl} from '../model/servers.js';
 import type {Lane, Server} from '../model/types.js';
-import type {RequestRef} from '../model/requests.js';
+import type {AnswerRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
@@ -128,7 +128,7 @@ function noOwner(item: StartItem): string {
  * - "Answer for lane L, legacy item": an older view's question line, no id and no agent: lane.sh note.
  * Only a recorded question is ever recorded with lane.sh answer. The panel never writes the lane file.
  */
-export function answerPrompt(lane: Lane, ref: RequestRef, title: string, text: string): string {
+export function answerPrompt(lane: Lane, ref: AnswerRef, title: string, text: string): string {
   const at = `--repo ${shellWord(lane.root)} --lane ${shellWord(lane.lane)}`;
   if (ref.kind === 'line') {
     return `Answer for lane ${lane.lane}, legacy item (no question id, no agent: "${lane.question}"): ${text}. It is no recorded question: find the asking agent (lane.sh item ${at}), send it the answer, then lane.sh note ${at} --text "<the answer>". Never lane.sh answer.`;

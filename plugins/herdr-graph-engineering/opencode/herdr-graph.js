@@ -8,6 +8,7 @@
 //   question.asked                    PreToolUse (question tool)      hook.sh ask
 //   question.replied, .rejected       PostToolUse                     hook.sh ask-done
 //   permission.asked                  PermissionRequest               hook.sh permission
+//   (none)                            PermissionDenied                hook.sh denied: OpenCode has no event for a refused action
 //   session.error                     StopFailure                     hook.sh stop-failure
 //   experimental.session.compacting   PreCompact                      resume.sh --hook pre-compact
 //   session.created                   SessionStart (startup)          resume.sh --hook session-start

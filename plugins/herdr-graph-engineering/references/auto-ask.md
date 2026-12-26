@@ -16,6 +16,8 @@ While auto-ask acts, the watcher sends one event for each new NEEDS YOU item. Th
 | `<lane>/<node> ask-plan #N` | question N, a plan that waits for the user (`lane.sh plan`), with or without auto-ask: its options are approve, decline, steer and fix (`running.md`, "A plan that waits for the user") | `lane.sh asked --lane L --id N` before the dialog; the answer as `running.md` says |
 | `<lane>/- ask-need #N` or `session/- ask-need #N` | need N of the session list: an investigator's action item, a relayed ask, a need of your own | `session.sh del --list needs --id N` once the user answered or dismissed it |
 
+An agent that waits for the user in its own pane (a refused action, an open permission prompt: events `refused` and `blocked`) gets no dialog: only the user acts, in that pane. Tell the user in one short message (`running.md`, "A permission prompt is only the user's").
+
 The event closes when the item leaves NEEDS YOU: the question is asked, or the need is deleted. The stop hook names the same dialog form while a question stays unasked.
 
 ## The dialog

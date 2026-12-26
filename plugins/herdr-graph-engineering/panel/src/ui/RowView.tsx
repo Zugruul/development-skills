@@ -58,7 +58,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       : row.lane.section === 'ingestion' && row.lane.ingest
       ? <IngestRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
       : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} startOff={startOff} look={look} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} startOff={startOff} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={row.ref?.kind === 'block' ? '' : start ?? START_MARK} startOff={startOff} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;

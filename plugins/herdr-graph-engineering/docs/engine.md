@@ -160,7 +160,9 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
 
 - For every node recorded as `running`, `status.sh` (and the panel through it) looks at its agent in Herdr.
 - An agent that is blocked, gone, finished, asking, failed or stopped gets an attention line (`!`).
-- Only a question or a blocked agent moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- Only a question, a blocked agent or a refused action moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- **A refused action**: the check of the client refused an action, and the agent ended its turn with no result, step or question. The engine does not prompt that agent. The item shows the last refused action, its time and the count of this turn. It goes when the agent works again.
+- **An open permission prompt** is only yours. Neither the engine nor the orchestrator answers it. Both items have `[focus]` only.
 
 `src/result.sh` reads what a finished agent claims, in this order:
 
@@ -169,6 +171,7 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
    - the last line of the final message that is not empty, at turn end;
    - the exact question and options of a question dialog;
    - the tool of a permission request;
+   - an action that the check of Claude Code refused (`PermissionDenied`). It is kept beside the claim, because the claim of the turn end replaces the old one. The hook prints nothing, so it never asks for a retry;
    - the client's own error.
 
    With a hook claim, the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.

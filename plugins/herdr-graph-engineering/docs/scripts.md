@@ -19,7 +19,7 @@ notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the o
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
-hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions, stop a foreground wait of the orchestrator's chat
+hook.sh stop|prompt|ask|ask-done|permission|denied|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions, stop a foreground wait of the orchestrator's chat
 signal.sh herdr                                         the Herdr plugin's event hook
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
