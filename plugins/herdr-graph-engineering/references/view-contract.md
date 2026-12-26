@@ -64,7 +64,7 @@ A front end also reads files that are not in this contract: the session files (`
 
 Rules of a lane entry:
 
-- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
+- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A lane whose start did not end in 3 minutes has the section `needs`: `question` holds the reason and the command that repairs it, `question_live` is false, and `questions` has no entry for it. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
 - `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
 - The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.

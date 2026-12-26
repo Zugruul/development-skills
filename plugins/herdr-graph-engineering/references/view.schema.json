@@ -95,7 +95,7 @@
         "type_words": {"description": "The words of the user that name the type (lane.sh new --words; every new hotfix lane has them); empty when none.", "$ref": "#/$defs/text"},
         "repo": {"type": ["string", "null"]},
         "root": {"description": "The repository root: the key of view-repos.json repos and of the closed-keep.", "$ref": "#/$defs/text"},
-        "question": {"description": "The open question line of the lane, else the live asks of its agents, joined; empty when none.", "$ref": "#/$defs/text"},
+        "question": {"description": "The open question line of the lane, else the live asks of its agents, joined, else why its start is late and the command that repairs it; empty when none.", "$ref": "#/$defs/text"},
         "question_live": {"description": "question holds live asks only, no recorded question.", "type": "boolean"},
         "attention": {"description": "Lines that need the user's eye.", "$ref": "#/$defs/texts"},
         "stuck": {"$ref": "#/$defs/text"},

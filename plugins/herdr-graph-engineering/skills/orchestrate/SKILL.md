@@ -99,6 +99,7 @@ The engine moves every lane; you do what its lines name. After every event, answ
 | DO line | What you do |
 | --- | --- |
 | `start <node> <role>; why: ...` | fix the cause, then `engine.sh start --lane L --node N [--kind K]` |
+| `start-late <node>: ...; run: <command>` | run that command (running.md, `do-start-late`) |
 | `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); the line says why it could not: fix that, or open one (running.md) and `lane.sh set --key gate_pane` |
 | `look; why: its tick step ...` | the lane's tick step failed or ran past its budget and was stopped: `engine.sh why --lane L`, then act |
 | `ask <node>: <question>` | the engine recorded it: ask the user |

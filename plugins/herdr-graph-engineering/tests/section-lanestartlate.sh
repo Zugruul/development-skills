@@ -12,6 +12,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 
 echo "== lanestartlate: the worktree is not there after 3 minutes =="
 ls_ session set --session graph --key orchestrator --value graph >/dev/null
+ls_ session set --session graph --key pane --value w1:p1 >/dev/null
 qlane l1; lw set --lane l1 --key owner --value graph
 qst '{"create_delay": "hold"}'
 ltick l1 >/dev/null
@@ -19,14 +20,14 @@ out="$(L_SKEW=100 ltick l1)"
 check_absent "not late yet" "start-late" "$out"
 check_eq "and shown as working" "working" "$(qview l1 .section)"
 out="$(L_SKEW=200 ltick l1)"
-check "after 3 minutes: an event line with the reason and one command" "DO l1 start-late: its worktree is not ready; run: engine.sh start --lane l1" "$out"
+check "after 3 minutes: an event line with the reason and one command" "DO l1 start-late -: its worktree is not ready; run: engine.sh start --lane l1" "$out"
 check_eq "it is not shown as working" "needs" "$(qview l1 .section)"
 check "the panel says why and what to do" "The start of this lane did not end in 3 min: its worktree is not ready. Run: engine.sh start --lane l1" "$(qview l1 .question)"
 check_eq "it is the lane's own reason, not a question of an agent" "false 0" "$(qview l1 .question_live) $(qview l1 '.questions | length')"
 check "engine.sh why says it" "its start is late: its worktree is not ready" "$(ls_ engine why --repo "$L_REPO" --lane l1)"
-check "resume names the command" "run: engine.sh start --lane l1" "$(ls_ resume --session graph --repo "$L_REPO" 2>&1)"
+check "resume names the command" "run: engine.sh start --lane l1" "$(L_SKEW=200 ls_ resume --session graph --repo "$L_REPO" 2>&1)"
 out="$(L_SKEW=260 ltick l1)"
-check "the next tick says the same, so it is one event" "DO l1 start-late: its worktree is not ready; run: engine.sh start --lane l1" "$out"
+check "the next tick says the same, so it is one event" "DO l1 start-late -: its worktree is not ready; run: engine.sh start --lane l1" "$out"
 check_eq "one event" "1" "$(ls_ notify list --session graph 2>/dev/null | grep -c 'do-start-late')"
 jgo; qrun l1
 check_eq "once its agent runs, it shows as working again" "working  null" "$(qview l1 .section) $(qview l1 .question) $(ll l1 .lane_start)"
@@ -36,7 +37,7 @@ echo "== lanestartlate: its first agent does not start =="
 qlane l2; qst '{"start": "fail"}'
 ltick l2 >/dev/null; qwait '.nodes.impl.start_error != null' l2 600; jidle
 out="$(L_SKEW=200 ltick l2)"
-check "the reason is the one of the node" "DO l2 start-late: impl: herdr agent start claude-l2-impl:" "$out"
+check "the reason is the one of the node" "DO l2 start-late impl: herdr agent start claude-l2-impl:" "$out"
 check_eq "it is not shown as working" "needs" "$(qview l2 .section)"
 ljq '.start = "ok"'
 out="$(ls_ engine start --repo "$L_REPO" --lane l2 2>&1)"; jidle

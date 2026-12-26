@@ -243,15 +243,21 @@ STATE_JQ='
     # reads no questions: an open finding stays open and shows the lane under NEEDS YOU
     def monitor_done: stop_done or (monitor_lane and current == null and report_evidence
         and ([(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))] | length) == 0);
+    # starts: the lane has left QUEUED and none of its nodes ran yet. start_late: its start did not end in time:
+    # {why, run: the command that repairs it} (src/lanestart.sh start_late_step), or null. It then shows under NEEDS YOU
+    def starts: .lane_start != null and ((.state // "") | IN("planning", "working", "reviewing", "monitoring")) and (.paused // null) == null
+        and all((.nodes // {})[]; (.status // "waiting") | IN("waiting", "starting"));
+    def start_late: if starts then .lane_start.late // null else null end;
+    def start_late_text: start_late | if . == null then "" else "The start of this lane did not end in 3 min: \(.why). Run: \(.run)" end;
     def shown: (.state // "working") as $s
         | if monitor_lane then
-              (if $s == "closed" then $s elif needs then "needs" elif $s == "done" then $s
+              (if $s == "closed" then $s elif needs or start_late != null then "needs" elif $s == "done" then $s
                elif (.paused // null) != null then "paused" else $s end)
           elif $s == "done" and merge_asked then "needs"
           elif $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
-          elif needs then "needs" else $s end;'
+          elif needs or start_late != null then "needs" else $s end;'
 
 # WHY_JQ defines, after STATE_JQ, DONE_JQ and START_TEXT_JQ, for a lane file as `.`:
 #   why_text($section; $am)  the one line engine.sh why prints (without its tick lock line) and
@@ -276,6 +282,7 @@ WHY_JQ='
         + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
            then "; mark ready: waits for the user" else "" end)
         + (if .state == "queued" then "; \(.queue.after // "" | start_text)\(never_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
+        + (start_late | if . != null then "; its start is late: \(.why); run: \(.run)" else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
         # an agent starts: its node runs only once the brief was sent (engine.sh start_node). A live claim is a
         # start that runs now (starts_live_json takes the dead ones out); engine.sh why adds for how long
