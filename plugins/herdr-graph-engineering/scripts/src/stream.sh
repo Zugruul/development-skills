@@ -757,16 +757,78 @@ stream_push_input() {
 # stream_push_in_fail STEP: a copy of the batch failed before any lock: exits 1, nothing written
 stream_push_in_fail() { die "FAILED: $1; written before it: nothing; push again" 1; }
 
+# ---- the lock of a stream (references/data-rules.md, "The data pane") ----
+# The rule: text shows only when it is certain that it is free. The panel holds the same rule
+# (panel/src/model/stream-history.ts); one table of cases runs against both (tests/fixtures/stream-lock.json).
+
+# stream_name_lanes DIR LANE: every lane file of that name, one JSON array of {rank, created, tags}:
+# rank 2 the open one, 1 the one in closed/, 0 a cleared one; tags null for no mark. A file that cannot
+# be read counts as marked: created null, tags [].
+stream_name_lanes() {
+    local f r j
+    for f in "$1/$2.yaml" "$1/closed/$2.yaml" "$1/closed/cleared/$2.yaml" "$1/closed/cleared/$2".[0-9]*.yaml; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "$f" in "$1/closed/cleared/"*) r=0 ;; "$1/closed/"*) r=1 ;; *) r=2 ;; esac
+        j="$(yq -o=json -I=0 '.' "$f" 2>/dev/null | jq -c --argjson r "$r" 'select(type == "object" and (.lane | type) == "string")
+            | {rank: $r, created: (.created // null),
+               tags: (if (.data // {}) == {} then null else [(.data.tags? // [])[]? | strings | select(IN("phi", "pii", "baa"))] end)}' 2>/dev/null)"
+        case "$j" in *$'\n'* | '') j="{\"rank\":$r,\"created\":null,\"tags\":[]}" ;; esac
+        printf '%s\n' "$j"
+    done | jq -cs '.'
+}
+
+# STREAM_LOCK_JQ: $lanes (stream_name_lanes), $meta and $class (the texts of meta.json and class.json,
+# $class "" for no file) in; {locked, tags} out.
+#   - a released class holds only for the lane that it names, while that lane is the last one of its name
+#   - else the stream's own class locks it, also a class that cannot be read
+#   - else a mark locks it: of the open lane, or of the lane the stream was made in (the last one of the
+#     name made before it). When that lane is not known, every mark of the name counts
+STREAM_LOCK_JQ='
+def ms: if type == "number" then . elif type == "string" then (try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 * 1000) catch null) else null end;
+def obj: (try fromjson catch null) | if type == "object" then . else {} end;
+def tagsof: if type == "array" then map(strings) else [] end;
+($lanes | map(. + {at: (.created | ms)})) as $l
+| ($meta | obj | .created | ms) as $t
+| ([$l[] | .rank] | max) as $top
+| [$l[] | select(.rank == $top)] as $last
+| (if ($last | length) > 0 and all($last[]; .at != null) then ($last | max_by(.at) | .created) else null end) as $holder
+| (if $t == null then null else ([$l[] | select(.at != null and .at <= $t)] | max_by([.at, .rank])) end) as $from
+| (if ($l | length) == 0 then [[]]
+   else [$l[] | select(.tags != null) | select(.rank == 2 or $from == null or .at == $from.at or (.at == null and .rank >= $from.rank)) | .tags] end) as $marks
+| (if $class == "" then null else ($class | obj) end) as $c
+| ($c.tags? | tagsof) as $own
+| if $c != null and $c.class == "released" and ($c.lane | type) == "string" and $c.lane == $holder then {locked: false, tags: $own}
+  elif ($own | length) > 0 then {locked: true, tags: $own}
+  elif ($marks | length) > 0 then {locked: true, tags: ($marks | add | unique)}
+  elif $c != null then {locked: true, tags: []}
+  else {locked: false, tags: []} end'
+# the start of the lock line of a {locked, tags}, as the panel writes it
+STREAM_LOCK_WORDS_JQ='("protected" + (if (.tags | length) > 0 then " (\(.tags | join(", ")))" else "" end))'
+
+# stream_lock_of SD LANES: {locked, tags} of the stream folder SD, LANES from stream_name_lanes. Read the
+# stream's text first, then call this: a push writes the class before its text.
+stream_lock_of() {
+    local c="" m
+    m="$(head -c "$STREAM_LINE_MAX" "$1/meta.json" 2>/dev/null)"
+    # a class.json that is there and gives no text is a class that cannot be read
+    if [ -e "$1/class.json" ] || [ -L "$1/class.json" ]; then c="$(head -c 8192 "$1/class.json" 2>/dev/null)"; [ -n "$c" ] || c="-"; fi
+    jq -cn --argjson lanes "$2" --arg meta "$m" --arg class "$c" "$STREAM_LOCK_JQ" 2>/dev/null || printf '{"locked":true,"tags":[]}\n'
+}
+
 # ---- data rules, phase 5: the class of a stream of a marked lane (references/data-rules.md, "Monitor marks") ----
 # stream_class_pre IN: before the batch is read. A lane with no data mark: STREAM_CLASS "". A marked lane
 # whose push names the read of a declared.releases entry for <lane>/<stream> (--from-read): released,
 # STREAM_LABELS its labels. Any other push of a marked lane: protected, and IN, the title, the unit and
-# the series go through the placeholders (data-rules.sh scrub) before anything is written.
+# the series go through the placeholders (data-rules.sh scrub) before anything is written. STREAM_MADE is
+# the lane's creation time: a class names its lane by it, since a later lane can take the name.
 # shellcheck disable=SC2154
 stream_class_pre() {
     local in="$1" out ds
-    STREAM_CLASS="" STREAM_LABELS="[]" STREAM_TAGS=""
-    STREAM_TAGS="$(yq -r '(.data.tags // []) | join(",")' "$dir/$mon.yaml" 2>/dev/null)"
+    STREAM_CLASS="" STREAM_LABELS="[]" STREAM_TAGS="" STREAM_MADE=""
+    # a lane file that cannot be read may hold a mark: nothing is pushed without knowing it
+    out="$(yq -r '((.data.tags // []) | join(",")) + " " + (.created // "")' "$dir/$mon.yaml" 2>/dev/null)" && [ -n "$out" ] ||
+        die "REFUSED: the lane file of $mon cannot be read, so its data mark is not known; nothing written" 6
+    STREAM_TAGS="${out%% *}" STREAM_MADE="${out#* }"
     [ -n "$STREAM_TAGS" ] || return 0
     ds="${BASH_SOURCE[0]%/*}/.."
     if [ -n "$sfrom" ] && out="$(bash "$ds/data-rules.sh" check --declared releases --key "$mon/$sid" --read "$sfrom" 2>/dev/null)"; then
@@ -791,7 +853,14 @@ stream_class_pre() {
 stream_class_check() {
     local bad
     [ "$STREAM_CLASS" = released ] || return 0
-    bad="$(cat "$af" "$sf" "$mf" 2>/dev/null | jq -rs --argjson l "$STREAM_LABELS" '
+    bad="$(stream_class_bad "$af" "$sf" "$mf")"
+    [ -z "$bad" ] || { stream_lane_drop; die "PROTECTED TEXT: stream $sid of marked lane $mon is released for numbers and the labels $(jq -r 'join(", ")' <<<"$STREAM_LABELS") only; this push holds $bad. Nothing is written" 6; }
+}
+# stream_class_bad FILE...: the first thing in the files (records, a state, a meta; a missing file holds
+# nothing) that the release does not name; empty for none
+stream_class_bad() {
+    local bad f
+    bad="$(for f in "$@"; do [ ! -e "$f" ] || cat "$f" 2>/dev/null || printf '{'; done | jq -rs --argjson l "$STREAM_LABELS" '
         def ok($x): $x == null or $x == "" or ($l | index([$x]) != null);
         # the meta file holds the meta object with no t
         [.[] | (.t // "meta") as $tt
@@ -802,22 +871,32 @@ stream_class_check() {
                  elif $tt == "meta" then ((select(ok(.title) | not) | "title \(.title)"), (select(ok(.unit) | not) | "unit \(.unit)"),
                       ((.series // [])[] | (.id, .label) | select(ok(.) | not) | "series \(.)"))
                  else "a \($tt) record (text)" end] | .[0] // ""' 2>/dev/null)" || bad="a record that is not JSON"
-    [ -z "$bad" ] || { stream_lane_drop; die "PROTECTED TEXT: stream $sid of marked lane $mon is released for numbers and the labels $(jq -r 'join(", ")' <<<"$STREAM_LABELS") only; this push holds $bad. Nothing is written" 6; }
+    printf '%s' "$bad"
 }
 
-# stream_class_write SD: the stream's class.json ({class, tags}), a temporary file and a rename
+# stream_class_write SD CLASS TAGS: the stream's class.json ({class, tags, lane}; lane: the creation time
+# of the lane that writes it), a temporary file and a rename
 stream_class_write() {
-    [ -n "$STREAM_CLASS" ] && [ -d "$1" ] || return 0
-    stream_io class jq -cn --arg c "$STREAM_CLASS" --arg t "$STREAM_TAGS" '{class: $c, tags: ($t | split(","))}' >"$1/.class.json.$$.tmp" &&
+    stream_io class jq -cn --arg c "$2" --arg t "$3" --arg l "$STREAM_MADE" '{class: $c, tags: ($t | split(","))} + (if $l != "" then {lane: $l} else {} end)' >"$1/.class.json.$$.tmp" &&
         stream_io class mv -f "$1/.class.json.$$.tmp" "$1/class.json"
 }
 
-# stream_class_opens SD: 0 when this push opens a stream that has data and is not released yet. Its
-# class is then written last, so a push that stops halfway leaves the stream locked. Every other class
-# is written before the push's first text.
-stream_class_opens() {
-    [ "$STREAM_CLASS" = released ] && [ -e "$1/meta.json" ] || return 1
-    [ "$(jq -r '.class // ""' "$1/class.json" 2>/dev/null)" != released ]
+# stream_release_ok SD: under the lane lock, 0 when a released push may write to the stream: it holds no
+# data, or only data of releases of this lane. A released class that names no lane is from before the class
+# named one, when a release could open older records too: it holds only when the stream is no older than
+# the lane and all its data passes the check of this release (stream_class_bad).
+stream_release_ok() {
+    local c f any=0 at
+    for f in meta.json state.json active.jsonl old.jsonl; do [ ! -e "$1/$f" ] || any=1; done
+    [ "$any" -eq 1 ] || return 0
+    [ -n "$STREAM_MADE" ] || return 1
+    c="$(head -c 8192 "$1/class.json" 2>/dev/null | jq -r 'if .class == "released" then (if has("lane") then "=\(.lane)" else "old" end) else "" end' 2>/dev/null)"
+    [ "$c" != "=$STREAM_MADE" ] || return 0
+    [ "$c" = old ] || return 1
+    # both are the writer's own UTC times (now), which sort as text
+    at="$(jq -r '.created // "" | strings' "$1/meta.json" 2>/dev/null)"
+    [ -n "$at" ] && ! [[ "$at" < "$STREAM_MADE" ]] || return 1
+    [ -z "$(stream_class_bad "$1/old.jsonl" "$1/active.jsonl" "$1/state.json" "$1/meta.json")" ]
 }
 
 # stream_push: monitor.sh push. Globals from monitor.sh: dir mon sid skind stitle sunit sfmt slevel
@@ -826,7 +905,7 @@ stream_class_opens() {
 # shellcheck disable=SC2154
 stream_push() {
     local root ld sd in out af sf mf why prog n_app n_drop rc tries=0 b meas abytes grow
-    local oldm oldm2 olds sz drops drops0 reasons evn wrote="" opens=0
+    local oldm oldm2 olds sz drops drops0 reasons evn wrote="" was=""
     stream_id_ok "$sid" || die "REFUSED: stream id '$sid' must match $STREAM_ID_RE (no dot, no slash)" 6
     [ -z "$skind" ] || stream_kind_ok "$skind" || usage "monitor.sh push: --kind is one of: $STREAM_KINDS"
     case "$sfmt" in json | lines) ;; *) usage "monitor.sh push: --format json|lines" ;; esac
@@ -902,6 +981,10 @@ stream_push() {
         stream_class_check
         [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
     fi
+    if [ "$STREAM_CLASS" = released ] && ! stream_release_ok "$sd"; then
+        stream_lane_drop
+        die "REFUSED: released push: stream $sid of lane $mon holds protected records, and a release opens only the records that it names; nothing written. Delete the stream (monitor.sh streams --monitor $mon --drop $sid) and push again, or release another stream" 6
+    fi
     b="$(stream_budget "$root")"
     stream_repair "$ld" "$sid" || stream_push_fail "repair (the cut last line of active.jsonl could not be ended)"
     STREAM_EVICTED=""
@@ -936,9 +1019,13 @@ stream_push() {
     fi
     stream_io mkdir mkdir -p "$sd" || stream_push_fail "mkdir (the folder of stream $sid)"
     # the class before the meta and the records: a reader never finds text without its lock
-    if stream_class_opens "$sd"; then opens=1
-    elif [ -n "$STREAM_CLASS" ]; then
-        stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
+    # a plain push to a released stream: the release is of an earlier lane of this name, or of a push that
+    # ran since this one read the lane. It does not name these records, so the stream locks
+    if [ -z "$STREAM_CLASS" ] && [ -e "$sd/class.json" ]; then
+        was="$(head -c 8192 "$sd/class.json" 2>/dev/null | jq -r 'select(.class == "released") | "=" + ((.tags // []) | map(strings) | join(","))' 2>/dev/null)"
+    fi
+    if [ -n "$STREAM_CLASS$was" ]; then
+        stream_class_write "$sd" "${STREAM_CLASS:-protected}" "${STREAM_TAGS:-${was#=}}" || stream_push_fail "class (class.json, the data rules class of the stream)"
         wrote="class.json"
         stream_stop_at class
     fi
@@ -967,7 +1054,6 @@ stream_push() {
     fi
     if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = counts-tmp-mid ]; then printf '{"x' >"$ld/counts.json.$$.tmp"; stream_stop_at counts-tmp-mid; fi
     stream_counts "$ld" "$sid" "$n_drop" 0 || stream_push_fail "counts (counts.json, the display counters)"
-    [ "$opens" -eq 0 ] || stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
     evn="$(printf '%s' "$STREAM_EVICTED" | awk -F '\t' '{s += $2} END {printf "%d", s}')"
     meas="$(stream_measure "$ld")"
     stream_lane_drop
@@ -976,9 +1062,10 @@ stream_push() {
     exit 0
 }
 
-# stream_show_list: monitor.sh streams --monitor M [--json]: one line a stream, from the files
-stream_show_list() { # lane folder, json 0|1
-    local ld="$1" s sd recs bytes upd cnt m
+# stream_show_list: monitor.sh streams --monitor M [--json]: one line a stream, from the files. A locked
+# stream has its lock in place of its kind and title: they come from its meta, which is text
+stream_show_list() { # lane folder, json 0|1, stream_name_lanes
+    local ld="$1" s sd recs bytes upd cnt m lk
     cnt="$(head -c 16384 "$ld/counts.json" 2>/dev/null)"
     for s in $(stream_list "$ld"); do
         sd="$ld/s/$s"
@@ -987,9 +1074,11 @@ stream_show_list() { # lane folder, json 0|1
         [ ! -f "$sd/state.json" ] || recs=$((recs + 1))
         bytes="$(stream_measure "$sd")"
         upd="$(stream_newest "$sd")"
-        jq -nc --arg id "$s" --arg m "$m" --arg cnt "$cnt" --argjson r "$recs" --argjson b "$bytes" --argjson u "$upd" '
+        lk="$(stream_lock_of "$sd" "$3")"
+        jq -nc --arg id "$s" --arg m "$m" --arg cnt "$cnt" --argjson r "$recs" --argjson b "$bytes" --argjson u "$upd" --argjson lk "$lk" '
             ((try ($m | fromjson) catch {}) // {}) as $m | ((try ($cnt | fromjson) catch {}) // {}) as $c
-            | {id: $id, kind: ($m.kind // "?"), title: ($m.title // ""), records: $r, bytes: $b,
+            | {id: $id, kind: (if $lk.locked then "" else $m.kind // "?" end), title: (if $lk.locked then "" else $m.title // "" end),
+               locked: $lk.locked, tags: $lk.tags, records: $r, bytes: $b,
                updated: (if $u > 0 then ($u | todate) else "" end), dropped: ($c[$id].dropped // 0), evicted: ($c[$id].evicted // 0)}'
-    done | if [ "$2" -eq 1 ]; then jq -sc '.'; else jq -r '"\(.id) \(.kind) \(.title | @json) records \(.records) bytes \(.bytes) updated \(.updated) dropped \(.dropped) evicted \(.evicted)"'; fi
+    done | if [ "$2" -eq 1 ]; then jq -sc '.'; else jq -r '"\(.id) \(if .locked then '"$STREAM_LOCK_WORDS_JQ"' else "\(.kind) \(.title | @json)" end) records \(.records) bytes \(.bytes) updated \(.updated) dropped \(.dropped) evicted \(.evicted)"'; fi
 }

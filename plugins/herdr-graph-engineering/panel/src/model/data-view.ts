@@ -15,7 +15,7 @@ import {renderMarkdown} from './markdown-cells.js';
 import {pctlBodyRows, pctlLines} from './pctl-cells.js';
 import type {PctlWindow} from './pctl.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
-import {deletedLabel, hhmm, logLabel, markFor, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
+import {deletedLabel, hhmm, holderOf, logLabel, markFor, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';
 import {clockText, spansDay} from './stats.js';
 import type {LaneData} from '../source/stream-source.js';
@@ -52,12 +52,17 @@ export interface DataViewState {
 /** How long r reveals a protected stream. */
 export const REVEAL_MS = 5 * 60 * 1000;
 
-/** The class the stream shows with: its own (class.json); with none, protected when a data mark holds for it. */
+/**
+ * The class the stream shows with: its own (class.json); with none, protected when a data mark holds for
+ * it. A released class ends with its lane: it holds only while the lane that it names is the last one of
+ * the name, else the stream is protected.
+ */
 export function protectionOf(x: Shown): StreamHistory['protection'] {
   const own = x.stream.protection;
-  if (own?.cls === 'released' || own?.tags.length) return own;
+  if (own?.cls === 'released' && own.lane !== undefined && own.lane === holderOf(x.lane.marked)) return own;
+  if (own?.tags.length) return {cls: 'protected', tags: own.tags};
   const tags = markFor(x.lane.marked, x.stream.created);
-  return tags ? {cls: 'protected', tags} : own ?? null;
+  return tags || own ? {cls: 'protected', tags: tags ?? []} : null;
 }
 
 /** The stream is protected (protectionOf) and not revealed now: the pane shows only its lock line. */
@@ -516,7 +521,7 @@ export function freezeLanes(lanes: readonly LaneData[]): LaneData[] {
   const copyMap = <T,>(m: Map<string, T[]>): Map<string, T[]> => new Map([...m].map(([k, v]) => [k, v.map((x) => (typeof x === 'object' && x !== null ? {...x} : x))]));
   return lanes.map((l) => ({...l, streams: l.streams.map((h) => ({
     ...h, state: h.state ? {...h.state} : null, meta: h.meta ? {...h.meta} : null,
-    points: copyMap(h.points), summary: copyMap(h.summary), logs: [...h.logs], alerts: [...h.alerts],
+    points: copyMap(h.points), summary: copyMap(h.summary), logs: [...h.logs], alerts: [...h.alerts], pctl: [...h.pctl],
   }))}));
 }
 

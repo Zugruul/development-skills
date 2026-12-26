@@ -101,6 +101,27 @@ export const serverName = (s: Pick<Server, 'type' | 'id'>): string => line(`${s.
 export const serverProject = (s: Server): string => line(s.project);
 export const serverVersion = (s: Server): string => line(s.version);
 
+/** A host that is this computer or a private address (scripts/src/servers.sh local_host). */
+const LOCAL_HOST = /^(([^.]+\.)*localhost|0\.0\.0\.0|(127|10)(\.\d{1,3}){3}|(192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3}){2}|\[(::1?|(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:.]*)\])$/i;
+const HOST_PORT = /^http(s?):\/\/(\[[^\]]*\]|[^/:?#]+)(?::(\d+))?/i;
+
+export interface ServerPort {
+  readonly port: number;
+  readonly url: string;
+}
+/** The ports of a local server, each one time with its first link. A link of another host gives none; a server that is not local has none. */
+export function serverPorts(s: Server): ServerPort[] {
+  const out: ServerPort[] = [];
+  if (s.type !== 'local') return out;
+  for (const {url} of s.links) {
+    const [, tls, host, written] = HOST_PORT.exec(url) ?? [];
+    if (!host || !LOCAL_HOST.test(host)) continue;
+    const port = Number(written ?? (tls ? 443 : 80));
+    if (port >= 1 && port <= 65535 && !out.some((p) => p.port === port)) out.push({port, url});
+  }
+  return out;
+}
+
 const ROW_LEAD = 'V';
 /** The id of a server's row, and its identity: a local server by its repository, each other one by its project. */
 export const serverRowId = (s: Server): string => [`${ROW_LEAD}${s.type}`, s.id, s.type === 'local' ? s.repo : s.project].join(ID_SEP);

@@ -143,7 +143,7 @@ End with `NODE <node> RESULT: pass <last commit id> <pull request url>`, with `<
 bash "../../scripts/brief.sh" send --agent <agent name> [--pane <its pane>] --file <the file>
 ```
 
-Never prompt an agent to read its brief from a file, also not when the text is long or a send failed: the helper sends any length byte for byte (one `herdr agent prompt`; above 100000 bytes, chunks as one bracketed paste) and submits it once. Paths *inside* the text (inputs, the output path) are fine. Only an answer to a dialog that blocks an agent goes through `herdr:prompt`.
+Never prompt an agent to read its brief from a file, also not when the text is long or a send failed: the helper sends any length byte for byte, plus the gate policy section when a policy is set (one `herdr agent prompt`; above 100000 bytes, chunks as one bracketed paste) and submits it once. Paths *inside* the text (inputs, the output path) are fine. Only an answer to a dialog that blocks an agent goes through `herdr:prompt`.
 
 | It prints (exit) | Do |
 | --- | --- |
@@ -154,3 +154,5 @@ Never prompt an agent to read its brief from a file, also not when the text is l
 ## Follow-ups and retries
 
 A follow-up prompt to a running agent (a retry after a failed gate, a reviewer's findings, the user's answer to a question, scope the user added) is short and uses the same parts it needs: what changed or failed (the gate's last lines, the exact error, the findings file path), the numbered asks, and the gate command again when it matters. Do not resend the role body: the agent keeps its context. A follow-up that is a new piece of work (a retry, a finding, added scope, a run after `done`) starts with its new goal sentence and gives the agent that goal's new report path and the run id.
+
+**The gate policy.** With a set gate policy, `brief.sh send` adds the section `## Tests here and on GitHub` at the end of a follow-up to a lane's agent that can run tests, and the engine puts it into each brief. Do not write it yourself, and do not repeat the policy in other words (gate-policy.md, "The policy in the briefs").

@@ -18,6 +18,7 @@ A value is a preset or free text. `none` is the user's "no gates": an engine set
 | `hotfix` | no local gate; one self-review of the diff | no CI wait |
 | `fast` | focused test sections and shellcheck | CI ignored |
 | `strict` | the full suite and shellcheck | CI passed, and a code review passed |
+| `ci-browser` | the lint, the types and the unit tests of the changed parts; no browser tests on this computer | CI passed, browser tests included |
 | `ci-only` | no local gate | CI on GitHub is the gate |
 | `none` | no gate, no review: the engine skips the lane's gate nodes, review nodes and review post steps when they would start (`skipped by setting`, "gate-policy none"), and `merge.sh` counts those skips as passed | no CI wait |
 | `custom` | the text of `--text "..."` | the text of `--text "..."` |
@@ -105,16 +106,30 @@ The engine reads only a policy that was set, never a default. The existing setti
 | remote does not wait for CI (`hotfix`, `fast`) | `src/ci.sh` counts a failed or running check as skipped, named `(gate-policy)` | `ignore-ci` with any explicit value for the lane (`off` for a lane or repository waits for CI again) |
 | local is the full suite (`strict`) | `lane.sh new` takes the repository's `gate` without the question, as `ci-local` does; with no repository gate it asks as before | `ci-local` with any explicit value |
 | any policy | a finished lane is landable only when CI on its pull request's head counts as passed (`engine.sh` `ci_hold`, the same `src/ci.sh` verdict as `merge.sh`): a failed check keeps it working with `DO <lane> ci-failed`; a check that still runs, or a fresh head with workflows and no CI run yet, keeps it working with a `WAIT` line. A hotfix lane waits for no running CI, but a failed check holds it. A gate of `true` checks nothing locally, so CI is then the lane's only check (items 7, 17, 31) | `ignore-ci` on, or a remote part that does not wait for CI: the check counts as skipped |
-| everything else (no local gate, self-review, a code review, free text) | none: the orchestrator follows it | none |
+| CI must have passed (`ci-browser`) | `src/ci.sh`: no check at all, only skipped checks, checks that were not read, or a job that GitHub never started over billing also hold the lane; a hotfix lane waits for a running CI too. `lane.sh new` prints one `WARNING: CI IGNORED` line when `ignore-ci` is on for the lane: then nothing checks the browser tests before the merge | `ignore-ci` with any explicit value: `on` ignores CI; `off` waits for CI, as the policy does |
+| everything else (no local gate, self-review, a code review, free text) | the section in each brief (below); the orchestrator follows it | none |
 
 `merge.sh` keeps all its other checks: required reviews, no conflict, every gate and code review passed on the head, versions. GitHub's own required checks still apply.
+
+## The policy in the briefs
+
+A set policy reaches each agent by itself, at any scope. Nothing depends on the memory of the orchestrator.
+
+- **Each brief.** The engine adds the section `## Tests here and on GitHub` to the brief of each agent that can run tests: an implementer, a reviewer, a browser check, a role of your own, and each retry. The section has the local part ("Here") and the remote part ("On GitHub"), and it wins over other texts of the brief about tests. Free text goes in word for word. Roles that run no tests get nothing: `monitor`, `poster`, `fetcher`, `task-reporter` and the `ui-` roles.
+- **Each follow-up.** `brief.sh send` puts the same section at the end of a text to such an agent, when the text has none. Your file stays as it is. An answer that you type into a dialog gets no section.
+- **No set policy**: no brief gets one word more.
+- **A change** counts for the next brief or follow-up. It is not sent to agents that work now. The command prints one `NOTE` line with the open lanes that have an agent at work without the new policy. To tell such an agent now, send it a follow-up with `brief.sh send --steer`.
+- **The browser check of the graph** (an agent looks at a running app) is not a test suite. It stays as it is, also with `ci-browser`.
+
+**A gate command against the policy.** `lane.sh new` and `lane.sh set --key gate` print one line `WARNING: GATE AGAINST POLICY` when the policy says that browser tests do not run on this computer, and the command names a browser test runner or an e2e run. The policy says it with the preset `ci-browser`, or with a free text such as "browser tests only on GitHub". This is a guess from the words: it never refuses and never changes the command. A command that hides the runner (`npm test`) gives no warning.
 
 ## What the orchestrator does with it
 
 1. At lane start, read the lane's row (`session.sh setting gate-policy status --repo R`, and the lane's own row once it exists).
 2. **local**: propose the gate command from it in the lane question (the focused sections, or the full suite; shellcheck, when named, is part of that command). Write the command into the implementer's brief as the rule for tests before it pushes and reports done. For `solo` and `fast` with no set policy, propose the focused tests of the changed parts and the lint of the changed files. With no local gate (`hotfix`, `ci-only`), prefer a pattern without a gate node (`hotfix`), or propose the smallest command the user approves.
 3. **remote**: for `strict` and the default of `pair`, `preview`, `atomic` and `improve`, pick a pattern with a code review node. For `ci-only`, the lane is landable only when CI on GitHub passed: keep `ignore-ci` off for it.
-4. Free text: follow it as written; when it is not clear for this lane, ask the user once.
+4. `ci-browser`: propose the lint, the types and the unit tests of the changed parts, never a browser test runner. Look in the package scripts for a hidden one.
+5. Free text: follow it as written; when it is not clear for this lane, ask the user once.
 
 ## One skill, not two
 

@@ -24,6 +24,10 @@
 # waits for the box for HERDR_GRAPH_AGY_READY seconds (20), then ends NOT SENT.
 # Every send that is SENT or QUEUED records the round in <state>/herdr-graph/followups/<agent>.json:
 # for a node that is not running, its end is one orchestrator event (engine.sh followup_results).
+# A set gate policy reaches a follow-up too (src/gatepolicy.sh): a text to a lane's agent that can run
+# tests gets the section "## Tests here and on GitHub" at its end when it has none. The file stays as it
+# is, and with no set policy the agent gets the file byte for byte. The section that an agent got last
+# is <state>/herdr-graph/gatepolicy/<agent>.md (session.sh setting gate-policy reads it).
 # Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
 # 5 unconfirmed or partial (never send it again before reading the screen), 6 not in that pane.
 set -uo pipefail
@@ -93,6 +97,25 @@ if [ "$kind" = agy ]; then
 fi
 [ "$status" != working ] || [ "$steer" -eq 1 ] || die "NOT SENT: $agent is working; wait for it, or add --steer if the user wants to steer it now" 4
 
+# gp_in FUNCTION ARGS...: a function of src/gatepolicy.sh, in a subshell: the globals of common.sh stay there
+gp_in() {
+    # shellcheck source=/dev/null
+    ( . "$HERE/src/common.sh" && . "$HERE/src/afk.sh" && "$@" ) 2>/dev/null
+}
+# body: what is sent, the file, or the file and the section. A text that starts with / is a client's command
+body="$file" policy=""
+case "$text" in
+    /*) ;;
+    *) grep -qx '## Tests here and on GitHub' "$file" || policy="$(gp_in gp_agent_brief "$agent")" ;;
+esac
+if [ -n "$policy" ]; then
+    body="$(mktemp)" || die "NOT SENT: no temporary file for the text" 1
+    trap 'ot_end brief-send; rm -f "${body:?}"' EXIT
+    text="${text%$'\n'}"$'\n'"$policy"$'\n'
+    printf '%s' "$text" >"$body"
+    bytes="$(($(wc -c <"$body")))"
+fi
+
 unconfirmed() { # why
     # agy took it into its queue: Herdr shows no state change for that
     if [ "$kind" = agy ]; then screen "$agent" visible 40; ! agy_queue "$SCREEN_TEXT" || queued_or_sent "agent prompt"; fi
@@ -109,6 +132,7 @@ followup_record() {
     local fd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"
     mkdir -p "$fd" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --arg q "$seq" --arg s "$sum" --argjson t "$(date +%s)" \
         '{agent: $a, at: $t, file: $f, seq: $q, sum: $s}' >"$fd/$agent.json" 2>/dev/null
+    gp_in gp_known_write "$agent" <"$body"
 }
 # a session need linked to the lane of this agent (session.sh add --list needs --lane L --repo R)
 # now waits for that lane: it leaves NEEDS YOU while the lane works (src/view.sh WAITING_NEEDS_JQ).
@@ -169,8 +193,8 @@ if [ "$(printf '%s' "$text" | wc -c)" -le "$MAX" ]; then
 fi
 
 # jq cuts on characters; bytes it would change (not UTF-8) must be found before anything is sent
-jq -Rsj . "$file" | cmp -s - "$file" || die "NOT SENT: $file is not valid UTF-8" 1
-length="$(jq -Rs length "$file")"
+jq -Rsj . "$body" | cmp -s - "$body" || die "NOT SENT: $file is not valid UTF-8" 1
+length="$(jq -Rs length "$body")"
 partial() {
     hx pane send-text "$pane" $'\033[201~' >/dev/null 2>&1
     die "PARTIAL: herdr failed while sending: $(err_text). Nothing was submitted, but the input box of $agent may hold part of the text: read the screen and clear it before sending again." 5
@@ -180,7 +204,7 @@ herdr_call pane send-text "$pane" $'\033[200~'
 [ "$HC_RC" -eq 0 ] || partial
 at=0 chunks=0
 while [ "$at" -lt "$length" ]; do
-    part="$(jq -Rsj --argjson a "$at" --argjson n "$CHUNK" '.[$a:$a + $n]' "$file"; printf x)"
+    part="$(jq -Rsj --argjson a "$at" --argjson n "$CHUNK" '.[$a:$a + $n]' "$body"; printf x)"
     herdr_call pane send-text "$pane" "${part%x}"
     [ "$HC_RC" -eq 0 ] || partial
     at=$((at + CHUNK)) chunks=$((chunks + 1))

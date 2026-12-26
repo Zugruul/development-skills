@@ -323,6 +323,8 @@ def next:
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
     | if (.start // null) != null then "queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error) (lane.sh set --lane \($l.lane) --key after --value now tries again)" else "; the engine starts it (the user starts it now: lane.sh set --lane \($l.lane) --key after --value now)" end)
       elif .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
+      # a start that is late (src/state.sh start_late_text): the reason of the engine, with the command
+      elif (.question | startswith("The start of this lane did not end in ")) then "\(.question | one | sub("^.* Run: "; "run: "))"
       elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
       elif ($run | length) > 0 then
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"

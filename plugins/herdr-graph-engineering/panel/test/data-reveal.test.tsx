@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
-import {historyFrom, type StreamHistory} from '../src/model/stream-history.js';
+import {historyFrom, markFor, type LaneMark, type StreamHistory} from '../src/model/stream-history.js';
 import {DATA_KEYS, REVEAL_MS} from '../src/model/data-view.js';
 import {dataTabLines} from '../src/model/data-tab.js';
 import {laneKey} from '../src/model/derive.js';
@@ -33,10 +33,13 @@ class FakeFeed implements DataFeed {
   setOrder(): void {}
 }
 
-const withClass = (h: StreamHistory, cls: 'protected' | 'released' | null): StreamHistory => (cls ? {...h, protection: {cls, tags: ['baa']}} : h);
+/** The lane that made the streams: its creation time, which a released class names. */
+const MADE = '2026-12-04T10:00:00Z';
+const marks = (tags: readonly string[] | null): LaneMark => ({lanes: [{rank: 2, created: MADE, tags}]});
+const withClass = (h: StreamHistory, cls: 'protected' | 'released' | null): StreamHistory => (cls ? {...h, protection: {cls, tags: ['baa'], lane: MADE}} : h);
 const logOf = (id: string, msg: string, cls: 'protected' | 'released' | null): StreamHistory =>
   withClass(historyFrom(id, {kind: 'log', title: `${id} log`, created: T0}, null, [{t: 'log', ts: T0, level: 'info', msg}]), cls);
-const lane = (name: string, streams: readonly StreamHistory[]): LaneData => ({lane: name, closed: false, gone: false, streams, dropped: 0, updated: T0});
+const lane = (name: string, streams: readonly StreamHistory[]): LaneData => ({lane: name, closed: false, gone: false, streams, dropped: 0, updated: T0, marked: marks(null)});
 
 function app(snap: DataSnapshot, onReveal?: (r: Reveal | null) => void) {
   return render(<DataApp repo="/r/a/.git" feedFor={() => new FakeFeed(snap)} select={null} initialLane="mon"
@@ -146,7 +149,7 @@ function stoppedPush(data: object | null, file = 'view-panel.json'): {common: st
   const dir = join(graph, 'streams', 'lanes', 'mon', 's', 'owners');
   mkdirSync(dir, {recursive: true});
   const view = (d: object | null): void => {
-    writeFileSync(join(graph, `${file}.tmp`), JSON.stringify([{view_version: 1, lane: 'other', data: null}, {view_version: 1, lane: 'mon', data: d}]));
+    writeFileSync(join(graph, `${file}.tmp`), JSON.stringify([{view_version: 1, lane: 'other', data: null}, {view_version: 1, lane: 'mon', section: 'monitoring', created: MADE, data: d}]));
     renameSync(join(graph, `${file}.tmp`), join(graph, file));
   };
   view(data);
@@ -209,7 +212,7 @@ test('data lock: a class that cannot be read locks the stream, also when the vie
 test('data lock: a released stream of a marked lane stays open, and locks when its class goes', async () => {
   const {common, dir} = stoppedPush({tags: ['baa']});
   try {
-    writeFileSync(join(dir, 'class.json'), JSON.stringify({class: 'released', tags: ['baa']}));
+    writeFileSync(join(dir, 'class.json'), JSON.stringify({class: 'released', tags: ['baa'], lane: MADE}));
     assert.match(await frameOf(common), /owner \[email\] paged/);
     rmSync(join(dir, 'class.json'));
     assert.doesNotMatch(await frameOf(common), /owner \[email\] paged/);
@@ -222,16 +225,16 @@ test('data lock: a mark that comes while the pane is open locks the stream; a la
   const {common, view} = stoppedPush(null);
   const feed = new RepoStreams(common, {watch: false, pollMs: 30, gapMs: 10});
   feed.start();
-  const marked = () => feed.current().lanes[0]?.marked;
+  const marked = () => markFor(feed.current().lanes[0]?.marked, T0);
   try {
     await sleep(100);
-    assert.equal(marked() ?? null, null);
+    assert.equal(marked(), null);
     view({tags: ['phi']});
     await sleep(200);
-    assert.deepEqual(marked()?.tags, ['phi']);
+    assert.deepEqual(marked(), ['phi']);
     writeFileSync(join(common, 'herdr-graph', 'view-panel.json'), '[]');
     await sleep(200);
-    assert.deepEqual(marked()?.tags, ['phi'], 'a view without the lane says nothing of its mark');
+    assert.deepEqual(marked(), ['phi'], 'a view without the lane says nothing of its mark');
   } finally {
     feed.stop();
     rmSync(common, {recursive: true, force: true});
@@ -244,7 +247,7 @@ test('data lock: the data tab of a monitor has the mark of its lane too', async 
   try {
     s.want({lane: 'mon', root: common, lane_file: join(common, 'herdr-graph', 'mon.yaml')} as never);
     await sleep(200);
-    assert.deepEqual(s.current()?.data.marked?.tags, ['baa']);
+    assert.deepEqual(markFor(s.current()?.data.marked, T0), ['baa']);
   } finally {
     s.want(null);
     rmSync(common, {recursive: true, force: true});
@@ -278,7 +281,7 @@ const markedLane = (): LaneData => ({...lane('mon', [
   historyFrom('owners', {kind: 'log', title: 'Secret owners', created: T0}, null, [{t: 'log', ts: T0, level: 'info', msg: 'owner paged'}]),
   historyFrom('load', {kind: 'line', title: 'Secret load', unit: 'zlotys', created: T0 + 1, style: {unit_pos: 'title'}}, null, [{t: 'pt', ts: T0, s: 'secret-series', y: 4242}]),
   historyFrom('low', {kind: 'bar', title: 'Secret low', unit: 'zlotys', created: T0 + 2, style: {title_pos: 'bottom', unit_pos: 'title'}}, {t: 'bar', ts: T0, cats: {hidden: 3}}, []),
-]), marked: {tags: ['baa']}});
+]), marked: marks(['baa'])});
 const TEXT = /Secret|zlotys|secret-series|4242|hidden|owner paged|see all/;
 
 test('data lock: a locked card shows only the lock line: no title, no unit (grid and zoom)', async () => {
@@ -389,7 +392,7 @@ test('data lock: a mark or a class that comes in pause locks at once; the data s
       await sleep(50);
       assert.match(strip(r.lastFrame()), /before the pause/);
       const next = lane('mon', [logOf('owners', 'after the pause', how === 'class' ? 'protected' : null), logOf('plain', 'plain later', null)]);
-      lanes = [how === 'mark' ? {...next, marked: {tags: ['baa']}} : next];
+      lanes = [how === 'mark' ? {...next, marked: marks(['baa'])} : next];
       tell();
       await sleep(50);
       let f = strip(r.lastFrame());

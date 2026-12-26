@@ -54,6 +54,25 @@ check_eq "the lock is free: it writes the view" "3" "$(jq length "$L_DIR/view.js
 rm -f "${L_DIR:?}/.tick-again" "${L_DIR:?}/.tick-again-all"
 jidle
 
+# such a view frees the lock while the flag of the start that ran is there, and before that request is a
+# waiter: it hands on what was asked, a tick of that lane, never a full tick. jasked LANE...: each lane asks
+# while the lock is held, then the view takes the lock and frees it. Prints the runs after it: scope and lane
+jasked() {
+    local l lp
+    mkdir "$L_DIR/.tick"; sleep 60 & lp=$!; printf '%s\n' "$lp" >"$L_DIR/.tick/pid"
+    for l in "$@"; do HERDR_GRAPH_CAP=1 ls_ engine tick --repo "$L_REPO" --lane "$l" --no-gh >/dev/null 2>&1; done
+    rm -f "${L_DIR:?}/ticktime.jsonl"
+    rm -rf "${L_DIR:?}/.tick"; kill "$lp"; wait "$lp" 2>/dev/null
+    HERDR_GRAPH_CAP=1 ls_ engine view --repo "$L_REPO" --wait >/dev/null 2>&1
+    jidle
+    jq -rs '[.[] | .scope + " " + (.lane // "-")] | join(",")' "$L_DIR/ticktime.jsonl" 2>/dev/null
+}
+g="$(for l in g1 g2 g3; do [ "$(ll "$l" '.nodes.impl.status // ""')" != running ] || echo "$l"; done)"
+check_eq "the view hands on the request of one lane as a tick of that lane" "lane $g" "$(jasked "$g")"
+check_eq "the same lane asks twice: one tick of that lane" "lane $g" "$(jasked "$g" "$g")"
+check_eq "two lanes ask: one full tick runs both, no request is lost" "full -" "$(jasked g1 g2)"
+unset -f jasked
+
 # an agent in the list whose brief is on its way is one agent, not an agent and a start
 rm -f "${L_DIR:?}"/g[1-3].yaml
 jlane k1; jlane k2; jst '{"prompt_delay": "hold"}'

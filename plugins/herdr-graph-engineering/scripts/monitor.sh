@@ -65,8 +65,10 @@
 #       feeder's read, as declared), only numbers and the entry's labels pass (else PROTECTED TEXT, exit 6),
 #       and the stream is released; else every text goes through the placeholders and the stream is
 #       protected. Its class is in the stream's class.json.
-#   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted
-#   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50)
+#   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted;
+#       a locked stream has "protected (<tags>)" in place of its kind and title (--json: locked, tags)
+#   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50);
+#       a locked stream is refused (exit 6), with the words of the data pane and none of its text
 #   monitor.sh streams --monitor M --drop S          delete stream S (the monitor's own data)
 #   monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user
 #                            --confidence low|medium|high --undo U
@@ -1124,8 +1126,10 @@ do_close() {
 
 # monitor.sh streams: the lane's data streams, from the files
 do_streams() {
-    local ld sd rc why n
-    mon_file
+    local ld sd rc why n lk txt
+    mf="$(lane_path "$mon")"
+    # a lane file that cannot be read names no pattern: its streams are still listed, all locked
+    if [ -n "$sdrop" ] || [ -z "$mf" ] || yq -e 'has("lane")' "$mf" >/dev/null 2>&1; then mon_file; fi
     ld="$(stream_root "$dir")/lanes/$mon"
     if [ -n "$sdrop" ]; then
         stream_id_ok "$sdrop" || die "REFUSED: stream id '$sdrop' must match $STREAM_ID_RE" 6
@@ -1149,15 +1153,20 @@ do_streams() {
         sd="$ld/s/$sshow"
         [ -d "$sd" ] || die "NO STREAM: $sshow in lane $mon" 6
         case "$stail" in '' | *[!0-9]*) die "--tail must be a number of records" 2 ;; esac
+        # the text first, then the lock: a push writes the lock before its text
         n="$(cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
-        printf '== meta ==\n%s\n== state ==\n%s\n== records (last %s of %s) ==\n' \
+        txt="$(printf '== meta ==\n%s\n== state ==\n%s\n== records (last %s of %s) ==\n' \
             "$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)" "$(head -c "$STREAM_LINE_MAX" "$sd/state.json" 2>/dev/null)" \
             "$(( stail < n ? stail : n ))" "$n"
-        cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | tail -n "$stail"
+            cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | tail -n "$stail")"
+        lk="$(stream_lock_of "$sd" "$(stream_name_lanes "$dir" "$mon")")"
+        [ "$(jq -r .locked <<<"$lk")" = false ] ||
+            die "REFUSED: stream $sshow of lane $mon: $(jq -r "$STREAM_LOCK_WORDS_JQ" <<<"$lk") · r reveals it for 5 minutes (in the data pane); its text is not printed here" 6
+        printf '%s\n' "$txt"
         return 0
     fi
     if [ ! -d "$ld" ]; then [ "$sjson" -eq 1 ] && printf '[]\n'; return 0; fi
-    stream_show_list "$ld" "$sjson"
+    stream_show_list "$ld" "$sjson" "$(stream_name_lanes "$dir" "$mon")"
 }
 
 case "$cmd" in

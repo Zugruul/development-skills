@@ -1,6 +1,6 @@
 // The keys and the clicks of a server of the SERVERS section: Enter or Tab opens its detail; in the detail
 // the arrows step its links and its items, Space ticks, o opens, y copies; x deletes the server in two steps.
-// In the list, Space, o and y keep their present use. Data module (panel/module-kinds.txt).
+// In the list, o opens the first link; Space and y keep their present use. Data module (panel/module-kinds.txt).
 
 import type {Row} from '../model/row-model.js';
 import {keepStop} from '../model/scroll.js';
@@ -61,6 +61,7 @@ export function serverUpdate(state: PanelState, intent: Intent, row: ServerRow, 
   }
   if (intent.type === 'close') return serverDelete(state, row);
   if (state.mode !== 'detail') {
+    if (intent.type === 'openPr') return linkAct(state, row, 0, 'open');
     return intent.type === 'activate' || intent.type === 'tab' ? [{...state, mode: 'detail', message: ''}, null] : null;
   }
   const at = serverCursor(state, row);

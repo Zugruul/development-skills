@@ -58,8 +58,8 @@ export interface StreamHistory {
   skipped: number;
   /** Set when data the pane had read was deleted on disk (eviction, age, a drop). */
   deleted: 'deleted' | null;
-  /** The data rules class (class.json of a marked lane's stream, references/data-rules.md): null when none. */
-  protection?: {readonly cls: 'protected' | 'released'; readonly tags: readonly string[]} | null;
+  /** The data rules class (class.json of a marked lane's stream, references/data-rules.md): null when none. lane: the creation time of the lane that wrote it. */
+  protection?: {readonly cls: 'protected' | 'released'; readonly tags: readonly string[]; readonly lane?: string} | null;
   /** The stream folder is gone (monitor.sh streams --drop, the engine): its history stays, labelled. */
   gone: boolean;
   /** The newest record time (epoch ms). */
@@ -105,30 +105,46 @@ const kindOk = (k: unknown): k is StreamKind => typeof k === 'string' && (KINDS 
 export const tagsOf = (v: unknown): string[] =>
   (Array.isArray(v) ? v : []).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8);
 
-/**
- * The data mark for the streams of a lane name (source/lane-marks.ts). tags: the lane's own mark, null
- * for none ([]: a mark whose tags are not known). older: the marks of other lanes of that name, for the
- * streams made before the open lane was created (before: epoch ms; null: not known, so every stream).
- */
-export interface LaneMark {
+/** One lane of a name: open (rank 2), closed (1) or cleared (0). tags: its data mark, null for none ([]: a mark whose tags are not known). */
+export interface LaneOfName {
+  readonly rank: 0 | 1 | 2;
+  /** Its creation time as its file has it; null: not known. */
+  readonly created: string | null;
   readonly tags: readonly string[] | null;
-  readonly older?: {readonly before: number | null; readonly tags: readonly string[]};
 }
+/** Every lane of a name (source/lane-marks.ts). The scripts hold the same rule (scripts/src/stream.sh, STREAM_LOCK_JQ); one table of cases runs against both (tests/fixtures/stream-lock.json). */
+export interface LaneMark { readonly lanes: readonly LaneOfName[] }
 
-/** The tags of the mark that holds for a stream made at `created`; null: no mark. */
+/**
+ * The tags of the mark that holds for a stream made at `created`; null: no mark. It is the mark of the open
+ * lane, and of the lane the stream was made in: the last one of the name made before it. When that lane is
+ * not known, every mark of the name counts; with no lane of the name at all, the stream is not known to be free.
+ */
 export function markFor(m: LaneMark | null | undefined, created: number | null): readonly string[] | null {
   if (!m) return null;
-  const old = m.older && (created === null || m.older.before === null || created < m.older.before) ? m.older.tags : null;
-  return m.tags || old ? [...new Set([...(m.tags ?? []), ...(old ?? [])])] : null;
+  if (!m.lanes.length) return [];
+  const lanes = m.lanes.map((l) => ({...l, at: timeOf(l.created)}));
+  const from = created === null ? null : lanes.filter((l) => l.at !== null && l.at <= created)
+    .reduce<(typeof lanes)[number] | null>((a, b) => (a && ((a.at ?? 0) > (b.at ?? 0) || (a.at === b.at && a.rank >= b.rank)) ? a : b), null);
+  const marks = lanes.filter((l) => l.tags && (l.rank === 2 || !from || l.at === from.at || (l.at === null && l.rank >= from.rank)));
+  return marks.length ? [...new Set(marks.flatMap((l) => l.tags ?? []))].sort() : null;
+}
+
+/** The creation time of the last lane of the name, the one whose releases hold; null: not known. */
+export function holderOf(m: LaneMark | null | undefined): string | null {
+  const top = Math.max(...(m?.lanes ?? []).map((l) => l.rank));
+  const last = (m?.lanes ?? []).filter((l) => l.rank === top).map((l) => ({id: l.created, at: timeOf(l.created)}));
+  if (last.some((l) => l.at === null)) return null;
+  return last.reduce<(typeof last)[number] | null>((a, b) => (a && (a.at ?? 0) >= (b.at ?? 0) ? a : b), null)?.id ?? null;
 }
 
 /**
- * The data rules class of the stream (class.json), with the lane's tags. Null: there is no file, so no
- * class. Only a marked lane's stream has the file: a content that is no class (an empty object for a file
- * that could not be read) is protected.
+ * The data rules class of the stream (class.json), with the lane's tags and the lane that wrote it. Null:
+ * there is no file, so no class. Only a marked lane's push makes the file: a content that is no class (an
+ * empty object for a file that could not be read) is protected.
  */
 export function applyClass(h: StreamHistory, c: Record<string, unknown> | null): void {
-  const next = c ? {cls: c['class'] === 'released' ? 'released' : 'protected', tags: tagsOf(c['tags'])} as const : null;
+  const next = c ? {cls: c['class'] === 'released' ? 'released' : 'protected', tags: tagsOf(c['tags']), ...(typeof c['lane'] === 'string' ? {lane: c['lane']} : {})} as const : null;
   if (JSON.stringify(next) === JSON.stringify(h.protection ?? null)) return;
   h.protection = next;
   h.version++;

@@ -132,11 +132,22 @@ A lane that starts at once takes `--brief <file>` too, with `--pattern` or `--pa
 
 When the condition is true and the lane is not paused, the tick does these steps:
 
-1. It moves the lane from `queued` to its first state (`planning` or `working`), with a claim of its process (`.queue.claim`) in the same write. The history records the reason. The row leaves QUEUED in the view files at once, not at the end of the tick.
-2. It makes the lane's worktree. It runs `herdr worktree create` on the lane's branch, with `--base` and `--path` when given. When the branch already has a checkout, it runs `herdr worktree open`. The tick records the create around the call (`owned`), so a close releases it.
-3. It starts the first agent node of the lane. The prepared brief is the brief of that node.
+1. It starts a job for the worktree. It moves the lane from `queued` to its first state (`planning` or `working`), with the claim of that job (`.queue.claim`) in the same write. The history records the reason. The row leaves QUEUED in the view files at once, not at the end of the tick.
+2. The job makes the lane's worktree. The tick does not wait for the job, so a busy computer cannot stop it halfway, and the other lanes go on. It runs `herdr worktree create` on the lane's branch, with `--base` and `--path` when given. When the branch already has a checkout, it runs `herdr worktree open`. The job records the create around the call (`owned`), so a close releases it.
+3. When the job ends, the next tick starts the first agent node of the lane. The prepared brief is the brief of that node.
 
-Until the workspace is recorded, the claim refuses each other caller of `lane.sh own`, `lane.sh set --key workspace`, `lane.sh claim` and `engine.sh start` with `STARTS ALREADY` (exit 6), and records nothing. When the process of a start ends too early, the next tick goes on with that start. A node of a queued lane never starts by hand: set the condition to `now`.
+Until the workspace is recorded, the claim refuses each other caller of `lane.sh own`, `lane.sh set --key workspace`, `lane.sh claim` and `engine.sh start --node` with `STARTS ALREADY` (exit 6), and records nothing. A node of a queued lane never starts by hand: set the condition to `now`.
+
+When the job ends too early, the next tick goes on with that start. It takes the worktree and the workspace that this start made, and makes no second one. It never takes a workspace that the start did not make, also when that workspace has the lane's name. When such a workspace is open on the lane's checkout, the start fails and names it.
+
+The jobs share the limit of the agent starts (`HERDR_GRAPH_START_JOBS`, 3). A job that runs longer than 600 seconds (`HERDR_GRAPH_LANE_START_LIMIT`) is stopped, and another one goes on.
+
+When no node of the lane runs 3 minutes after the start (`HERDR_GRAPH_LANE_START_LATE`, 180 seconds):
+
+- The lane shows under NEEDS YOU, not as working, with the reason and one command.
+- The engine prints `DO <lane> start-late <node>: <why>; run: <command>`. The node is `-` while the worktree is made.
+- The command is `engine.sh start --lane L`. It stops what hangs, and goes on from what is there.
+- For the folder trust dialog of an agent, the command is `herdr agent focus <agent>`. Only you answer that dialog. The engine then sends the brief once.
 
 When the condition can never be true (the lane it waits for closed or ended without a merge, or no lane of that name exists 10 minutes after the queue time):
 

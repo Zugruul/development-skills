@@ -4,7 +4,7 @@
 import {fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import type {Row} from './row-model.js';
-import {itemMark, serverName, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
+import {itemMark, serverName, serverPorts, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
 import type {Server} from './types.js';
 
 export type ServerRow = Extract<Row, {kind: 'server'}>;
@@ -15,7 +15,7 @@ export const SERVER_DELETE = '[delete]';
 export const SERVER_CONFIRM = '[confirm deletion?]';
 export const ADD_ONE = 'add one: servers.sh add --type T --id I';
 /** The footer line of a narrow list with the cursor on a server. */
-export const SERVER_LIST_HINT = 'Enter shows the detail';
+export const SERVER_LIST_HINT = 'Enter shows the detail · o opens the first link';
 
 const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
 /** `left`, then `right` at the end of the row; the left part must fit before it. */
@@ -34,11 +34,25 @@ const countText = (row: {readonly done: number; readonly total: number}): string
 /** The columns of the [confirm deletion?] of a row that waits for it: at the right end. */
 export const serverConfirmCols = (w: number): {readonly from: number; readonly to: number} => ({from: Math.max(0, w - SERVER_CONFIRM.length), to: w});
 
-/** "› ● local - feat-search      2/5"; button: what a row that waits for its deletion shows in place of the count. */
+/** "  :4300 :4301 +2" in at most `room` columns, each port a link; nothing when not one port fits. */
+function portSegs(s: Server, room: number): Line {
+  const ports = serverPorts(s);
+  for (let n = ports.length; n > 0; n--) {
+    const line: Line = [...ports.slice(0, n).flatMap((p, i): Seg[] => [seg(i ? ' ' : '  '), {...seg(`:${p.port}`, 'blue'), open: p.url}]),
+      ...(n < ports.length ? [seg(` +${ports.length - n}`, 'grey')] : [])];
+    if (width(line) <= room) return line;
+  }
+  return [];
+}
+
+/** "› ● local - feat-search  :4300      2/5": the ports get the room that the whole name leaves; button: what a row that waits for its deletion shows in place of the count. */
 export function serverRowLine(row: ServerRow, selected: boolean, w: number, armed: boolean): {readonly line: Line; readonly button: string} {
   const right = armed ? SERVER_CONFIRM : row.state.state === 'ended' ? 'ended' : countText(row);
-  const name = fit(serverName(row.server), Math.max(1, w - 4 - (right ? right.length + 1 : 0)));
-  const left: Line = [seg(selected ? '› ' : '  '), seg(STATE_MARK[row.state.state], STATE_COLOR[row.state.state]), seg(' '), seg(name, selected ? 'fg' : 'grey')];
+  const room = Math.max(1, w - 4 - (right ? right.length + 1 : 0));
+  const full = serverName(row.server);
+  const name = fit(full, room);
+  const left: Line = [seg(selected ? '› ' : '  '), seg(STATE_MARK[row.state.state], STATE_COLOR[row.state.state]), seg(' '), seg(name, selected ? 'fg' : 'grey'),
+    ...(name === full ? portSegs(row.server, room - name.length) : [])];
   const tail: Line = armed || !right ? [] : [seg(right, row.total > 0 && row.done === row.total ? 'green' : 'grey')];
   return {line: ends(left, tail, armed ? w - right.length : w), button: armed ? right : ''};
 }

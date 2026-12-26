@@ -12,6 +12,7 @@
 # (claims_step), the slot by the next start (lock_reap), and the start goes on from its last finished step.
 # Settings: HERDR_GRAPH_START_JOBS (3) starts at one time; HERDR_GRAPH_START_LIMIT (300) seconds, after
 # which a tick stops a job; HERDR_GRAPH_START_JOB_WAIT (0) seconds a tick waits for the job (the test suite).
+# The job that makes a queued lane's worktree (src/lanestart.sh) uses the same slots, files and steps.
 
 # start_num VALUE DEFAULT: a whole number of at least 1, else the default
 start_num() { case "$1" in '' | *[!0-9]* | 0) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
@@ -84,10 +85,43 @@ start_tick() {
     (nohup nice -n 10 env -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --repo "$1" --lane "$2" --no-gh --wait </dev/null >/dev/null 2>&1 &)
 }
 
+# start_spawn OUT ARG...: engine.sh ARG... as a job with the slot START_SLOT, its lines in OUT; START_PID is it.
+# Detached, with none of the tick's open files: a caller that reads the tick's output waits for no start, and
+# the tick's watchdog (kill_tree) does not find it
+# shellcheck disable=SC2094  # the job gets the name of its own output file
+start_spawn() {
+    local o="$1" fd
+    shift
+    START_PID="$(
+        for fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $fd>&-"; done
+        HERDR_GRAPH_START_SLOT="$START_SLOT" HERDR_GRAPH_START_OUT="$o" nohup env -u HERDR_GRAPH_AGENT_LIST_MEMO -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_TICK_LIMITED \
+            bash "$HERE/engine.sh" "$@" </dev/null >"$o" 2>/dev/null &
+        echo "$!")"
+    lock_pid_write "$START_SLOT" "$START_PID"
+}
+# start_unspawn OUT: the job of start_spawn has no claim: it has done nothing yet, and ends
+start_unspawn() {
+    kill "$START_PID" 2>/dev/null
+    start_slot_free "$START_SLOT" "$START_PID"
+    rm -f "$1"
+}
+# start_await DIR LATE: the job may go; with HERDR_GRAPH_START_JOB_WAIT its lines are printed when it ends in
+# time (without brief-late when LATE is 1). 1: it still runs
+start_await() {
+    local d="$1" i=0 w="${HERDR_GRAPH_START_JOB_WAIT:-0}"
+    : >"$START_SLOT/go"
+    case "$w" in '' | *[!0-9]*) w=0 ;; esac
+    while [ "$i" -lt $((w * 10)) ] && [ ! -f "$d/start.out.$START_PID" ] && kill -0 "$START_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    [ -f "$d/start.out.$START_PID" ] || return 1
+    if [ "$2" -eq 1 ]; then grep -v '^DO [^ ]* brief-late ' "$d/start.out.$START_PID"; else cat "$d/start.out.$START_PID"; fi
+    rm -f "$d/start.out.$START_PID"
+    return 0
+}
+
 # start_launch REPO LANE NODE LANE-JSON [LATE]: the tick's part of a start. 0: a job runs (or, with
 # HERDR_GRAPH_START_JOB_WAIT, ran: its lines are printed, without brief-late when LATE is 1); 1: nothing started
 start_launch() {
-    local r="$1" n="$2" node="$3" lj="$4" d o pid out i=0 w role
+    local r="$1" n="$2" node="$3" lj="$4" d o out w role
     d="$(lane_dir "$r")"
     role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
     if ! jq -e 'any((.owned // [])[]; .status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")' >/dev/null 2>&1 <<<"$lj"; then
@@ -109,31 +143,15 @@ start_launch() {
     fi
     rm -f "$(start_wait_file "$r" "$n")"
     if ! o="$(mktemp "$d/.start-out.XXXXXX" 2>/dev/null)"; then lock_rmdir "$START_SLOT"; printf 'WAIT %s %s: no file for its start in %s; next: the next tick\n' "$n" "$node" "$d"; return 1; fi
-    # detached, with none of the tick's open files: a caller that reads the tick's output waits for no start
-    # shellcheck disable=SC2094  # the job writes its lines to the file and renames it by its name
-    pid="$(
-        for fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $fd>&-"; done
-        HERDR_GRAPH_START_SLOT="$START_SLOT" HERDR_GRAPH_START_OUT="$o" nohup env -u HERDR_GRAPH_AGENT_LIST_MEMO -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_TICK_LIMITED \
-            bash "$HERE/engine.sh" start-job --repo "$r" --lane "$n" --node "$node" </dev/null >"$o" 2>/dev/null &
-        echo "$!")"
-    lock_pid_write "$START_SLOT" "$pid"
-    if ! out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$pid" 2>&1)"; then
-        # another start has the node: this job has done nothing yet
-        kill "$pid" 2>/dev/null
-        start_slot_free "$START_SLOT" "$pid"
-        rm -f "$o"
+    start_spawn "$o" start-job --repo "$r" --lane "$n" --node "$node"
+    if ! out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$START_PID" 2>&1)"; then
+        # another start has the node
+        start_unspawn "$o"
         case "$out" in "NOT STARTED: "*) printf 'WAIT %s %s: %s\n' "$n" "$node" "${out#*: }"; return 1 ;; esac
         printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"
         return 0
     fi
-    : >"$START_SLOT/go"
-    w="${HERDR_GRAPH_START_JOB_WAIT:-0}"
-    case "$w" in '' | *[!0-9]*) w=0 ;; esac
-    while [ "$i" -lt $((w * 10)) ] && [ ! -f "$d/start.out.$pid" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
-    if [ -f "$d/start.out.$pid" ]; then
-        if [ "${5:-0}" -eq 1 ]; then grep -v '^DO [^ ]* brief-late ' "$d/start.out.$pid"; else cat "$d/start.out.$pid"; fi
-        rm -f "$d/start.out.$pid"
-    else printf 'DID %s start %s: it runs as a job (process %s)\n' "$n" "$node" "$pid"; fi
+    start_await "$d" "${5:-0}" || printf 'DID %s start %s: it runs as a job (process %s)\n' "$n" "$node" "$START_PID"
     return 0
 }
 
@@ -156,37 +174,51 @@ start_take() {
     return 0
 }
 
-# start_job REPO LANE NODE: the job (engine.sh start-job)
-start_job() {
-    local r="$1" n="$2" node="$3" d i=0 lj rc=0
-    START_JOB=1 START_SLOT="${HERDR_GRAPH_START_SLOT:-}" START_OUT="${HERDR_GRAPH_START_OUT:-}"
+# job_begin: the job of a tick takes its slot and its file (start_spawn), and waits until the tick gave it its
+# claim. The tick writes go once the claim names this process; one that died in between left the claim, or
+# none: the job reads it before it does anything
+job_begin() {
+    local i=0
+    START_SLOT="${HERDR_GRAPH_START_SLOT:-}" START_OUT="${HERDR_GRAPH_START_OUT:-}"
     unset HERDR_GRAPH_START_SLOT HERDR_GRAPH_START_OUT
-    [ -n "$START_SLOT" ] && [ -n "$START_OUT" ] || { echo "NOT STARTED: start-job is run by a tick only" >&2; return 2; }
+    [ -n "$START_SLOT" ] && [ -n "$START_OUT" ] || { echo "NOT STARTED: a start job is run by a tick only" >&2; return 2; }
     trap 'start_slot_free "$START_SLOT" "$$"' EXIT
-    # the tick writes go once the claim names this process; one that died in between left the claim, or
-    # none: start_node reads it
     while [ ! -e "$START_SLOT/go" ] && [ -d "$START_SLOT" ] && [ "$i" -lt 400 ]; do sleep 0.1; i=$((i + 1)); done
+    return 0
+}
+# job_end REPO LANE FILTER: the job is over: its lines are there for the next tick and its slot is free. FILTER
+# (jq, on the lane file): there is something new for a tick, which runs now. Else a start that only waits would
+# start the next job at once, without end: then only the view is written again (no lane step), once no tick
+# runs. --wait: two jobs that end together would else leave a full request, one for the other, and that tick
+# starts both again
+job_end() {
+    local r="$1" n="$2" d i=0
     d="$(lane_dir "$r")"
-    lj="$(read_json "$(lane_file "$r" "$n")" 2>/dev/null)" || lj="{}"
-    if start_node "$r" "$n" "$node"; then afk_post_decided "$r" "$n" "$node" "$lj"
-    else rc=1; brief_late "$r" "$n" "$node" "$(lane_file "$r" "$n")" || true; fi
     mv -f "$START_OUT" "$d/start.out.$$" 2>/dev/null
     start_slot_free "$START_SLOT" "$$"
     # a tick that waited for this job took its lines and builds the view itself
     case "${HERDR_GRAPH_START_JOB_WAIT:-0}" in '' | 0 | *[!0-9]*) ;; *)
-        i=0
         while [ -f "$d/start.out.$$" ] && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
-        [ -f "$d/start.out.$$" ] || { start_wake; return "$rc"; } ;;
+        [ -f "$d/start.out.$$" ] || { start_wake; return 0; } ;;
     esac
-    # a tick now only when there is something new for it: the node runs, or its start failed for good. One
-    # for each start that only waits would start the next job at once, without end: then only the view is
-    # written again (no lane step), once no tick runs. --wait: two jobs that end together would else leave a full
-    # request, one for the other, and that tick starts both again
-    if [ -n "$(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r --arg n "$node" '.nodes[$n] | select(.status == "running" or (.start_error // "") != "") | "y"')" ]; then start_tick "$r" "$n"
+    if read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -e --arg n "${node:-}" "$3" >/dev/null 2>&1; then start_tick "$r" "$n"
     else
         bash "$HERE/engine.sh" view --repo "$r" --wait >/dev/null 2>&1
     fi
     start_wake
+}
+
+# start_job REPO LANE NODE: the job of an agent start (engine.sh start-job)
+start_job() {
+    local r="$1" n="$2" node="$3" lj rc=0
+    START_JOB=1
+    job_begin || return 2
+    lj="$(read_json "$(lane_file "$r" "$n")" 2>/dev/null)" || lj="{}"
+    if start_node "$r" "$n" "$node"; then afk_post_decided "$r" "$n" "$node" "$lj"
+    else rc=1; brief_late "$r" "$n" "$node" "$(lane_file "$r" "$n")" || true; fi
+    # new for a tick: the node runs, or its start failed for good
+    # shellcheck disable=SC2016  # jq text
+    job_end "$r" "$n" '.nodes[$n] | .status == "running" or (.start_error // "") != ""'
     return "$rc"
 }
 
@@ -278,6 +310,10 @@ start_hold() {
             held="$held$pid"$'\x1f'"$id"$'\n'
         done < <(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r '(.nodes // {}) | to_entries[] | select(.value.status == "starting") | [.key, (.value.claim.pid // 0 | tostring), (.value.claim.ident // "")] | join("\u001f")')
     done
+    # the job that makes the lane's worktree (src/lanestart.sh): what it made is recorded before it stops
+    IFS=$'\x1f' read -r pid id < <(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r '.queue.claim // empty | [(.pid // 0 | tostring), (.ident // "")] | join("\u001f")')
+    if [ -n "${pid:-}" ] && [ "$pid" != "$$" ] && pid_is "$pid" "$id" &&
+        lane_sh set --repo "$r" --lane "$n" --key queue_claim --value "$$" --take-from "$pid" >/dev/null 2>&1; then held="$held$pid"$'\x1f'"$id"$'\n'; fi
     [ -n "$held" ] || return 0
     # nothing of them runs after this: what they left creating is settled at once (engine.sh close)
     # shellcheck disable=SC2034  # read by close_lane

@@ -212,7 +212,7 @@ This works the same with Claude Code, Codex and OpenCode as the orchestrator: it
 
 ## Servers
 
-The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, an ephemeral environment of a pull request, or a shared one. A lane agent registers the servers that it starts. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
+The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, or an environment such as production, preview or staging. A lane agent registers the servers that it starts. When it forgets one and its report names the address (`http://localhost:4300`), `report.sh` adds the server if it answers, and says it in one line. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
 
 ```bash
 bash scripts/servers.sh add --type ephemeral --id pr-1234 --project shop --version a1b2c3 --link app=https://pr-1234.example.test --link logs=https://logs.example.test/pr-1234
@@ -221,7 +221,21 @@ bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Payment" 
 bash scripts/servers.sh list
 ```
 
+The type is the name of the environment:
+
+| Type | Use it for | Example link |
+| --- | --- | --- |
+| `local` | A server on this computer | `http://localhost:4300` |
+| `production` | The environment with that name | `https://shop.example.test` |
+| `preview` | The environment with that name | `https://preview.example.test` |
+| `staging` | The environment with that name | `https://staging.example.test` |
+| `development` | The environment with that name | `https://dev.example.test` |
+| `ephemeral` | Only an environment that is made for a short time and then goes away, such as one of a pull request | `https://pr-1234.example.test` |
+
+`servers.sh add` refuses `ephemeral` when each link is on this computer or on a private address. It gives a warning when `local` has only links of another host. A server that is in the list keeps its type.
+
 - **The list** shows each server as `type - id` with its state (`●` up, `×` down, `?` unknown, `–` ended) and its test list as `2/5`.
+- **The ports**: a `local` server shows the ports of its links, for example `local - my-feature  :4300`. One press on a port opens its first link in the browser. In a narrow pane the last ports become `+2`, and the name stays whole. `o` opens the first link of the selected server. `servers.sh list` prints the ports too.
 - **The detail** shows its project, lane and version, its links and what to test. In a wide pane it is beside the list. In a narrow pane, Enter shows it on the whole pane, and Esc goes back.
 - **Keys in the detail**: `↑` `↓` select a link or a check, Space ticks a check, `o` opens a link, `y` copies it. A click on `[open]`, `[copy]` or a box does the same. `x` twice removes the server.
 - **A tick is for one version.** After a new version, an old tick shows "tested on the version before", and it is not counted.
@@ -323,7 +337,7 @@ Every setting is off by default unless the table says so.
 | `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
-| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-browser`, `ci-only`, `none`) or your text. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. |
 | `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
 | `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
 | `settings wait-guard` | On by default. A hook stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground. |
