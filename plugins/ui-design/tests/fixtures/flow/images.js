@@ -1,9 +1,10 @@
 // the images of a note: paste, attach, drop, look, remove, add later, keep, refuse, copy and send
 run(async () => {
   // Chrome's virtual time stands still while tasks run: work with files and the browser's store
-  // takes real time, so this waits with work, not with a timer
+  // takes real time, so this waits with work, not with a timer. Few long turns: many short ones make the
+  // virtual time run on
   const tick = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
-  const until = async (is, turns = 1500) => { for (let i = 0; i < turns; i++) { if (await is()) return true; for (let k = 0, x = 0; k < 2e6; k++) x += k % 7; await tick(); } return false; };
+  const until = async (is, turns = 300) => { for (let i = 0; i < turns; i++) { if (await is()) return true; for (let k = 0, x = 0; k < 2e7; k++) x += k % 7; await tick(); } return false; };
   const draw = (w, h, type = 'image/png') => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(4, 4, w / 2, h / 2);
     const [, d] = c.toDataURL(type).split(','), b = Uint8Array.from(atob(d), x => x.charCodeAt(0)); return b; };
   const file = (name, bytes, type = 'image/png') => new File([bytes], name, { type });
@@ -46,7 +47,7 @@ run(async () => {
   const all = LIMIT.all; LIMIT.all = 10; await no('too many MB', png, /too large together/); LIMIT.all = all;
 
   // a very large one is made smaller
-  attach([file('wide.png', draw(5000, 50))]); await until(() => thumbs() === 6);
+  attach([file('wide.png', draw(5000, 50))]); await until(() => thumbs() === 6 && q('#note-images li:last-child img').naturalWidth);
   ok('a very large image is made smaller', q('#note-images li:last-child img').naturalWidth === 2560, q('#note-images li:last-child img').naturalWidth);
 
   // look and remove, with the keyboard
@@ -106,7 +107,7 @@ run(async () => {
   ok('an image without words is a note', q('#notes-list').children.length === 3 && /1 image\b/.test(li(2).innerText), q('#notes-list').innerText);
 
   // copy: text only, and it says so
-  q('#copy').click(); await nap(200);
+  q('#copy').click(); await until(() => /copied|selected/.test(q('#status').textContent));
   ok('the copied text says that the images are not in it', (q('#out').textContent.match(/    - Images: \d, not in this text/g) || []).length === 3, q('#out').textContent);
   ok('and the page says it too', /without/.test(q('#status').textContent) && /5 images/.test(q('#status').textContent), q('#status').textContent);
 

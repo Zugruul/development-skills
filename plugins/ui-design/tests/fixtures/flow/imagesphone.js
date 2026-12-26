@@ -1,7 +1,7 @@
 // a note with images on a phone (the text is so large that the width is that of a phone)
 run(async () => {
   const tick = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
-  const until = async is => { for (let i = 0; i < 1500; i++) { if (await is()) return true; for (let k = 0, x = 0; k < 2e6; k++) x += k % 7; await tick(); } return false; };
+  const until = async is => { for (let i = 0; i < 1500; i++) { if (await is()) return true; for (let k = 0, x = 0; k < 2e7; k++) x += k % 7; await tick(); } return false; };
   document.documentElement.style.fontSize = '46px'; dispatchEvent(new Event('resize')); await nap(1500);
   ok('the page is the one for a phone', document.documentElement.classList.contains('tiny'));
   const c = document.createElement('canvas'); c.width = 300; c.height = 600; c.getContext('2d').fillRect(0, 0, 200, 300);
