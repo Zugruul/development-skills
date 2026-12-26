@@ -9,9 +9,10 @@ A **prepared terminal** is a pane directly below your chat where one step is rea
 | Use it | Do not use it |
 | --- | --- |
 | A password at a prompt (`sudo`) | All that you or an agent may do: run it in your own shell |
-| A secret that the user types into a program | A decision: ask it as a question |
+| A secret that the program of the step asks for itself: say so with `--plain` | A decision: ask it as a question |
 | A sign-in that continues in a terminal | A slash command of your client (`session.sh add --list needs --prompt`) |
 | A change that cannot be undone and needs the user's own YES | **An action that a check or the user refused. This is never a way around a refusal** |
+|  | A token, a secret or a key that must go into a file, or steps that belong together: a guided set-up (`setup.sh`). `add` refuses such a `--types` and says it |
 
 First look for a way without it: a tool that is already installed, an install in the user's own folder, a test double. One terminal holds one step, with only the part that needs the user.
 
@@ -45,10 +46,12 @@ bash "../../scripts/terminal.sh" add --title "Migrate the live database" --why "
 | Print | Meaning |
 | --- | --- |
 | `OPENED N below the chat` | The user is present. The pane is open and has the focus. With no room: `in a tab` |
-| `QUEUED N` | Another one is open first. This one opens by itself after it |
+| `QUEUED N` | Another one is open first, or a guided set-up. This one opens by itself after it |
 | `HELD N` | AFK is on, or no pane could open. It waits under NEEDS YOU, and `[focus]` opens it. AFK never starts one |
 
 The focus moves when the step is on the screen. A text that the user types for you at that moment starts nothing. The pane then says that text was typed there, and the user presses Enter once to go on.
+
+The pane has the look of the guided set-up: the title first, `▶` on the line of what the user does, one line under it that answers, `✓` and `!` with words, and the keys at the bottom.
 
 Say in one line in the chat what waits and why. Then **go on with other work, or end your turn**. The end wakes you with an event, so never wait in a loop, and open no question dialog for it.
 

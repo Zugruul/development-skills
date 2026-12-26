@@ -19,6 +19,8 @@
 #                                that runs, also on HOST. --on: one ssh name; DIR is then a folder there.
 #                                --confirm: only this exact word, typed key by key, starts it. --again: a command
 #                                that the user declined, on their own word only
+#                                --types names a token, a secret or a key: refused, because a guided set-up (setup.sh)
+#                                is the better way; --plain: the program of the step asks for it itself
 #   terminal.sh set --id N --does TEXT (--cmd C [--watch FILE]... | --script FILE) [--types TEXT] [--confirm WORD]
 #                                another step in place of the waiting or ended one, in the same pane
 #   terminal.sh restage --id N         the same step again after failed or lost; it waits for the user
