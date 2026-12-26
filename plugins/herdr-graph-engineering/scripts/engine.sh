@@ -4070,12 +4070,23 @@ start_node() {
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
         ost="$(agent_turn "$name" "$ost" "$agents")"
         case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
-                release_claim "its agent $name waits on the folder trust dialog in pane $mine"
-                # a standing answer covers the dialog: answered here, the brief goes on the next start
-                local sess_t trtext
+                local sess_t trtext dlg="$TRUST_DLG" trneed="" trold
                 sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
-                if [ "$ost" = blocked ] && [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$mine" "$trtext"; then return 0; fi
-                printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$mine"; return 0
+                # a standing answer covers the dialog: answered here, the brief goes on the next start
+                if [ "$ost" = blocked ] && [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$mine" "$trtext" "$kind"; then
+                    release_claim "its agent $name waits on $dlg in pane $mine"; return 0
+                fi
+                # another dialog (a permission prompt) is only the user's, and it gets an item of its own
+                if [ "$ost" = blocked ] && ! trust_screen "$name" "$kind"; then
+                    dlg="a dialog"
+                    trold="$(jq -r --arg n "$node" '.nodes[$n].trust.need // ""' <<<"$lj")"
+                    if [ -z "$trold" ] || [[ "$(jq -r --arg n "$node" '.nodes[$n].wait // ""' <<<"$lj")" != *"waits on $dlg in pane"* ]]; then
+                        trneed="$(trust_need "$n" "$node" "$name" "$mine" "$dlg")" || true
+                        [ -z "$trold" ] || [ -z "$trneed" ] || bash "$HERE/session.sh" del --session "$sess_t" --list needs --id "$trold" >/dev/null 2>&1 || true
+                    fi
+                fi
+                lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --pid "$me" --wait-reason "its agent $name waits on $dlg in pane $mine" ${trneed:+--trust "$name" --pane "$mine" --need "$trneed"} >/dev/null
+                printf 'WAIT %s %s waits on %s in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$dlg" "$mine"; return 0
             fi
             release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
         pane="$mine"
@@ -4117,24 +4128,23 @@ start_node() {
     [ -z "$args" ] || read -r -a aargs <<<"$args"
     until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
         if [[ "$err" == *agent_not_ready* ]]; then
-            # the agent started but waits on its client's folder trust dialog: it stays the lane's,
+            # the agent started but waits on its client's folder trust dialog, or on another dialog: it stays the lane's,
             # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
             # the pane; the next start sends the brief once the agent is past the dialog
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" ${profile:+--profile "$profile"} >/dev/null
             # a standing answer covers the dialog (every node kind): answered here, no NEEDS YOU item
             local sess_t trtext
             sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
-            if [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$pane" "$trtext"; then
+            if [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$pane" "$trtext" "$kind"; then
                 lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "the folder trust dialog of its agent $name was answered with a standing answer" --trust "$name" --pane "$pane" >/dev/null
                 return 0
             fi
             # the item's id is kept with the node (.trust.need): the start past the dialog removes it
-            local trneed
-            trneed="$(bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
-                --title "Trust the folder: $name" --lane "$n" --repo "$r" \
-                --text "Agent $name (lane $n, node $node) waits on its folder trust dialog in pane $pane. Answer the trust dialog in that pane; the engine sends the brief once the agent is past it." 2>/dev/null | awk '/^ADDED/ {print $3}')" || true
-            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on the folder trust dialog in pane $pane" --trust "$name" --pane "$pane" ${trneed:+--need "$trneed"} >/dev/null
-            printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$pane"
+            local trneed dlg="$TRUST_DLG"
+            trust_screen "$name" "$kind" || dlg="a dialog"
+            trneed="$(trust_need "$n" "$node" "$name" "$pane" "$dlg")" || true
+            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on $dlg in pane $pane" --trust "$name" --pane "$pane" ${trneed:+--need "$trneed"} >/dev/null
+            printf 'WAIT %s %s waits on %s in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$dlg" "$pane"
             return 0
         fi
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
@@ -5293,10 +5303,36 @@ names_repo() {
               if (substr(t, 1, 1) != "/" && length(t) > length(b) && substr(t, length(t) - length(b)) == "/" b) { print; exit }
           } }'
 }
-# trust_apply LANE NODE AGENT PANE TEXT: answers the folder trust dialog of AGENT in PANE with the
+# trust_screen AGENT KIND: 0 when AGENT's screen shows the folder trust dialog of its client KIND, with the
+# choice to trust selected: its question, and the last selected line is that choice. Any other dialog (a
+# permission prompt, "Yes" selected) is 1, also when an answered trust dialog or a text about one is above it.
+trust_screen() {
+    screen_of "$1" visible 40 | LC_ALL=C awk -v kind="$2" '
+        { l = tolower($0); all = all " " l
+          if (match(l, /^([ \t]|│|\|)*(❯|›|>)[ \t]+([0-9]+[.)][ \t]+)?/)) pick = substr(l, RLENGTH + 1) }
+        END {
+            gsub(/([ \t]|│|\|)+/, " ", all)
+            if (kind == "claude") ok = all ~ /quick safety check|do you trust the files in this folder|trust this folder\?/ && pick ~ /^yes, (i trust this folder|proceed)/
+            else if (kind == "codex") ok = all ~ /do you trust the contents of this directory|trust this folder\?/ && pick ~ /^(yes, continue|trust and continue)/
+            else if (kind == "agy") ok = all ~ /do you trust the contents of this project/ && pick ~ /^yes, i trust this folder/
+            exit !ok
+        }'
+}
+# trust_need LANE NODE AGENT PANE WHAT: one NEEDS YOU item for the dialog WHAT that AGENT waits on; prints its id
+trust_need() {
+    local title="Trust the folder: $3" text="Answer the trust dialog in that pane"
+    [ "$5" = "$TRUST_DLG" ] || { title="Answer the dialog: $3"; text="Only you answer it, in that pane"; }
+    bash "$HERE/session.sh" add --session "$sess_t" --list needs --title "$title" --lane "$1" --repo "$r" \
+        --text "Agent $3 (lane $1, node $2) waits on $5 in pane $4. $text; the engine sends the brief once the agent is past it." 2>/dev/null | awk '/^ADDED/ {print $3}'
+}
+TRUST_DLG="the folder trust dialog"
+
+# trust_apply LANE NODE AGENT PANE TEXT KIND: answers the folder trust dialog of AGENT in PANE with the
 # standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code, Codex and agy) and
 # records it; the next start sends the brief once the agent is past the dialog.
+# Only when the screen shows that dialog now: 1, and no key, for another or an unreadable screen.
 trust_apply() {
+    trust_screen "$3" "$6" || return 1
     hx pane send-keys "$4" enter >/dev/null 2>&1 || return 1
     bash "$HERE/decide.sh" add --by engine --session "$sess_t" --class startup-answer --lane "$1" --repo "$r" \
         --what "answered the folder trust dialog of $3 (node $2, pane $4)" --why "a standing answer covers it" --source "$5" \
