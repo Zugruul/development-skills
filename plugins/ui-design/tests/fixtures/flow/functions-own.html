@@ -1,0 +1,17 @@
+<div class="appbar"></div>
+<script>
+// the controls of a design as older pages write them: rows with no hook of the template, which
+// the design draws again after each press
+(() => {
+  const bar = document.currentScript.previousElementSibling, now = { skin: 'Paper', wide: 'Fit here', n: '4' };
+  const row = (name, k, values) => `<div class="ctl" role="group" aria-label="${name}"><b>${name}</b>${values.map(v => `<button type="button" class="ghost" data-k="${k}" aria-pressed="${now[k] === v}">${v}</button>`).join('')}</div>`;
+  const draw = () => { bar.innerHTML = row('Theme', 'skin', ['Paper', 'Ink', 'Stone']) + row('Desktop', 'wide', ['Fit here', '1143', '1714']) + row('Cards', 'n', ['0', '4', '60']) +
+    '<div class="ctl" role="group" aria-label="The bell rings"><b>The bell rings</b><button type="button" class="ghost" data-read="new">Once</button></div>'; };
+  window.own = { now, read: 0 };
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-k], [data-read]'); if (!b) return;
+    if (b.dataset.k) { now[b.dataset.k] = b.textContent; draw(); } else own.read++;
+  });
+  draw();
+})();
+</script>
