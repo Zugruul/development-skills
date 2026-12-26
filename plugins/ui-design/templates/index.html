@@ -18,7 +18,7 @@ ul{list-style:none;margin:0;padding:0}
 .top{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center;justify-content:space-between;margin-bottom:1.25rem}
 #q{font:inherit;color:inherit;background:var(--card);border:1px solid var(--edge);border-radius:.6rem;min-height:2.75rem;padding:.4rem .8rem;width:min(16rem,100%)}
 .wait{position:relative;background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1.4rem 1.5rem;margin-bottom:1rem}
-.wait h3{font-size:1.25rem;line-height:1.35;font-weight:600;margin:.2rem 0 1.1rem;text-wrap:pretty}
+.wait h2{color:inherit;font-size:1.25rem;line-height:1.35;font-weight:600;margin:.2rem 0 1.1rem;text-wrap:pretty}
 .meta{color:var(--muted);font-size:.875rem;margin:0}
 .wait .meta{margin-inline-end:2.5rem}
 .open{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1.75rem;border-radius:.6rem;background:var(--accent);color:var(--on);font-weight:600;text-decoration:none}
@@ -101,7 +101,7 @@ const lines = e => (e.answer ? e.answer.lines.map(l => l.text) : []);
 
 function waitCard(e) {
   return `<div class="wait"><p class="meta">${dots(esc(project(e)), e.round > 1 ? 'Round ' + e.round : '', time(e.started))}</p>`
-    + `<h3 id="h-${esc(e.id)}">${esc(question(e))}</h3><a class="open" data-f="open" href="${go(e)}" aria-describedby="h-${esc(e.id)}">Open</a>${menu(e)}</div>`;
+    + `<h2 id="h-${esc(e.id)}">${esc(question(e))}</h2><a class="open" data-f="open" href="${go(e)}" aria-describedby="h-${esc(e.id)}">Open</a>${menu(e)}</div>`;
 }
 function groupCard(g) {
   const last = g.rounds[0], said = lines(last).join(' ');

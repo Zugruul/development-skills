@@ -76,7 +76,7 @@ state() {
 # The options page (template v5) takes the box over; an older page shows it as it is.
 # Prints nothing for a card with no final answer, or one that waits again under the same id.
 answered_banner() {
-    local did="$1" f got base n m c cid best="" next=""
+    local did="$1" f got base n m c cid best="" next="" later=""
     [[ -f "$INBOX/$did.json" ]] && return 0
     if [[ -f "$ARCHIVE/answers/$did.json" ]]; then f="$ARCHIVE/answers/$did.json"; got=yes
     elif [[ -f "$OUTBOX/$did.json" ]]; then f="$OUTBOX/$did.json"; got=no
@@ -89,9 +89,15 @@ answered_banner() {
             [[ "$cid" == "$base-r$m" && "$m" =~ ^[0-9]+$ ]] || continue
             if (( 10#$m > 10#$n )) && { [[ -z "$best" ]] || (( 10#$m < 10#$best )); }; then best="$m"; next="$cid"; fi
         done
+        # no round waits, but a newer one was answered: the page must not promise a next round
+        for c in "$OUTBOX/$base"-r*.json "$ARCHIVE/answers/$base"-r*.json; do
+            m="${c##*-r}"; m="${m%.json}"
+            [[ -f "$c" && "${c##*/}" == "$base-r$m.json" && "$m" =~ ^[0-9]+$ ]] || continue
+            if (( 10#$m > 10#$n )); then later="$base-r$m"; n="$m"; fi
+        done
     fi
-    jq -r -L "$HERE" --arg got "$got" --arg next "$next" 'include "plain-answer";
-        "<div id=\"hub-answered\" role=\"status\" data-next=\"" + ($next | @html) + "\" style=\"margin: 0 0 12px; padding: 12px 16px; border: 1px solid #2e7d32; border-radius: 8px; background: #e8f5e9; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
+    jq -r -L "$HERE" --arg got "$got" --arg next "$next" --arg later "$later" 'include "plain-answer";
+        "<div id=\"hub-answered\" role=\"status\" data-next=\"" + ($next | @html) + "\" data-later=\"" + ($later | @html) + "\" style=\"margin: 0 0 12px; padding: 12px 16px; border: 1px solid #2e7d32; border-radius: 8px; background: #e8f5e9; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
         + "<p style=\"margin: 0 0 6px;\"><b>Answered.</b> "
         + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + "</p>"
         + "<ul style=\"margin: 0 0 6px; padding: 0 0 0 20px;\">" + (.selection | plain | map("<li"
