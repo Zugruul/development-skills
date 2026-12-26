@@ -26,6 +26,11 @@ def plain:
     elif ($l | test("^\\s+- Option \\S+ \\[.*?\\] \".*\": ")) then
       ($l | capture("^\\s+- Option (?<option>\\S+) \\[(?<path>.*?)\\] \"(?<quote>.*?)\": (?<note>.*)$")) as $c
       | . + [$c + {kind: "note", text: "Your note on \(if $c.quote == "" then ($c.path | path_kind) else "“" + $c.quote + "”" end): \($c.note)"}]
+    # the lines under a note say in which state it was made, and which one of equal parts it is
+    elif ($l | test("^    - (State|Element): ")) and .[-1].kind == "note" then
+      if ($l | startswith("    - State: ")) then .[-1].state = ($l | ltrimstr("    - State: "))
+      elif ($l | startswith("    - Element: test id ")) then .[-1].testid = ($l | ltrimstr("    - Element: test id "))
+      else . end
     elif ($l | test("^\\s+- Option \\S+ \\(.*\\): ")) then
       ($l | capture("^\\s+- Option (?<option>\\S+) \\((?<name>.*?)\\): (?<what>.*)$")) as $c
       | . + [{kind: "liked", text: "You like in \($c | opt_name): \($c.what)."}]

@@ -165,7 +165,7 @@ done
 check "template: a pseudo-locale (N13)" "qps" "$tpl"
 check "template: a text direction toggle (N14)" 'id="dir-toggle"' "$tpl"
 check "template: a color-vision view switch (N16)" 'id="cvd-protan"' "$tpl"
-check "template: light and dark screenshots in the View menu (N21)" "/shots/" "$tpl"
+check "template: light and dark screenshots under Theme (N21)" "/shots/" "$tpl"
 check "ui-options: per-option screenshots with the gate" "--shots" "$uo"
 
 # Phase 7: snapshots and registry (D12, D13, N22).

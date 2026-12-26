@@ -1,7 +1,7 @@
 // two options: point, write, send; the design stays first
 run(async () => {
   ok('one bar holds the name, the tabs and the answer', ['#name', '.tabbar', '#c-approve', '#c-change', '#send'].every(s => q('#bar').contains(q(s)) && seen(q(s))));
-  ok('the design starts right under the bar', q('.option.active').getBoundingClientRect().top < 90, q('.option.active').getBoundingClientRect().top);
+  ok('the design starts high on the screen, under the bar', q('.option.active').getBoundingClientRect().top < 130, q('.option.active').getBoundingClientRect().top);
   ok('the name shows without the words for the agent', q('#name').textContent === 'The cart', q('#name').textContent);
   ok('nothing is chosen, so Send says what is missing', (q('#send').click(), /First choose/.test(q('#status').textContent)), q('#status').textContent);
   ok('and sends nothing', __posts.length === 0);

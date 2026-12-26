@@ -6,7 +6,7 @@
 #   ui-gate.sh --url <url>         gate any URL of an options page
 #   options: --timeout SECONDS (default $UI_GATE_TIMEOUT, else 120)
 #            --shots: on a pass, each option in both themes as PNG files in the
-#            hub state (shots/<id>/<option>-<theme>.png) for the View menu; from
+#            hub state (shots/<id>/<option>-<theme>.png) for the Theme choice; from
 #            round 2 on, options kept from the last round that look different
 #            are visual-change warnings (a pixel diff in Chrome)
 #            --checks a,b: turn on opt-in warnings (forced-colors focus-obscured
@@ -301,7 +301,7 @@ fi
 stamp pass
 echo "GATE PASS $target runs=$runs warnings=$warnings $info" >&2
 if [[ $shots -eq 1 ]]; then
-    # N21: each option in both themes, for the View menu (hub state only)
+    # N21: each option in both themes, for the Theme choice (hub state only)
     sdir="$S/shots/$id"
     rm -rf "${sdir:?}"; mkdir -p "$sdir"
     n=0
@@ -311,7 +311,7 @@ if [[ $shots -eq 1 ]]; then
             ui_design_shot "$chrome" "$limit" "$(load "theme=$t&tab=$(uri "$o")&shot=1")" "$sdir/$o-$t.png" && n=$((n + 1))
         done
     done
-    echo "SHOTS $n screenshot(s) in $sdir (the View menu of the page shows them)" >&2
+    echo "SHOTS $n screenshot(s) in $sdir (the page shows them under Theme)" >&2
     # N22: options kept from the last round, compared with its screenshots
     m="$(meta_of "$S/html/$id.html")"
     did="$(jq -r '.designId // empty' <<<"$m" 2>/dev/null)"; round="$(jq -r '.round // 1' <<<"$m" 2>/dev/null)"

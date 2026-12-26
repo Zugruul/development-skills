@@ -46,9 +46,22 @@ else
         { sub(/<div class="box"><button type="button" class="a-save"/, "<div data-canvas=\"2000x80\" style=\"width:2000px;height:80px;flex:none\">Wide</div>&"); print }' \
         "$_fltmp/cart.html" >"$_fltmp/cart-one.html"
     fl_page one "$_fltmp/cart-one.html"
+    # a design that draws its parts again, with one switch of its own
+    awk -v mock="$FIX/flow/notes-mock.html" '/^<div class="tabbar"/ { print "<div class=\"switches\"><div role=\"group\" aria-label=\"Delivery\" data-switch=\"delivery\"><b>Delivery</b><button type=\"button\" data-value=\"on\">on</button><button type=\"button\" data-value=\"off\">off</button></div></div>" }
+        /<div class="box">.*class="a-save"/ { while ((getline l < mock) > 0) print l; next } { print }' "$_fltmp/cart.html" >"$_fltmp/cart-notes.html"
+    fl_page notes "$_fltmp/cart-notes.html"
+    # everything at once: languages, a failure in the score, and controls as older pages write them
+    awk -v own="$FIX/flow/functions-own.html" '/^<div class="tabbar"/ { while ((getline l < own) > 0) print l }
+        /^const I18N = / { print "const I18N = { en: { hi: \"Hello\", save: \"Save\" }, pt: { hi: \"Olá\", save: \"Salvar\" } };"; next }
+        { gsub(/ data-scaffold="empty"/, "") }
+        /<div class="box">/ { weak = /class="b-save"/ ? "<p data-i18n=\"hi\" style=\"color:#7e7e7e\">Hello</p>" : "<p data-i18n=\"hi\">Hello</p>"; sub(/>Save</, " data-i18n=\"save\">Save<"); sub(/<p>Total <b>12<\/b><\/p>/, weak) } { print }' "$_fltmp/cart.html" >"$_fltmp/cart-all.html"
+    fl_page functions "$_fltmp/cart-all.html"
+    (cd "$_fltmp/repo" && bash "$PLUGIN/scripts/ui-options.sh" new small --title "Small" --options 2 --names "One,Two") >/dev/null
+    awk '/data-scaffold="empty">Mockup/ { print "<div data-canvas=\"300x80\" style=\"width:300px;height:80px\">Box</div>"; next } /^<div class="tabbar"/ { sub(/role="tablist"/, "role=\"tablist\" data-one-design") } { print }' "$_fltmp/repo/docs/ui-options/small.html" >"$_fltmp/small0.html"
+    fl_page small "$_fltmp/small0.html"
     # the answered page comes from the hub's own handler
     mkdir -p "$_fltmp/hub/html" "$_fltmp/hub/outbox"; cp "$_fltmp/cart.html" "$_fltmp/hub/html/cart-r1.html"
-    jq -n '{id: "cart-r1", answered: 1, selection: "### UI selection — cart\n- Favorite: (none picked)\n- Element notes:\n  - Option B [div.box > button.b-save] \"Save\": Make it green"}' >"$_fltmp/hub/outbox/cart-r1.json"
+    jq -n '{id: "cart-r1", answered: 1, selection: "### UI selection — cart\n- Favorite: (none picked)\n- Element notes:\n  - Option B [div.box > button.b-save] \"Save\": Make it green\n    - State: Cards = 4\n    - Element: test id b-save"}' >"$_fltmp/hub/outbox/cart-r1.json"
     printf 'GET /decision/cart-r1 HTTP/1.0\r\n\r\n' | UI_HUB_STATE_DIR="$_fltmp/hub" bash "$PLUGIN/scripts/src/hub-handler.sh" | awk 'body { print } /^\r?$/ { body = 1 }' >"$_fltmp/cart-sent.html"
     fl_page answered "$_fltmp/cart-sent.html"
     cp "$FIX/legacy-page.html" "$_fltmp/old.html"
@@ -56,7 +69,7 @@ else
     fl_page upgraded "$_fltmp/old.html"
     fl_page index "$PLUGIN/templates/index.html"
     # two at a time
-    _fl_names=(options one answered upgraded index)
+    _fl_names=(options one notes functions small answered upgraded index)
     for ((_i = 0; _i < ${#_fl_names[@]}; _i += 2)); do
         fl_run "${_fl_names[_i]}" & _p1=$!
         if [[ -n "${_fl_names[_i + 1]:-}" ]]; then fl_run "${_fl_names[_i + 1]}" & wait $!; fi

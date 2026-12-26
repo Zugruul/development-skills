@@ -101,7 +101,7 @@ answered_banner() {
         + "<p style=\"margin: 0 0 6px;\"><b>Answered.</b> "
         + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + "</p>"
         + "<ul style=\"margin: 0 0 6px; padding: 0 0 0 20px;\">" + (.selection | plain | map("<li"
-            + (if .kind == "note" then " data-option=\"\(.option | @html)\" data-path=\"\(.path | @html)\" data-quote=\"\(.quote | @html)\" data-note=\"\(.note | @html)\""
+            + (if .kind == "note" then " data-option=\"\(.option | @html)\" data-path=\"\(.path | @html)\" data-quote=\"\(.quote | @html)\" data-note=\"\(.note | @html)\" data-state=\"\(.state // "" | @html)\" data-part=\"\(.testid // "" | @html)\""
                elif .kind == "approve" then " data-approve" else "" end)
             + ">" + (.text | @html) + "</li>") | join("")) + "</ul>"
         + "<details><summary style=\"cursor: pointer;\">The text that the agent reads</summary>"
