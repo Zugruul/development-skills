@@ -42,7 +42,7 @@ umask 077
 USAGE="setup.sh check|trial|open|result|list|close|plain [options] (see the header of setup.sh)"
 D="$(state_root)/setups"
 BUNDLE="$PLUGIN_ROOT/panel/dist/setup.mjs"
-START_LIMIT=60 MIN_ROWS=40
+START_LIMIT=60 MIN_ROWS=40 CLAIM_WAIT="${HERDR_GRAPH_CLAIM_WAIT:-5}"
 TMP=""
 # lock_in runs it at the end of the script
 # shellcheck disable=SC2329  # called by the traps
@@ -120,10 +120,19 @@ pane_live() {
 
 # --- THE SEAM: the pane and the event. When the prepared terminals (terminal.sh) are in this plugin, these three
 # functions can use their way to open, to end and to report a pane; nothing else here knows about Herdr -----------
-# seam_open: E gets a pane directly below the chat, with the focus; a tab when there is no room. SAY: where, or why not
+# claimed ID: waits, CLAIM_WAIT seconds at most (HERDR_GRAPH_CLAIM_WAIT), until the program of the set-up runs in its pane
+claimed() {
+    local i=0
+    while [ "$i" -lt $((CLAIM_WAIT * 5)) ] && [ "$(jq -r '.state' "$D/$1/run.json" 2>/dev/null)" = opening ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+# seam_open: E gets a pane directly below the chat; a tab when there is no room. The focus comes only when its program
+# runs: a text that the user types for the chat must not reach the shell. SAY: where, or why not
 SAY=""
 seam_open() {
-    local id chat rows out="" pane="" envs=()
+    local id chat rows out="" pane="" tab="" envs=()
     id="$(get id)"
     chat="$(session_json "$(get session)" | jq -r '.pane // ""')"
     [ -z "${XDG_STATE_HOME:-}" ] || envs+=(--env "XDG_STATE_HOME=$XDG_STATE_HOME")
@@ -131,11 +140,12 @@ seam_open() {
     rows="$(hx pane layout --pane "$chat" 2>/dev/null | jq -r --arg p "$chat" '.result.layout | if .zoomed then 0 else ([.panes[] | select(.pane_id == $p) | .rect.height][0] // empty) end' 2>/dev/null)"
     SAY="below the chat"
     if [ -z "$rows" ] || [ "$rows" -ge "$MIN_ROWS" ]; then
-        out="$(hx pane split --pane "$chat" --direction down --ratio 0.45 --focus --cwd "$HOME" ${envs[@]+"${envs[@]}"} 2>&1)" && out="$(jq -c '.result.pane' <<<"$out" 2>/dev/null)" && pane="$(jq -r '.pane_id // ""' <<<"$out")"
+        out="$(hx pane split --pane "$chat" --direction down --ratio 0.45 --no-focus --cwd "$HOME" ${envs[@]+"${envs[@]}"} 2>&1)" && out="$(jq -c '.result.pane' <<<"$out" 2>/dev/null)" && pane="$(jq -r '.pane_id // ""' <<<"$out")"
     fi
     if [ -z "$pane" ]; then
         SAY="in a tab: there is no room below the chat"
-        out="$(hx tab create --workspace "${chat%%:*}" --cwd "$HOME" --label "Your turn" --focus ${envs[@]+"${envs[@]}"} 2>&1)" || { SAY="$(head -1 <<<"$out")"; return 1; }
+        out="$(hx tab create --workspace "${chat%%:*}" --cwd "$HOME" --label "Your turn" --no-focus ${envs[@]+"${envs[@]}"} 2>&1)" || { SAY="$(head -1 <<<"$out")"; return 1; }
+        tab="$(jq -r '.result.tab.tab_id // ""' <<<"$out" 2>/dev/null)"
         out="$(jq -c '.result.root_pane' <<<"$out" 2>/dev/null)"
         pane="$(jq -r '.pane_id // ""' <<<"$out" 2>/dev/null)"
         [ -n "$pane" ] || { SAY="Herdr gave no pane"; return 1; }
@@ -144,6 +154,9 @@ seam_open() {
     hx pane rename "$pane" "$(label)" >/dev/null 2>&1
     # the one text ever typed into the pane: this program and the id
     out="$(hx pane run "$pane" "exec bash $(printf '%q' "$HERE/setup.sh") run --id $id" 2>&1)" || { SAY="$(head -1 <<<"$out")"; hx pane close "$pane" >/dev/null 2>&1; return 1; }
+    claimed "$id"
+    if [ -n "$tab" ]; then hx tab focus "$tab" >/dev/null 2>&1; else hx pane focus --pane "$chat" --direction down >/dev/null 2>&1; fi
+    return 0
 }
 seam_close() { ! pane_live || hx pane close "$(get pane)" >/dev/null 2>&1 || printf 'WARNING: pane %s is still open\n' "$(get pane)" >&2; }
 # seam_tell done|stopped|close: the one event of this round, or that it is handled

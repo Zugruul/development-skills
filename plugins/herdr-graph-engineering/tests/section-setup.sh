@@ -110,7 +110,23 @@ check "close: on the user's word" "CLOSED example-chat" "$out"
 gstub '.pane_split = "fail"'
 check "open: no room, a tab" "in a tab" "$(gx setup open --file "$G_DEF")"
 gx setup close --id example-chat --yes >/dev/null
+check "a tab opens with no focus" "--no-focus" "$(grep 'tab create' "$G_TMP/calls.log" | tail -1)"
+check "a tab gets the focus at the end" "tab focus w1:t" "$(cat "$G_TMP/calls.log")"
 gstub '.pane_split = "ok"'
+
+echo "== guided set-up: the focus comes only when its program runs =="
+: >"$G_TMP/calls.log"
+ran() { grep -q "pane run" "$G_TMP/calls.log"; }
+# the program of the pane starts 1 s after its text was typed; until then no focus
+(guntil ran; sleep 1; grep -c "pane focus" "$G_TMP/calls.log" >"$G_TMP/early"; gset '. + {state: "running", pid: 999999, ident: "x"}') &
+t=$SECONDS
+G_CLAIM=5 gx setup open --file "$G_DEF" >/dev/null
+wait $!
+check "the split has no focus" "--no-focus" "$(grep 'pane split' "$G_TMP/calls.log")"
+check_eq "no focus while the shell of the pane still reads keys" 0 "$(cat "$G_TMP/early")"
+check "then the focus" "pane focus --pane w1:p1 --direction down" "$(cat "$G_TMP/calls.log")"
+check_eq "the focus comes as soon as it runs" yes "$([ $((SECONDS - t)) -lt 5 ] && echo yes)"
+gx setup close --id example-chat --yes >/dev/null
 gx session afk on >/dev/null
 before="$(grep -c 'pane split' "$G_TMP/calls.log")"
 out="$(gx setup open --file "$G_DEF")"
