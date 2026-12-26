@@ -10,19 +10,27 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {freezeLanes} from '../src/model/data-view.js';
 import {historyFrom, markFor} from '../src/model/stream-history.js';
-import {LaneMarks} from '../src/source/lane-marks.js';
+import {readBoundedSync} from '../src/source/bounded-read.js';
+import {clearedLane, LaneMarks} from '../src/source/lane-marks.js';
 import {RepoStreams} from '../src/source/repo-streams.js';
 import {DataApp} from '../src/ui/DataApp.js';
 import {settle as sleep} from './budget.js';
 
-interface CaseLane { at: 'open' | 'closed' | 'cleared'; created?: string; tags?: string[] | null; broken?: boolean }
+interface CaseLane { at: 'open' | 'closed' | 'cleared'; created?: string; tags?: string[] | null; broken?: boolean | string }
 interface Case { name: string; lanes: CaseLane[]; stream: string | null; class: object | string | null; locked: boolean; tags?: boolean }
 const TABLE = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/stream-lock.json', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`)), 'utf8')) as
-  {words: {tags: string; no_tags: string}; cases: Case[]};
+  {words: {tags: string; no_tags: string}; broken_files: Record<string, string>; whole_files: Record<string, string>; cases: Case[]};
+const TEXTS: Record<string, string> = {...TABLE.broken_files, ...TABLE.whole_files};
+/** Each text of the fixture as a cleared file, with a stream older than the closed plain lane: a broken one locks, a whole one does not. */
+const TEXT_CASES: Case[] = Object.keys(TEXTS).map((k) => ({
+  name: `an older stream after a cleared file, ${k}`, stream: '2026-12-02T15:00:00Z', class: null, locked: k in TABLE.broken_files, tags: false,
+  lanes: [{at: 'cleared', broken: k}, {at: 'closed', created: '2026-12-04T10:00:00Z', tags: null}],
+}));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const yaml = (l: CaseLane): string =>
   `lane: mon\n${l.created ? `created: "${l.created}"\n` : ''}${l.tags ? `data:\n  tags:\n${l.tags.map((t) => `    - ${t}\n`).join('')}` : ''}state: closed\n`;
-const BROKEN = `${yaml({at: 'cleared', created: '2026-12-01T10:00:00Z'})}cut: [\nwords with no key\n`;
+/** The text of a cleared file: a text of the fixture as it is (true: the first broken one), else a file of the lane. */
+const textOf = (l: CaseLane): string => (l.broken ? TEXTS[l.broken === true ? Object.keys(TABLE.broken_files)[0] ?? '' : l.broken] ?? '' : yaml(l));
 
 /** The repository of a case, as the engine and the scripts leave it: the view, the cleared files, the stream. */
 function repoOf(c: Case): string {
@@ -35,7 +43,7 @@ function repoOf(c: Case): string {
   const view: object[] = [{view_version: 1, lane: 'other', section: 'working', created: '2026-12-01T00:00:00Z', data: null}];
   let n = 0;
   for (const l of c.lanes) {
-    if (l.at === 'cleared') { n++; writeFileSync(join(cleared, n === 1 ? 'mon.yaml' : `mon.${n}.yaml`), l.broken ? BROKEN : yaml(l)); continue; }
+    if (l.at === 'cleared') { n++; writeFileSync(join(cleared, n === 1 ? 'mon.yaml' : `mon.${n}.yaml`), textOf(l)); continue; }
     const data = l.tags ? {tags: l.tags} : null;
     view.push(l.broken ? {view_version: 1, lane: 'mon', section: 'not migrated', error: 'not migrated: x', nodes: []}
       : l.at === 'open' ? {view_version: 1, lane: 'mon', section: 'monitoring', created: l.created, data}
@@ -53,7 +61,7 @@ async function frameOf(common: string): Promise<string> {
   try { await sleep(150); return strip(r.lastFrame()); } finally { r.unmount(); feed.stop(); }
 }
 
-for (const c of TABLE.cases) {
+for (const c of [...TABLE.cases, ...TEXT_CASES]) {
   test(`stream lock: ${c.name}`, async () => {
     const common = repoOf(c);
     try {
@@ -87,6 +95,28 @@ test('stream lock: a cleared file whose read fails locks the stream, and is read
     assert.equal(await marks.refresh(), true, 'the change is told');
     assert.equal(markFor(marks.of('mon'), T), null, 'a plain lane: no lock');
   } finally { rmSync(common, {recursive: true, force: true}); }
+});
+
+test('stream lock: the mark of a cleared file, in each form that can be read', () => {
+  const read = (text: string | Buffer): object | null => {
+    const dir = mkdtempSync(join(tmpdir(), 'sl-'));
+    try { writeFileSync(join(dir, 'f'), text); return clearedLane(readBoundedSync(join(dir, 'f'), 1 << 20)); } finally { rmSync(dir, {recursive: true, force: true}); }
+  };
+  const head = 'lane: mon\ncreated: "2026-12-01T10:00:00Z"\n';
+  const is = (tags: string[] | null): object => ({rank: 0, created: '2026-12-01T10:00:00Z', tags});
+  const broken = {rank: 0, created: null, tags: []};
+  for (const [data, tags] of [
+    ['', null], ['data: null\n', null], ['data: {}\n', null], ['data:\n', null],
+    ['data:\n  tags:\n    - phi\n    - baa\n', ['phi', 'baa']], ['data:\n  tags:\n  - "pii"\n', ['pii']], ['data:\n  tags: [phi, pii]\n', ['phi', 'pii']],
+    ['data: {"tags": ["baa"]}\n', ['baa']], ['"data":\n  "tags": ["baa"]\n', ['baa']], ['data:\n  from:\n    - phi\n', []], ['data: words\n', []],
+  ] as [string, string[] | null][]) assert.deepEqual(read(`${head}${data}state: closed\n`), is(tags), data);
+  // a text that only looks like a mark
+  assert.deepEqual(read(`${head}notes: |\n  data:\n    tags: [phi]\nstate: closed\n`), is(null));
+  assert.deepEqual(read(`${head}data: null\ndata:\n  tags: [phi]\n`), broken, 'a key that is there twice');
+  assert.deepEqual(read(`${head}idea: a\u0007b\n`), broken, 'a control character');
+  assert.deepEqual(read(`${head}idea: a\ufffdb\n`), is(null), 'the replacement character itself is text');
+  assert.deepEqual(read(Buffer.concat([Buffer.from(`${head}idea: a`), Buffer.from([0xf0, 0x9f, 0x98]), Buffer.from('b\n')])), broken, 'bytes that are no text');
+  assert.deepEqual(read(`${head}state: clo`), broken, 'a file cut in its last line');
 });
 
 test('stream lock: a view that cannot be read locks, until it is read', async () => {

@@ -24,7 +24,11 @@ sl_case() { # the lane files and the stream of case $1, a JSON text
         [ -n "$at" ] || continue
         case "$at" in open) f="$SL_DIR/mon.yaml" ;; closed) f="$SL_DIR/closed/mon.yaml" ;;
             *) f="$SL_DIR/closed/cleared/mon.yaml"; [ "$n" -eq 1 ] || f="$SL_DIR/closed/cleared/mon.$n.yaml"; n=$((n + 1)) ;; esac
-        if [ "$broken" = true ]; then { cat "$SL_TMP/plain.yaml"; printf 'cut: [\nwords with no key\n'; } >"$f"; continue; fi
+        # a text of the fixture as it is: true is the first broken one
+        if [ "$broken" != false ]; then
+            jq -j --arg k "$broken" 'if $k == "true" then [.broken_files[]][0] else (.broken_files + .whole_files)[$k] end' "$SL_CASES" >"$f"
+            continue
+        fi
         C="$created" T="$tags" yq '.created = strenv(C) | .data = (strenv(T) | from_json) | del(.data | select(. == null))' "$SL_TMP/plain.yaml" >"$f"
     done < <(jq -r '.lanes[] | [.at, (.created // "-"), (.broken // false), (if .tags then {tags, from: ["test"]} else null end | tojson)] | join("\t")' <<<"$1")
     jq -c '{kind: "log", v: 1, title: "hidden-title"} + (if .stream then {created: .stream} else {} end)' <<<"$1" >"$SL_S/st/meta.json"
@@ -43,7 +47,10 @@ while IFS= read -r c; do
         check_rc "case, $n: shown" 0 "$rc"
         check "case, $n: its text" "hidden-text" "$out"
     fi
-done < <(jq -c '.cases[] | select(.panel_only | not)' "$SL_CASES")
+done < <(jq -c '(.cases[] | select(.panel_only | not)),
+    (.whole_files as $w | (.broken_files + $w | keys_unsorted[]) as $k
+        | {name: "an older stream after a cleared file, \($k)", stream: "2026-12-02T15:00:00Z", class: null, locked: ($w | has($k) | not), tags: false,
+           lanes: [{at: "cleared", broken: $k}, {at: "closed", created: "2026-12-04T10:00:00Z", tags: null}]})' "$SL_CASES")
 
 stop_loops
 rm -rf "${SL_TMP:?}"
