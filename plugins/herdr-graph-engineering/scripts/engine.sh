@@ -3285,6 +3285,8 @@ loop() {
             # the state of the servers in the graph panel (servers.sh check): only when there is one, in the
             # background, before the steps that can fail. It asks an address at most once in 60 s
             [ ! -e "$LOOP_STATE/servers.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &)
+            # the guided set-ups (setup.sh sweep): one whose program is gone has ended
+            [ ! -d "$LOOP_STATE/setups" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/setup.sh" sweep </dev/null >/dev/null 2>&1 &)
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
             loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
             # a test run's loop whose scratch folder went away during the fetch or the tick ends now,

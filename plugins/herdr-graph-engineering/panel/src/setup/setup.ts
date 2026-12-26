@@ -158,9 +158,11 @@ export class Setup {
   /** What the orchestrator reads: states and sentences, never a value. */
   result(): Result {
     const env = this.saved.env;
+    // the place to go on: the step on the screen, or the first open one when that step is done
+    const at = this.step && this.stateOf(this.at) !== 'done' ? this.at : this.open()[0] ?? this.def.steps.length;
     return {
       v: 1, id: this.def.id, title: this.def.title, state: this.over ?? (this.page === 'end' ? 'done' : 'running'),
-      at: {step: this.at + 1, name: this.step?.name ?? 'Finish'},
+      at: {step: at + 1, name: this.def.steps[at]?.name ?? 'Finish'},
       steps: this.def.steps.map((s, i) => ({step: i + 1, name: s.name, state: this.stateOf(i), say: this.quiet(this.point(i)?.say ?? '')})),
       questions: this.def.steps.flatMap((s, i) => s.ask.map((q) => ({step: i + 1, text: q.text, answer: this.answerOf(q.id) || 'Not said'}))),
       ...(env?.answer === 'yes' ? {env: {path: env.path, names: env.names}} : {}),
