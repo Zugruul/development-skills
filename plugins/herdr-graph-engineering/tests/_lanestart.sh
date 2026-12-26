@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# _lanestart.sh -- shared helpers of section-lanestart.sh, section-lanestartdies.sh, section-lanestartlate.sh and
-# section-lanetrust.sh; sourced after _startresume.sh and _startjob.sh, not run. The tick waits for no job here.
+# _lanestart.sh -- shared helpers of the lanestart sections and section-lanetrust.sh; sourced after _startresume.sh and
+# _startjob.sh, not run. The tick waits for no job here.
 export HERDR_GRAPH_LANE_SETTLE=1
 # a git that makes no worktree while $L_TMP/git-hold is there (300 s at most)
 cat >"$L_BIN/git" <<SH
