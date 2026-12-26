@@ -13,8 +13,8 @@ navigator.sendBeacon = (url, body) => { window.__posts.push({ url: String(url), 
 const flow = [], q = s => document.querySelector(s), nap = ms => new Promise(r => setTimeout(r, ms));
 const seen = e => !!e && e.getClientRects().length > 0;
 // the last step so far is in the head of the page: a flow that stops before its end names it
-const _at = document.head.appendChild(document.createElement('meta')); _at.id = 'flow-at';
-function ok(name, yes, got) { flow.push({ name, ok: !!yes, got: String(got ?? '') }); _at.content = `##${flow.length}: ${name}; failed: ${flow.filter(f => !f.ok).map(f => f.name).join(', ') || 'none'}; ${Math.round(performance.now())} ms##`; }
+const _flowAt = document.head.appendChild(document.createElement('meta')); _flowAt.id = 'flow-at';
+function ok(name, yes, got) { flow.push({ name, ok: !!yes, got: String(got ?? '') }); _flowAt.content = `##${flow.length}: ${name}; failed: ${flow.filter(f => !f.ok).map(f => f.name).join(', ') || 'none'}; ${Math.round(performance.now())} ms##`; }
 async function run(steps) {
   try { await steps(); } catch (e) { ok('the flow ended without an error', false, e.stack); }
   const r = document.createElement('pre'); r.id = 'flow-result'; r.textContent = '@@' + btoa(unescape(encodeURIComponent(JSON.stringify(flow)))) + '@@'; document.body.append(r);
