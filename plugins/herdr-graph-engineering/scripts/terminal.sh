@@ -488,7 +488,7 @@ draw() {
     k="$(keys)"
     BELOW=$(($(wc -l <<<"$k") + 2))
     end="$(
-        [ -z "$NOTE" ] || { note 31 "! $NOTE"; echo; }
+        [ -z "$NOTE" ] || printf ' %s\n\n' "$(c 31 "! $NOTE")" # one line: a path in it stays whole
         if [ -n "$(get confirm)" ]; then printf ' This cannot be undone. Nothing runs before you type the word.\n %s\n    %s\n\n' "$(action)" "$(c 2 "Nothing typed yet.")"
         else printf ' Nothing runs before you start it.\n %s\n\n\n' "$(action)"; fi
         while IFS= read -r n; do printf ' %s\n' "$(c 2 "$n")"; done <<<"$k"
