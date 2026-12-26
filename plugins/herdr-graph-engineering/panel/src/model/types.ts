@@ -762,7 +762,7 @@ export interface OrchestratorNeed {
   readonly orchestrator?: string;
   /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
   readonly pane?: string;
-  /** The prepared terminal it is about (terminal.sh): the user acts in its tab, so Enter, s and f show that tab, and no orchestrator is asked. */
+  /** The prepared terminal it is about (terminal.sh): the user acts in its pane below the chat, so Enter, s and f show that pane, and no orchestrator is asked. */
   readonly terminal?: number;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
@@ -812,7 +812,7 @@ export interface ServerItem {
 }
 
 export type TerminalState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'lost';
-/** A prepared terminal of terminals.json (scripts/terminal.sh, the only writer): one command in its own tab that only the user's Enter starts. pane: '' when it has no usable one. */
+/** A prepared terminal of terminals.json (scripts/terminal.sh, the only writer): one command in its pane below the chat that only the user starts. pane: '' when it has no usable one. */
 export interface Terminal {
   readonly id: number;
   readonly title: string;

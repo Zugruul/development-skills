@@ -2201,8 +2201,8 @@ def none_of(f): any(f; .) | not;
 | select(($tables | length) > 0 and [hits($all; $text)] == [[]])
 | "harmless"'
 
-# The pane of a prepared terminal (terminal.sh) belongs to the user: no agent types there, closes or moves it, and
-# none reads it while its command runs, when the user can be at a password prompt. The program in it and the
+# The pane of a prepared terminal (terminal.sh) belongs to the user: no agent types there, closes or moves it (nor
+# closes the tab that it has when there is no room below the chat), and none reads it while its command runs, when the user can be at a password prompt. The program in it and the
 # commands of the panel (exec, show, --panel) are not for an agent either. This is no data rule, but this hook is
 # the one that sees each shell call in every client. It reads the words of the call as they are written: a call
 # that hides them on purpose is not caught.
@@ -2212,16 +2212,20 @@ dr_terminal_guard() { # the tool input
     f="$(state_root)/terminals.json"
     text="$(jq -r '.tool_input | if type == "object" then (.command // .cmd // "") else "" end | if type == "array" then map(tostring) | join(" ") else tostring end' <<<"$1" 2>/dev/null)" || return 0
     text="$(dr_strip_heredocs "$text")"
-    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | .state as $s | (.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"' "$f" 2>/dev/null)"
+    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | .state as $s | ((.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"), (.tab // "" | select(. != "") | "tab \(.)")' "$f" 2>/dev/null)"
     # one part of the call a line (split at |, ;, & and brackets), with no quotes and backslashes
     hit="$(printf '%s\n' "$text" | tr -d "\"'\\" | tr '|;&()`{}' '[\n*]' | awk -v open="$open" '
-        BEGIN { n = split(open, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], p, " "); if (p[2] != "") { state[p[2]] = p[1]; any = 1; if (p[1] == "running") run = 1 } } }
+        BEGIN { n = split(open, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], p, " "); if (p[1] == "tab") { tabs[p[2]] = 1; tab = 1 } else if (p[2] != "") { state[p[2]] = p[1]; any = 1; if (p[1] == "running") run = 1 } } }
         {
             for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)terminal\.sh$/ && (i == 1 || $(i - 1) ~ /^(bash|sh|exec|env|command)$/ || $(i - 1) ~ /=/)) {
                 if ($(i + 1) ~ /^(exec|show)$/) { print "panel"; exit }
                 for (j = i + 1; j <= NF; j++) if ($j == "--panel") { print "panel"; exit }
             }
             if (!any) next
+            if (tab) for (i = 1; i < NF; i++) if ($i == "tab" && $(i + 1) == "close") for (j = i + 2; j <= NF; j++) {
+                if ($j in tabs) { print "types"; exit }
+                if ($j ~ /^\$/) { print "variable"; exit }
+            }
             for (i = 1; i < NF; i++) if ($i ~ /^(pane|agent|terminal)$/) {
                 v = $(i + 1)
                 types = v ~ /^(send-keys|send-text|run|close|move|swap|input|rename|release-agent|prompt|start|attach|session)$/
@@ -2242,7 +2246,7 @@ dr_terminal_guard() { # the tool input
         panel) dr_deny "terminal.sh exec, show and --panel are for the user and the graph panel, never for an agent." ;;
         types) dr_deny "that pane waits for the user (terminal.sh list). Only the user types there. To take the step back: terminal.sh close --id N." ;;
         reads) dr_deny "the user can be at a password prompt in that pane, so nothing reads it while the command runs. Its end comes as an event; then terminal.sh result --id N." ;;
-        variable) dr_deny "a pane waits for the user (terminal.sh list), and the target of this Herdr call is a variable. Write the name of the pane or the agent in the call." ;;
+        variable) dr_deny "a pane waits for the user (terminal.sh list), and the target of this Herdr call is a variable. Write the name of the pane, the tab or the agent in the call." ;;
     esac
 }
 

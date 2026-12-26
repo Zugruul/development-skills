@@ -653,6 +653,7 @@
         "session": {"description": "The session whose orchestrator gets the event of its end.", "type": "string"},
         "pane": {"description": "Its pane, or empty while none is open. A front end opens or finds it with terminal.sh show, and never types into it.", "type": "string"},
         "terminal_id": {"description": "For terminal.sh and the tool guard only.", "type": "string"},
+        "tab": {"description": "For terminal.sh and the tool guard only: the tab that was made for it because there was no room below the chat, or empty. Not in older files.", "type": "string"},
         "queued": {"description": "It opens by itself when the open one is finished. Not in older files.", "type": "boolean"},
         "pid": {"description": "For terminal.sh only: the program in the pane, 0 when there is none.", "type": "integer"},
         "ident": {"description": "For terminal.sh only.", "type": "string"},
