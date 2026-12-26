@@ -242,16 +242,31 @@ case "$cmd" in
     "pane close")
         # closes the pane with the agent in it. state.pane_close = "fail" refuses.
         [ "$(st | jq -r '.pane_close // "ok"')" = ok ] || fail pane_close_failed "refused"
-        # a pane labelled "Data" (a stale data pane shell) also leaves pane_list
+        # a pane labelled "Data" (a stale data pane shell) or "Your turn: ..." (terminal.sh) also leaves pane_list
         save "$(st | jq -c --arg p "${3:-}" '.panes_closed += [$p] | .agents |= with_entries(select(.value.pane_id != $p))
-            | .pane_list = [(.pane_list // [])[] | select(.pane_id != $p or (.label // "") != "Data")]
+            | .pane_list = [(.pane_list // [])[] | select(.pane_id != $p or ((.label // "") | test("^(Data$|Your turn: )") | not))]
             | if .lay != null and .lay.data == $p then .lay.r1 = null | .lay.data = null else . end')"
         ok '{"type":"pane_closed"}' ;;
     "pane list")
         [ "$(st | jq -r '.pane_list_fail // false')" != true ] || fail pane_list_failed "refused"
         # state.late_panes join the list from epoch second state.late_at on (panes Herdr restores late)
         ok "$(st | jq -c --argjson now "$(date +%s)" '{panes: ((.pane_list // []) + (if (.late_at // 0) <= $now then (.late_panes // []) else [] end))}')" ;;
+    "pane split")
+        # a new pane <ws>:p<n+50> in the tab of --pane (or the first argument); state.pane_split = "fail" refuses
+        [ "$(st | jq -r '.pane_split // "ok"')" = ok ] || fail pane_split_failed "refused"
+        t="$(opt --pane "$@" || printf '%s' "${3:-}")"
+        new="$(st | jq -c --arg t "$t" --arg c "$(opt --cwd "$@")" '((.splits // 0) + 1) as $n | .splits = $n | .last_pane = "\($t | split(":")[0]):p\($n + 50)"
+            | .pane_list = ((.pane_list // []) + [{pane_id: .last_pane, tab_id: "w1:t1", terminal_id: "term_s\($n)", cwd: $c}])')"
+        save "$new"
+        ok "$(jq -c '{type: "pane_info", pane: {pane_id: .last_pane, terminal_id: "term_s\(.splits)"}}' <<<"$new")" ;;
+    "pane rename")
+        save "$(st | jq -c --arg p "${3:-}" --arg l "${4:-}" '.pane_list = [(.pane_list // [])[] | if .pane_id == $p then .label = $l else . end]')"
+        ok '{"type":"pane_info"}' ;;
     "pane layout")
+        # state.chat_rows = N: the layout of one pane (--pane) that is N rows high
+        if [ "$(st | jq -r '.chat_rows // 0')" != 0 ]; then
+            ok "$(st | jq -c --arg p "$(opt --pane "$@")" '{type: "pane_layout", layout: {zoomed: false, panes: [{pane_id: $p, rect: {x: 0, y: 0, width: 100, height: .chat_rows}}]}}')"
+        fi
         # state.lay = {W, r0, r1, work, graph, data}: one row work | graph [| data]; the outer split
         # (split_0_root, ratio r0) over W columns, the inner split (split_1_1, ratio r1) over the
         # graph's area while a data pane is open. Widths round half up, as Herdr's layout does.
