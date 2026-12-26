@@ -47,13 +47,14 @@ eadd() { local t="$1" c="$2"; shift 2; ex terminal add --title "$t" --why "The t
 if script -qec true /dev/null >/dev/null 2>&1 </dev/null; then E_TTY=linux
 elif script -q /dev/null true >/dev/null 2>&1 </dev/null; then E_TTY=bsd
 else E_TTY=""; fi
-# eopen ID: the program of terminal ID in a pseudo terminal (E_SIZE: "rows R cols C"); ekey TEXT types into it; its screen is $E_TMP/scr
+# eopen ID: the program of terminal ID in a pseudo terminal (E_SIZE: "rows R cols C", E_IN: its pane); ekey TEXT types into it; its screen is $E_TMP/scr
 eopen() {
     local cmd
     rm -f "${E_TMP:?}/in" "${E_TMP:?}/scr"
     mkfifo "$E_TMP/in"
     cmd="exec bash $(printf '%q' "$PLUGIN/scripts/terminal.sh") exec --id $1"
     [ -z "${E_SIZE:-}" ] || cmd="stty $E_SIZE; $cmd"
+    [ -z "${E_IN:-}" ] || cmd="export HERDR_PANE_ID=$E_IN; $cmd"
     case "$E_TTY" in
         # through a pipe: the BSD script takes no named pipe as its input
         linux) (cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -qec "$cmd" /dev/null >"$E_TMP/scr" 2>&1) & ;;
@@ -61,7 +62,7 @@ eopen() {
     esac
     E_PID=$!
     exec 7>"$E_TMP/in"
-    euntil eshows "q declines"
+    euntil grep -qaE "q (decline it|back to the set-up)|NOT RUN" "$E_TMP/scr"
     sleep 1
 }
 ekey() { printf '%b' "$1" >&7; sleep 0.4; }
@@ -80,7 +81,7 @@ eclose() {
     [ "$i" -ge 100 ] || wait "$E_PID" 2>/dev/null
 }
 # eend: the program shows the end of its step; Enter closes it. The first 0.7 s of keys never count
-eend() { euntil eshows "Enter closes it"; sleep 1.2; ekey '\r'; eclose; }
+eend() { euntil eshows "Enter close this pane"; sleep 1.2; ekey '\r'; eclose; }
 # euntil COMMAND...: waits, 20 s at most, until the command holds
 euntil() { local i=0; while [ "$i" -lt 100 ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; i=$((i + 1)); done; return 1; }
 eshows() { grep -qaF -- "$1" "$E_TMP/scr"; }

@@ -13,7 +13,7 @@ else
     echo "== terminals word: only the exact word starts a step that cannot be undone =="
     eadd "Delete the volume" "echo ran >>'$E_TMP/did'" --confirm YES >/dev/null
     eopen 1
-    check "the screen names the word" "Type YES" "$(cat "$E_TMP/scr")"
+    check "the screen names the word" "type YES" "$(cat "$E_TMP/scr")"
     check "and says that it cannot be undone" "cannot be undone" "$(cat "$E_TMP/scr")"
     ekey '\r'
     check_eq "Enter alone starts nothing" waiting "$(ef '.terminals[0].state')"
@@ -159,7 +159,7 @@ else
     id="$(ef '.terminals[-1].id')"
     eopen "$id"
     ekey '\r'
-    euntil eshows "Enter closes it"
+    euntil eshows "Enter close this pane"
     sleep 2
     ex terminal restage --id "$id" >/dev/null
     ekey '\r'

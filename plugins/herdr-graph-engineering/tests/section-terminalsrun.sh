@@ -20,7 +20,7 @@ else
     check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
     : >"$E_TMP/calls.log"
     eopen 1
-    euntil eshows "Enter runs it, q declines"
+    euntil eshows "Enter start it   q decline it"
     check "the screen shows the reason" "The test needs it" "$(cat "$E_TMP/scr")"
     check "the exact command" "echo out-line; exit 4" "$(cat "$E_TMP/scr")"
     ekey 'some text\r'

@@ -13,7 +13,7 @@ else
     : >"$E_TMP/did"
     eadd "Second" "echo ran >>'$E_TMP/did'" >/dev/null
     eopen 1
-    euntil eshows "Enter runs it"
+    euntil eshows "Enter start it"
     sleep 1
     ekey 'q'
     euntil estate 1 declined
@@ -29,7 +29,7 @@ else
     printf 'echo one\n' >"$E_TMP/w.sh"
     eadd "Third" "bash '$E_TMP/w.sh' >>'$E_TMP/did'" --watch "$E_TMP/w.sh" >/dev/null
     eopen 2
-    euntil eshows "Enter runs it"
+    euntil eshows "Enter start it"
     sleep 1
     printf 'echo two\n' >"$E_TMP/w.sh"
     ekey '\r'
@@ -48,7 +48,7 @@ else
     check_eq "close: no notification of a lost one" 0 "$(enotes "Terminal lost")"
     eadd "Fourth" "echo other >>'$E_TMP/did'" >/dev/null
     eopen 3
-    euntil eshows "Enter runs it"
+    euntil eshows "Enter start it"
     pid="$(ef ".terminals[-1].pid")"
     check_eq "its program is known by its process" yes "$([ "${pid:-0}" -gt 1 ] && echo yes)"
     ehup "$pid"
@@ -94,7 +94,7 @@ else
     ex terminal add --title "Sixth" --why "$(printf 'a long reason %.0s' 1 2 3 4 5 6 7 8 9 10)" --does "$(printf 'a long step %.0s' 1 2 3 4 5 6 7 8 9 10)" \
         --types "YES" --confirm YES --cwd "$E_REPO" --script "$E_TMP/long.sh" >/dev/null
     E_SIZE="rows 26 cols 80" eopen 5
-    check "the title is in the last 26 lines" "YOUR TURN: Sixth" "$(tail -n 26 "$E_TMP/scr")"
+    check "the title is in the last 26 lines" "Sixth · your turn" "$(tail -n 26 "$E_TMP/scr")"
     check "and the rest of the script is named" "more lines: open the file" "$(tail -n 26 "$E_TMP/scr")"
     ex terminal close --id 5 >/dev/null
     eclose
