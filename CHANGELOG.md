@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.159.2 — 2026-12-26
+
+- fix(herdr-graph-engineering): pr-ci.sh sees the gate policy of the pull request's lane (#1124) (`8c2309ba`)
+
 ### v0.159.1 — 2026-12-26
 
 - fix(herdr-graph-engineering): a lane whose name was used before starts, and a refused queued lane is an event (#1123) (`eec7c94a`)
