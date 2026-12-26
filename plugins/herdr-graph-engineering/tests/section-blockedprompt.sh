@@ -4,7 +4,7 @@
 # engine presses nothing. And the refused action of a monitor lane, with a result, and with work in the background.
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_blockeditem.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_blockeditem.sh
 . "$HERE/_blockeditem.sh"
 
 echo "== blockedprompt: a refusal, then a result: no item =="

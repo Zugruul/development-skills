@@ -4,7 +4,7 @@
 # "prompt it to finish", one event for each refusal, gone at the next turn; a plain stop is as before.
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_blockeditem.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_blockeditem.sh
 . "$HERE/_blockeditem.sh"
 
 echo "== blockeditem: the turn ended after a refusal: an item, no nudge =="
