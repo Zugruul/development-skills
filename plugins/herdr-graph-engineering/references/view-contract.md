@@ -67,7 +67,7 @@ Rules of a lane entry:
 
 - `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
-- `blocks` lists the agents that wait for the user in their own pane (`$defs/block`). The lane is under NEEDS YOU while it has one. The kinds:
+- `blocks` lists the agents that wait for the user in their own pane (`$defs/block`). An open or paused lane is under NEEDS YOU while it has one. A merged or done lane stays in its section and shows the item there. The kinds:
   - `refused`: the client's own check refused an action, and the agent then ended its turn with no result, step or question. `action` is the last refused action of that turn, and `count` is how many there were. It is not always the cause of the stop, so a front end says "last refused action". `judged` is false when the check gave no answer. The item ends when the agent works again or the node ends.
   - `permission`: a permission prompt is open. `action` names what the agent wants to do.
   - `dialog`: Herdr says that the agent is blocked, and no hook says on what. A dialog of a node with an open question has no item, because the question is the item.

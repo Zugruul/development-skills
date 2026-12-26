@@ -1295,6 +1295,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'goTo': {
       // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
       if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      if (row?.kind === 'question' && row.ref?.kind === 'block') return [state, focusPaneOf(row.ref.agent)];
       if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
       const off = buttonOff({act: 'focus', lane});
