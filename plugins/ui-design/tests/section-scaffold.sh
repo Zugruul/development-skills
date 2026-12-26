@@ -11,7 +11,7 @@ UO="$PLUGIN/scripts/ui-options.sh"
 _sctmp="$(mktemp -d)"
 r="$_sctmp/repo"; git_repo "$r"; mkdir -p "$r/sub/dir"
 tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
-check "template: declares a numeric version (5: one bar and one way to answer)" "5" "$tplv"
+check "template: declares a numeric version (6: Select all in the red report)" "6" "$tplv"
 # the options page uses the full window width: no max-width or auto side margin
 # on body, a small gutter, and a fixed data-canvas mock centred at its size
 _body="$(grep -E '^  body \{' "$PLUGIN/templates/ui-options.html")"
@@ -127,6 +127,11 @@ cp "$old" "$_sctmp/before"
 out="$(uo "$r" upgrade "$old")"; rc=$?
 check_rc "upgrade of a current page (by path) exits 0" 0 "$rc"
 check "and says it is current" "already" "$out"
+# a page of template 5 has no Select all in its red report: upgrade brings it
+sed -e 's/^const UI_OPTIONS_TEMPLATE_VERSION = .*/const UI_OPTIONS_TEMPLATE_VERSION = 5;/' -e "/all.id = 'a11y-all'/d" "$_sctmp/before" >"$_sctmp/v5.html"
+check_absent "a page of template 5: no Select all" "all.id = 'a11y-all'" "$(cat "$_sctmp/v5.html")"
+uo "$r" upgrade "$_sctmp/v5.html" >/dev/null
+check "upgrade of a page of template 5 brings Select all" "all.id = 'a11y-all'" "$(cat "$_sctmp/v5.html")"
 
 unset -f uo meta
 rm -rf "${_sctmp:?}"
