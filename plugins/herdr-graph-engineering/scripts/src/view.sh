@@ -1042,7 +1042,8 @@ view_build() {
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
              elif $st == "done" and ($l | merge_asked) then "needs"
              elif $st == "done" or $st == "merged" then $st
-             elif $asked or ($asks | length) > 0 or ($blocks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
+             # a start that does not end is no work (src/state.sh start_late)
+             elif $asked or ($asks | length) > 0 or ($blocks | length) > 0 or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
           # the section without needs: where the lane goes once the user has answered (the panel
           # moves an addressed lane there before the next tick)
@@ -1131,7 +1132,7 @@ view_build() {
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              # the reason of the lane type and the words of the user that name it ("" in an older lane file)
              type_why: ($l | type_why), type_words: ($l | type_words),
-             question: (if $q != "" then $q else ($asks | join("; ")) end),
+             question: (if $q != "" then $q elif ($asks | length) > 0 then ($asks | join("; ")) else ($l | start_late_text) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),

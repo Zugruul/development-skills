@@ -138,6 +138,8 @@ case "$cmd" in
         mode="$(st | jq -r '.start // "ok"')"
         # state.start = "fail": the start fails
         [ "$mode" != fail ] || fail agent_start_failed "refused"
+        # state.start = "dialog": the start is ok, but the new agent shows its folder trust dialog;
+        # "late_error": the agent is made, but the answer is an error (a timeout)
         # state.start = "not_ready": the agent waits on its client's folder trust dialog, or on state.start_screen
         case "$kind" in
             codex) trust=$'Folder access\n\nTrust this folder?\n  Codex can read, edit, and run files here.\n\n› 1. Trust and continue\n  2. Open restricted' ;;
@@ -147,19 +149,20 @@ case "$cmd" in
         new="$(st | jq -c --arg n "$name" --arg p "$pane" --arg k "$kind" --arg m "$mode" --arg trust "$trust" '
             .agents[$n] = {name: $n, pane_id: $p, tab_id: (($p | split(":")[0]) + ":t1"),
                            workspace_id: ($p | split(":")[0]), agent: $k,
-                           agent_status: (if $m == "not_ready" then "blocked" else "idle" end),
+                           agent_status: (if $m == "not_ready" or $m == "dialog" then "blocked" else "idle" end),
                            state_change_seq: 1, cwd: (if .start_cwd == "pane" then ([(.pane_list // [])[] | select(.pane_id == $p) | .cwd // empty][0] // "/w") else "/w" end),
-                           screen: (if $m == "not_ready" then (.start_screen // $trust) elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
+                           screen: (if $m == "not_ready" or $m == "dialog" then (.start_screen // $trust) elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
         save "$new"
         unlock_state
         # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
         # env its pane was created with (tab create --env), then state.shell_env on top (what a shell
         # start file exports before the agent starts)
-        if [ -n "${HERDR_STUB_ON_START:-}" ] && [ "$mode" != not_ready ]; then
+        if [ -n "${HERDR_STUB_ON_START:-}" ] && [ "$mode" != not_ready ] && [ "$mode" != dialog ]; then
             penv="$(st | jq -r --arg p "$pane" '(([(.pane_list // [])[] | select(.pane_id == $p) | .env // {}][0] // {}) + (.shell_env // {})) | to_entries[] | "\(.key)=\(.value)"')"
             ( while IFS= read -r kv; do [ -z "$kv" ] || export "${kv?}"; done <<<"$penv"; eval "$HERDR_STUB_ON_START" ) >/dev/null 2>&1 </dev/null
         fi
         [ "$mode" = "not_ready" ] && fail agent_not_ready
+        [ "$mode" = late_error ] && fail timeout "no answer in time"
         # state.start_delay = N, or {name: N}: the agent is made, then the answer takes N seconds (a
         # slow real start that Herdr completes while the client may be stopped before it sees it)
         sd="$(st | jq -r --arg n "$name" '.start_delay // 0 | if type == "object" then .[$n] // 0 else . end')"
@@ -171,6 +174,11 @@ case "$cmd" in
         mode="$(st | jq -r '.prompt // "ok"')"
         [ "$mode" = "blocked" ] && fail agent_blocked
         [ "$mode" = "stalled" ] && fail agent_prompt_stalled
+        # state.prompt = "dialog": the folder trust dialog comes up as the text is sent, and takes it
+        if [ "$mode" = dialog ]; then
+            save "$(st | jq -c --arg k "$k" '.prompt = "ok" | .agents[$k] += {agent_status: "blocked", screen: "Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit", state_change_seq: ((.agents[$k].state_change_seq // 0) + 1)}')"
+            fail agent_prompt_stalled
+        fi
         new="$(st | jq -c --arg k "$k" --arg m "$mode" --arg t "${4:-}" '
             if $m == "ok" then .agents[$k].agent_status = "working"
                 | .agents[$k].state_change_seq = ((.agents[$k].state_change_seq // 0) + 1) else . end
@@ -379,11 +387,12 @@ case "$cmd" in
             | . + (.after_remove // {}) | del(.after_remove)')"
         ok '{"type":"worktree_removed"}' ;;
     "worktree open")
-        # state.worktree_open = "fail" refuses. Opens workspace w-open<n> with one pane on --path.
+        # state.worktree_open = "fail" refuses. Opens workspace w-open<n> with one pane on --path. As real Herdr,
+        # a workspace has the --label.
         [ "$(st | jq -r '.worktree_open // "ok"')" = ok ] || fail worktree_open_failed "refused"
-        new="$(st | jq -c --arg r "$(opt --cwd "$@")" --arg c "$(opt --path "$@")" '
+        new="$(st | jq -c --arg r "$(opt --cwd "$@")" --arg c "$(opt --path "$@")" --arg l "$(opt --label "$@")" '
             ((.opens // 0) + 1) as $n | "w-open\($n)" as $w | .opens = $n | .last_open = $w
-            | .workspaces = ((.workspaces // []) + [{workspace_id: $w, worktree: {repo_root: $r, checkout_path: $c}}])
+            | .workspaces = ((.workspaces // []) + [{workspace_id: $w, label: $l, worktree: {repo_root: $r, checkout_path: $c}}])
             | .pane_list = ((.pane_list // []) + [{pane_id: "\($w):p1", tab_id: "\($w):t1", workspace_id: $w}])')"
         save "$new"
         ok "$(printf '%s' "$new" | jq -c '{type: "worktree_opened", workspace: {workspace_id: .last_open}, root_pane: {pane_id: "\(.last_open):p1"}}')" ;;
@@ -391,13 +400,28 @@ case "$cmd" in
         # state.worktree_create = "fail" refuses. Adds a real worktree of an existing --branch on
         # --path and opens workspace w-new<n> on it.
         [ "$(st | jq -r '.worktree_create // "ok"')" = ok ] || fail worktree_create_failed "refused"
+        # state.create_server = true: the create goes on when the client that asked for it is stopped, as the
+        # real server does
+        if [ "$(st | jq -r '.create_server // false')" = true ] && [ -z "${HERDR_STUB_SERVER:-}" ]; then
+            unlock_state
+            o="$d/server.$$"
+            (HERDR_STUB_SERVER=1 nohup bash "$0" "$@" >"$o.part" 2>&1 </dev/null; mv "$o.part" "$o") >/dev/null 2>&1 &
+            while [ -d "$d" ] && [ ! -e "$o" ]; do sleep 0.1; done
+            ! jq -e .error "$o" >/dev/null 2>&1 || { cat "$o" >&2; exit 1; }
+            cat "$o"; exit 0
+        fi
+        # state.create_delay = N or "hold": the create takes that long before anything is there
+        cd_="$(st | jq -r '.create_delay // 0')"
+        [ "$cd_" = 0 ] || { unlock_state; answer_wait "$cd_"; }
         root="$(opt --cwd "$@")" co="$(opt --path "$@")"
         err="$(git -C "$root" worktree add -q "$co" "$(opt --branch "$@")" 2>&1)" || fail worktree_create_failed "$err"
-        new="$(st | jq -c --arg r "$root" --arg c "$co" '
+        new="$(st | jq -c --arg r "$root" --arg c "$co" --arg l "$(opt --label "$@")" '
             ((.creates // 0) + 1) as $n | "w-new\($n)" as $w | .creates = $n | .last_open = $w
-            | .workspaces = ((.workspaces // []) + [{workspace_id: $w, worktree: {repo_root: $r, checkout_path: $c}}])
+            | .workspaces = ((.workspaces // []) + [{workspace_id: $w, label: $l, worktree: {repo_root: $r, checkout_path: $c}}])
             | .pane_list = ((.pane_list // []) + [{pane_id: "\($w):p1", tab_id: "\($w):t1", workspace_id: $w}])')"
         save "$new"
+        # state.create_error = true: the worktree and its workspace are there, but the answer is an error (a timeout)
+        [ "$(st | jq -r '.create_error // false')" != true ] || fail timeout "no answer in time"
         ok "$(printf '%s' "$new" | jq -c '{type: "worktree_created", workspace: {workspace_id: .last_open}, root_pane: {pane_id: "\(.last_open):p1"}}')" ;;
     # Tabs live in state.tabs, keyed by tab id; `tab close` removes one and records it in
     # state.tabs_closed (the call is in calls.log too).
