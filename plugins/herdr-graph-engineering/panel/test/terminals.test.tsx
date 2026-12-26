@@ -1,6 +1,6 @@
-// TERMINALS (terminal.sh, terminals.json): the commands that wait for the user's Enter in their own tab. A waiting
-// one is a NEEDS YOU item; every other one has its row here, with [close] and [restage]. The panel only shows a
-// tab and calls terminal.sh: it never types into a terminal.
+// TERMINALS (terminal.sh, terminals.json): the steps that wait for the user in a pane below the chat. A waiting
+// one is a NEEDS YOU item with [focus]; every other one has its row here, with [close] and [restage]. The panel only
+// calls terminal.sh, which opens or finds the pane: it never types into a terminal.
 import assert from 'node:assert/strict';
 import {chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -37,7 +37,7 @@ const LOST = term(4, 'lost', {title: 'Trust the certificate'});
 const DECLINED = term(5, 'declined');
 const DONE = term(6, 'done', {exit: 0});
 const ALL = [WAITING, RUNNING, FAILED, LOST, DECLINED, DONE];
-const need = (terminal: number, pane = `w1:p${terminal}`): OrchestratorNeed => ({session: 'graph', id: 40 + terminal, title: `Press Enter in terminal ${terminal}: Install the tool`, text: 'It needs root.', prompts: [], pane, orchestrator: 'graph', terminal});
+const need = (terminal: number): OrchestratorNeed => ({session: 'graph', id: 40 + terminal, title: 'Your turn: Install the tool', text: 'It needs root.', prompts: [], orchestrator: 'graph', terminal});
 const snapOf = (terminals: readonly Terminal[], needs: readonly OrchestratorNeed[] = []): ViewSnapshot => ({...FIXTURE, lanes: [], needs, notes: [], terminals});
 
 /** The panel without a terminal: its state, its context, the last effect. */
@@ -139,7 +139,7 @@ test('clicks: [close], [restage] and the confirmation act; the row alone acts on
   assert.deepEqual(p.click(2, '[confirm close?]'), {type: 'terminalClose', id: 2, title: 'Restart the service', running: true});
 });
 
-test('s restages a failed or lost terminal, never a declined one; Enter and f show its tab', () => {
+test('s restages a failed or lost terminal, never a declined one; Enter and f show its pane', () => {
   const p = panel(snapOf(ALL));
   p.pick(4);
   assert.deepEqual(p.key('s'), {type: 'terminalRestage', id: 4, title: 'Trust the certificate'});
@@ -149,23 +149,27 @@ test('s restages a failed or lost terminal, never a declined one; Enter and f sh
   }
   p.pick(2);
   const shown = p.key('f');
-  assert.ok(shown?.type === 'openUrl' && shown.url.endsWith('w1:p2'));
+  assert.deepEqual(shown, {type: 'terminalShow', id: 2, title: 'Restart the service'});
   assert.deepEqual(p.key('', {return: true}), shown);
   const none = panel(snapOf([{...FAILED, pane: ''}]));
   none.pick(3);
   assert.equal(none.key('f'), null);
-  assert.match(none.state.message, /no tab/);
+  assert.match(none.state.message, /pane is closed/);
+  const held = panel(snapOf([{...WAITING, pane: ''}]));
+  held.pick(1);
+  assert.deepEqual(held.key('f'), {type: 'terminalShow', id: 1, title: 'Install the tool'}, 'one that waits with no pane is opened');
 });
 
-test('its NEEDS YOU item: Enter, s and f show the tab; nothing is typed, and no orchestrator is asked', () => {
+test('its NEEDS YOU item: [focus], Enter, s and f show the pane below the chat; nothing is typed, and no orchestrator is asked', () => {
   const snap = snapOf([WAITING], [need(1)]);
   for (const press of [['', {return: true}], ['s', {}], ['f', {}]] as const) {
     const p = panel(snap);
     p.send({type: 'edge', to: 'first'});
     p.key('', {downArrow: true});
     const e = p.key(press[0], press[1]);
-    assert.ok(e?.type === 'openUrl' && e.url.endsWith('w1:p1'), `key ${press[0] || 'Enter'}`);
+    assert.deepEqual(e, {type: 'terminalShow', id: 1, title: 'Install the tool'}, `key ${press[0] || 'Enter'}`);
   }
+  assert.match(frame(snap, 80), /Your turn: Install the tool +[focus] +[x]/, 'it has [focus], and no [start]');
   const p = panel(snap);
   assert.equal(p.key('N'), null, 'address all leaves it to the user');
   assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', terminal: 7}, {id: 2, text: 't', terminal: '7'}]})).map((n) => n.terminal), [7, undefined]);
@@ -181,15 +185,39 @@ test('the effects run terminal.sh: close, close --yes for a running one, restage
   const said = (): string => { const s = readFileSync(calls, 'utf8'); rmSync(calls); return s; };
   const e = realEffects({scriptsDir: scripts, sessionDir: join(root, 'sessions')} as Parameters<typeof realEffects>[0]);
   assert.equal((await e.run({type: 'terminalClose', id: 3, title: 'T', running: false})).ok, true);
-  assert.equal(said(), '[close][--id][3]');
+  assert.equal(said(), '[close][--id][3][--panel]');
   await e.run({type: 'terminalClose', id: 2, title: 'T', running: true});
-  assert.equal(said(), '[close][--id][2][--yes]');
+  assert.equal(said(), '[close][--id][2][--panel][--yes]');
   await e.run({type: 'terminalRestage', id: 3, title: 'T'});
-  assert.equal(said(), '[restage][--id][3]');
+  assert.equal(said(), '[restage][--id][3][--panel]');
   const late = await e.run({type: 'terminalClose', id: 9, title: 'T', running: false});
   assert.equal(late.ok, false);
   assert.match(late.message, /terminal 9 runs/);
   assert.notEqual(effectTarget({type: 'terminalClose', id: 3, title: 'T', running: false}), effectTarget({type: 'terminalClose', id: 4, title: 'T', running: false}));
+});
+
+test('terminalShow: a pane that opens has the focus already; one that is open gets it; a refusal shows its reason', async () => {
+  const scripts = join(root, 'show');
+  mkdirSync(scripts, {recursive: true});
+  const calls = join(root, 'show-calls');
+  const put = (name: string, body: string): string => { const f = join(scripts, name); writeFileSync(f, `#!/bin/bash\nprintf '%s ' ${name} "$@" >>"${calls}"\n${body}\n`); chmodSync(f, 0o755); return f; };
+  put('terminal.sh', 'case "$3" in 1) echo "OPENED w1:p7 below the chat" ;; 2) echo "FOCUS w1:p2" ;; *) echo "not opened: terminal 1 (Install the tool) is open first" >&2; exit 6 ;; esac');
+  put('hx.sh', 'case "$1 $2" in "agent focus") exit 1 ;; "pane get") echo "{\"tab_id\": \"w1:t3\"}" ;; esac');
+  const e = realEffects({scriptsDir: scripts, sessionDir: join(root, 'sessions')} as Parameters<typeof realEffects>[0]);
+  const run = async (id: number): Promise<[boolean, string, string]> => {
+    const r = await e.run({type: 'terminalShow', id, title: 'T'});
+    const s = readFileSync(calls, 'utf8');
+    rmSync(calls);
+    return [r.ok, r.message, s.trim()];
+  };
+  const opened = await run(1);
+  assert.deepEqual([opened[0], opened[2]], [true, 'terminal.sh show --id 1 --panel']);
+  const focused = await run(2);
+  assert.equal(focused[0], true);
+  assert.match(focused[2], /terminal\.sh show --id 2 --panel .*tab focus w1:t3/);
+  const refused = await run(3);
+  assert.equal(refused[0], false);
+  assert.match(refused[1], /is open first/);
 });
 
 test('the file: a change shows, a file that cannot be read keeps the last list and says so, a removed file empties it', async () => {
