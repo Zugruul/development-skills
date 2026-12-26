@@ -2,7 +2,7 @@
 # src/gatepolicy.sh -- sourced by src/afk.sh; not run by itself.
 # gate-policy (references/gate-policy.md): two parts. "local" is what must pass before a lane's agent
 # pushes and reports done; "remote" is what must hold on GitHub before merge.sh calls the lane
-# landable. A value is a preset (hotfix, fast, strict, ci-only, none) or free text (custom, --text).
+# landable. A value is a preset (hotfix, fast, strict, ci-browser, ci-only, none) or free text (custom, --text).
 # Scopes, the narrowest first: lane > lane type (pattern) > repository (session file, then the
 # committed .herdr-graph/settings.yaml) > session > the default of the lane type. A lane type
 # with no pull request (investigate, plan, review, adopt, task) keeps its default unless its lane type
@@ -15,10 +15,16 @@
 #     ignore-ci has an explicit value for the lane (src/ci.sh, gp_ci_ignored);
 #   - none: no gate and no review: the engine skips gate, review and post nodes (gp_none);
 #   - local is the full suite (strict): lane.sh new takes the repository's gate as ci-local does,
-#     unless ci-local has an explicit value (gp_new_preset).
-# Needs: session_json (src/afk.sh), repo_entry, repo_setting, lane_file (src/common.sh).
+#     unless ci-local has an explicit value (gp_new_preset);
+#   - ci-browser: the lane lands only when CI passed (gp_ci_required, src/ci.sh): no check at all, only
+#     skipped checks and a job that GitHub never started are no pass.
+# Every set policy also reaches the agents: gp_brief is the "## Tests here and on GitHub" section of a
+# brief (engine.sh node_brief) and of a follow-up (brief.sh), gp_unaware names the lanes whose agent
+# works with an older one, and gp_gate_warning says when a gate command looks as if it breaks it.
+# Needs: session_json, lane_session, setting_state (src/afk.sh), repo_entry, repo_setting, repo_registry,
+# state_root, lane_file (src/common.sh).
 
-GP_PRESETS="hotfix fast strict ci-only none custom"
+GP_PRESETS="hotfix fast strict ci-browser ci-only none custom"
 # the lane types, in the order the status table shows them
 GP_TYPES="hotfix fast solo pair preview atomic improve investigate plan review adopt task"
 
@@ -32,6 +38,7 @@ gp_preset_values() { # preset -> "local<TAB>remote", the short words of the stat
         hotfix) printf 'none + self-review\tno CI wait\n' ;;
         fast) printf 'focused+shellcheck\tCI ignored\n' ;;
         strict) printf 'full + shellcheck\tCI + code review\n' ;;
+        ci-browser) printf 'no browser tests\tCI incl. browser\n' ;;
         ci-only) printf 'none\tCI is the gate\n' ;;
         none) printf 'none, no review\tno CI wait\n' ;;
         *) printf 'custom, see below\tcustom\n' ;;
@@ -133,7 +140,7 @@ gp_status() {
 
 # session.sh writes the value (it owns the lock); this checks it first
 gp_check_value() { # preset text -> dies with a usage error when the value is not one
-    case " $GP_PRESETS " in *" $1 "*) ;; *) die "gate-policy takes hotfix, fast, strict, ci-only, none or custom (--text \"...\"), status or clear" 2 ;; esac
+    case " $GP_PRESETS " in *" $1 "*) ;; *) die "gate-policy takes hotfix, fast, strict, ci-browser, ci-only, none or custom (--text \"...\"), status or clear" 2 ;; esac
     [ "$1" != custom ] || [ -n "$2" ] || die "gate-policy custom needs --text \"<what must pass locally and on GitHub>\"" 2
     case "$2" in *[[:cntrl:]]*) die "--text must be one line of text" 2 ;; esac
 }
@@ -177,4 +184,185 @@ gp_focused_default() {
     [ "$1" = default ] || return 1
     case "$(gp_default_values "$2")" in focused*) return 0 ;; esac
     return 1
+}
+
+# gp_ci_required SESSION REPO LANE -> 0 when the set policy is ci-browser: the lane lands only when CI passed
+gp_ci_required() {
+    local root res
+    root="$(gp_root "$2")"
+    [ -n "$root" ] && [ -n "$3" ] || return 1
+    res="$(gp_resolve "$(session_json "$1")" "$root" "$(gp_lane_type "$root" "$3")" "$3")"
+    [ "${res%%$'\t'*}" = ci-browser ]
+}
+
+# ---- the policy in the briefs ----------------------------------------------------------------------
+GP_SECTION="## Tests here and on GitHub"
+
+# gp_role ROLE: 0 for a role that can run tests. Named are the roles that run none, so a role of the
+# user's own and an agent with no recorded role get the section
+gp_role() {
+    case "$1" in
+        monitor | poster | fetcher | task-reporter | ui-options-designer | ui-reporter | ui-researcher | ui-taste) return 1 ;;
+    esac
+    return 0
+}
+
+# gp_brief SESSION REPO TYPE LANE ROLE: the section of a brief, read from the settings now, or nothing:
+# no policy is set for the lane, or the role runs no tests. A free text goes in word for word.
+gp_brief() {
+    local res preset text here="" remote=""
+    gp_role "$5" || return 0
+    res="$(gp_resolve "$(session_json "$1")" "$(gp_root "$2")" "$3" "$4")"
+    preset="${res%%$'\t'*}" text="${res#*$'\t'}"
+    text="${text#*$'\t'}"
+    case "$preset" in
+        hotfix) here="no gate and no suite. Review your own diff once."
+            remote="nobody waits for a CI that still runs." ;;
+        fast) here="only the focused tests of the changed parts, and shellcheck."
+            remote="a CI result does not hold this lane." ;;
+        strict) here="the full suite and shellcheck must pass. When the lane has a gate node, that node runs the full suite, not you."
+            remote="CI and a code review must pass before the merge." ;;
+        ci-browser) here="the lint, the types and the unit tests of the changed parts. Run no browser or end-to-end test on this computer, also not a single one."
+            remote="CI runs the rest, browser tests included. The lane can merge only when CI passed, unless the user set ignore-ci. Read a browser failure in the CI log." ;;
+        ci-only) here="no test has to pass before you push. Run no suite."
+            remote="CI is the gate." ;;
+        none) here="no gate and no review. Run no suite."
+            remote="nobody waits for CI." ;;
+        custom) ;;
+        *) return 0 ;;
+    esac
+    printf '\n%s\nThe user set this gate policy (%s). Where another text of this brief says something else about which tests run here, this section wins.\n' "$GP_SECTION" "$preset"
+    if [ "$preset" = custom ]; then printf -- '- Here and on GitHub, in the user'"'"'s words: %s\n' "$text"
+    else printf -- '- Here: %s\n- On GitHub: %s\n' "$here" "$remote"; fi
+    case "$5" in browser-*) printf -- '- Your look at the running app is not a test suite: do it as your role says.\n' ;; esac
+}
+
+# gp_section < TEXT: the section in a brief, or nothing
+gp_section() {
+    awk -v h="$GP_SECTION" '$0 == h && !seen {on = seen = 1; print; next} on && /^## / {on = 0} on && NF'
+}
+
+# the section an agent got last: <state>/herdr-graph/gatepolicy/<agent>.md
+gp_known_file() { printf '%s/gatepolicy/%s.md\n' "$(state_root)" "$1"; }
+
+# gp_known_write AGENT < TEXT: records the section of a text that was sent. A whole brief without one
+# drops the record; a follow-up without one keeps it: the agent still has the older section
+gp_known_write() {
+    local t s f
+    t="$(cat)" f="$(gp_known_file "${1:?}")"
+    s="$(gp_section <<<"$t")"
+    if [ -n "$s" ]; then mkdir -p "${f%/*}" && printf '%s\n' "$s" >"$f"
+    elif grep -qx '## Brief' <<<"$t"; then rm -f "$f"; fi
+}
+
+# gp_lane_files: "root<TAB>lane file" for each open lane of the registered repositories
+gp_lane_files() {
+    local root d f
+    while IFS= read -r root; do
+        [ -d "$root" ] || continue
+        d="$(lane_dir "$root" 2>/dev/null)" || continue
+        for f in "$d"/*.yaml; do [ ! -f "$f" ] || printf '%s\t%s\n' "$root" "$f"; done
+    done < <(cat "$(repo_registry)" 2>/dev/null)
+}
+
+# gp_agent_brief AGENT: the section for a follow-up to a lane's agent; nothing for another agent
+gp_agent_brief() {
+    local root f lj role type lane owner
+    while IFS=$'\t' read -r root f; do
+        grep -qF -- "$1" "$f" 2>/dev/null || continue
+        lj="$(read_json "$f" 2>/dev/null)" || continue
+        IFS=$'\x1f' read -r lane type owner role < <(jq -r --arg a "$1" '. as $l
+            | ([(.nodes // {}) | to_entries[] | select(.value.agent == $a or .value.start.agent == $a) | .key][0]) as $n
+            | select($n != null or any((.owned // [])[]; .kind == "agent" and .status == "owned" and .name == $a))
+            | [.lane, .pattern // "", .owner // "",
+               (if $n != null then $l.graph[$n].agent // "" elif any((.data_requests // [])[]; .agent == $a) then "fetcher" else "" end)]
+            | join("\u001f")' <<<"$lj" 2>/dev/null) || continue
+        gp_brief "$(lane_session "" "$owner")" "$root" "$type" "$lane" "$role"
+        return 0
+    done < <(gp_lane_files)
+}
+
+# gp_unaware SESSION ROOT TYPE LANE: after a change of the scope that the arguments name (all "": the
+# session), one line with the open lanes that have an agent at work with another section than the lane's
+# policy gives now. At work: its node runs or is blocked, its brief is on the way, or a follow-up round
+# goes on. Nothing is sent to them.
+gp_unaware() {
+    local root f lj lane type owner node agent role ended at now names="" fd
+    fd="$(state_root)/followups"
+    while IFS=$'\t' read -r root f; do
+        [ -z "$2" ] || [ "$root" = "$2" ] || continue
+        [ -z "$4" ] || [ "$(path_base "$f" .yaml)" = "$4" ] || continue
+        lj="$(read_json "$f" 2>/dev/null)" || continue
+        while IFS=$'\x1f' read -r lane type owner node agent role ended; do
+            [ -n "$agent" ] || continue
+            [ -z "$3" ] || [ "$type" = "$3" ] || break
+            [ "$(lane_session "" "$owner")" = "$1" ] || break
+            gp_role "$role" || continue
+            # a node that ended: only while a later round of its agent goes on
+            if [ "$ended" != - ]; then
+                at="$(jq -r '.at // 0' "$fd/$agent.json" 2>/dev/null)"
+                [ "${at:-0}" -gt "$ended" ] || continue
+            fi
+            now="$(gp_brief "$1" "$root" "$type" "$lane" "$role" | gp_section)"
+            [ "$now" != "$(cat "$(gp_known_file "$agent")" 2>/dev/null)" ] || continue
+            names="$names${names:+, }$lane ($node)"
+        done < <(jq -r '. as $l | (.nodes // {}) | to_entries[] | .key as $n | .value as $v
+            | ($v.agent // $v.start.agent // "") as $a | select($a != "" and ($l.graph[$n].agent // "") != "")
+            | (if ($v.status | IN("running", "blocked")) or ($v.status == "starting" and (($v.start.step // "") | IN("brief", "sending", "sent", "unsure"))) then "-"
+               elif ($v.status | IN("done", "failed", "skipped")) then
+                   ([($l.goals // [])[] | select(.node == $n and .ended != null) | .ended | try fromdateiso8601 catch 0] | max // 0 | tostring)
+               else empty end) as $e
+            | [$l.lane, ($l.pattern // ""), ($l.owner // ""), $n, $a, $l.graph[$n].agent, $e] | join("\u001f")' <<<"$lj" 2>/dev/null)
+    done < <(gp_lane_files)
+    [ -z "$names" ] || printf 'NOTE open lanes with an agent at work that does not know this policy yet: %s. Nothing was sent to them: each gets it with its next brief or follow-up\n' "$names"
+}
+
+# ---- a gate command against the policy ---------------------------------------------------------------
+# gp_no_browser PRESET TEXT: 0 when the policy says that browser tests do not run on this computer: the
+# preset ci-browser, or a free text with a clause that forbids them here, or puts them on GitHub only
+gp_no_browser() {
+    [ "$1" != ci-browser ] || return 0
+    [ "$1" = custom ] || return 1
+    # shellcheck disable=SC2016  # a jq program
+    jq -en --arg t "$2" '$t | ascii_downcase | [splits("[;,.]| but ")]
+        | any(.[]; test("\\b(browsers?|playwright|cypress|selenium|puppeteer|e2e|end[- ]to[- ]end)\\b")
+            and (test("\\b(not|never) (on|in) (the )?(github|ci)\\b") | not)
+            and (test("\\b(here|local|locally|this (computer|machine|host))\\b") as $here
+                | test("\\b(github|ci|remote|remotely|pipeline)\\b") as $there
+                | if $there and ($here | not) then test("\\b(no|without)\\b") | not
+                  else test("\\b(no|not|never|without|skip|avoid|except|exclude|don.?t)\\b") end))' >/dev/null 2>&1
+}
+
+# gp_browser_run COMMAND: 0 when a part of the command names a browser test runner or an e2e run. An
+# excluded path, a lint of such a file and an install are none
+gp_browser_run() {
+    # shellcheck disable=SC2016  # a jq program
+    jq -en --arg c "$1" '$c | ascii_downcase | [splits("&&|\\|\\||[;|\n]")]
+        | any(.[]; gsub("--?[a-z-]*(exclude|ignore|skip|invert)[a-z-]*[= ]+(\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^ ]+)"; " ")
+            | gsub("\\bnot [a-z0-9_@-]+|![^ ]+|--no-browser|--browser[= ](false|none)"; " ")
+            | (test("^\\s*(([a-z_][a-z0-9_]*=[^ ]*|npx|bunx|npm|pnpm|yarn|bun|exec|dlx|run|--)\\s+)*(eslint|prettier|stylelint|biome|shellcheck|tsc|echo|grep|rg|git|ls)\\b") | not)
+              and (test("\\b(playwright|cypress) (install|verify|--version)") | not)
+              and (test("(^|[^a-z0-9])(playwright|cypress|puppeteer|selenium|testcafe|nightwatch|webdriverio|wdio|protractor|e2e|end-to-end)([^a-z0-9]|$)")
+                   or test("(^|[^a-z0-9])(browser[-_:/. ]?tests?|tests?[-_:/. ]browser)([^a-z0-9]|$)") or test("\\s--browser\\b")))' >/dev/null 2>&1
+}
+
+# gp_gate_warning SESSION REPO TYPE LANE COMMAND: one WARNING line when the command looks as if it breaks
+# the lane's set policy. It never refuses and never changes the command.
+gp_gate_warning() {
+    local res text
+    [ -n "$5" ] || return 0
+    res="$(gp_resolve "$(session_json "$1")" "$(gp_root "$2")" "$3" "$4")"
+    text="${res#*$'\t'}"
+    gp_no_browser "${res%%$'\t'*}" "${text#*$'\t'}" && gp_browser_run "$5" || return 0
+    printf 'WARNING: GATE AGAINST POLICY: the gate policy of %s (%s) runs no browser tests on this computer, and the gate looks as if it runs them: %s\n' \
+        "$4" "${res%%$'\t'*}" "${5//$'\n'/ ; }" >&2
+}
+
+# gp_unchecked SESSION REPO TYPE LANE: one line when ci-browser is set and ignore-ci is on for the lane
+gp_unchecked() {
+    local res ign
+    res="$(gp_resolve "$(session_json "$1")" "$(gp_root "$2")" "$3" "$4")"
+    [ "${res%%$'\t'*}" = ci-browser ] || return 0
+    ign="$(setting_state ignore-ci "$1" "$2" "$4" 2>/dev/null)"
+    case "$ign" in on*) printf 'WARNING: CI IGNORED: %s has the gate policy ci-browser and ignore-ci is %s: nothing checks the browser tests before the merge\n' "$4" "$ign" >&2 ;; esac
 }

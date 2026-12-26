@@ -19,7 +19,7 @@
 #               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
 #               --words, any type without --why (NO REASON), a --gate that the pattern has no gate node for (GATE UNUSED)
 #               [--gate-policy VALUE]   the lane's own gate policy (references/gate-policy.md), set before the lane exists, so
-#               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-only, none) or the user's text (words
+#               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-browser, ci-only, none) or the user's text (words
 #               with a space between them). The same as session.sh setting gate-policy ... --lane L, in the session of --owner
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
@@ -1134,6 +1134,9 @@ new)
                [ -z "$rgate" ] || rec=" (recommended: the repository's gate: $rgate)"
                [ -n "$rgate" ] || ! gp_focused_default "$gpnew" "$pattern" ||
                    rec=" (the default for $pattern: the tests of the changed parts plus the lint of the changed files)"
+               # ci-browser: never a repository gate that looks as if it runs browser tests
+               [ "$gpnew" != ci-browser ] || { [ -n "$rgate" ] && ! gp_browser_run "$rgate"; } ||
+                   rec=" (gate policy ci-browser: the lint, the types and the unit tests of the changed parts, no browser tests)"
                die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
         esac
     fi
@@ -1252,6 +1255,10 @@ new)
         printf 'WARNING: FAST WITHOUT WORDS: fast is for when the user asks for it; pass --words "<the user'"'"'s words>", or use solo\n' >&2
     [ -z "$gate" ] || jq -e 'any(.nodes[]; (.gate // "") != "")' <<<"$pjson" >/dev/null ||
         printf 'WARNING: GATE UNUSED: %s has no gate node, so nothing runs the gate command: %s\n' "$pattern" "$gate" >&2
+    # the lane's gate policy: a gate that looks as if it breaks it, and browser tests that nothing checks
+    gp_gate_warning "$gpsess" "$repo" "$pattern" "$lane" "$(jq -r --arg gate "$gate" '[$gate, ((.nodes // {})[] | .gate // empty | strings | split("{gate}") | join($gate))]
+        | map(select(. != "")) | unique | join("\n")' <<<"$pjson")"
+    gp_unchecked "$gpsess" "$repo" "$pattern" "$lane"
     if [ -n "$epic_in" ]; then
         epic_lane_changed "$repo" "$lane" "" "$epic_in"
         printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
@@ -2128,7 +2135,9 @@ set)
         [ -n "$moved" ] || [ -z "$own" ] || die "NOT SET: gate node(s) $own run their own command, not the lane's gate '$was'; changing the lane's gate would not change what they run. Start a new lane (lane.sh new --gate CMD) to run another gate" 6
         [ -z "$moved" ] || msg="$msg (gate nodes changed: $moved)"
     fi
-    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "workspace" then del(.queue.claim) else . end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}" ;;
+    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "workspace" then del(.queue.claim) else . end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}"
+    # a changed gate that looks as if it breaks the lane's gate policy: one warning, the value stays
+    [ "$key" != gate ] || gp_gate_warning "$(lane_session "" "$(yq -r '.owner // ""' "$file")")" "$repo" "$(yq -r '.pattern // ""' "$file")" "$lane" "$value" ;;
 agents)
     need_lane
     record_agents

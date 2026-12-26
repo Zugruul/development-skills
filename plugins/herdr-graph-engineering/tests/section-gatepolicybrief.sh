@@ -96,7 +96,8 @@ out="$(pset strict --lane ptext --repo "$P_REPO")"
 check "a lane scope names only that lane" "ptext (impl)" "$out"
 check_absent "and no other lane" "pdef" "$out"
 pset clear --lane ptext --repo "$P_REPO" >/dev/null
-check "a clear is a change too" "pnew (impl)" "$(pset clear --repo "$P_REPO")"
+pset clear --repo "$P_REPO" >/dev/null
+check "a clear is a change too" "pnew (impl)" "$(pset clear --lane pnew --repo "$P_REPO")"
 
 echo "== gate policy in briefs: a retry, the reviewer and the browser check =="
 pset ci-browser >/dev/null

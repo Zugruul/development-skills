@@ -9,7 +9,6 @@ G_TMP="$(mktemp -d)"
 G_REPO="$G_TMP/repo"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q -b main "$G_REPO" && git -C "$G_REPO" commit -q --allow-empty -m init
-G_ROOT="$(cd "$G_REPO" && pwd -P)"
 # gc SCRIPT ARGS...: a plugin script in the repository, stub herdr and gh, no pane
 gc() { local s="$1"; shift; (cd "$G_REPO" && { [ "$s" != merge ] || gh_stub_cache "$G_REPO" "$G_TMP"; } && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$G_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$G_TMP" GH_STUB_DIR="$G_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 printf '{}' >"$G_TMP/state.json"
