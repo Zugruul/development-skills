@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.159.3 — 2026-12-26
+
+- fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
+
 ### v0.159.2 — 2026-12-26
 
 - fix(herdr-graph-engineering): pr-ci.sh sees the gate policy of the pull request's lane (#1124) (`8c2309ba`)
@@ -2110,6 +2114,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.6.1 — 2026-12-26
+
+- fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
 
 ### v0.6.0 — 2026-12-26
 
