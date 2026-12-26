@@ -4,6 +4,7 @@ const _json = (o, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () =>
 window.fetch = async (url, opt = {}) => {
   if (opt.method === 'POST') {
     if (/api.answer/.test(url) && window.__down-- > 0) throw new TypeError('connection refused');
+    if (/api.answer/.test(url) && window.__refuse) return _json({ error: window.__refuse }, false);
     window.__posts.push({ url: String(url), body: JSON.parse(opt.body) }); return _json({ ok: true, url: 'http://127.0.0.1:1/x' });
   }
   return _json(/api.index/.test(url) ? { entries: window.__entries || [] } : window.__state);

@@ -62,6 +62,13 @@ im_post "$(im_body empty "$SEL" | jq -c '.images = []')" >/dev/null
 check "an empty list of images is no image" "false" "$(jq 'has("images")' "$UI_HUB_STATE/outbox/empty.json")"
 check "nothing of a request stays behind" 0 "$(im_left)"
 
+# a page of an older template opens and sends on this hub
+bash "$HUB" ask old "Card old" "$FIX/legacy-page.html" >/dev/null 2>&1
+_len="$(wc -c <"$FIX/legacy-page.html" | tr -d ' ')"
+check "an old page opens" "Content-Length: $_len" "$(im_get /decision/old)"
+check "and sends" '{"ok": true}' "$(im_post "$(jq -cn --arg s "$SEL" '{id: "old", selection: $s, keep: false}')")"
+check "its text arrives as it is" "$(tr '\n' '|' <<<"$SEL")" "$(jq -r .selection "$UI_HUB_STATE/outbox/old.json" | tr '\n' '|')"
+
 # --- one image, several images ------------------------------------------------
 im_card one
 out="$(im_post "$(im_body one "$SEL" 1 a.png)")"
