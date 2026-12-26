@@ -11,7 +11,7 @@ UO="$PLUGIN/scripts/ui-options.sh"
 _sctmp="$(mktemp -d)"
 r="$_sctmp/repo"; git_repo "$r"; mkdir -p "$r/sub/dir"
 tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
-check "template: declares a numeric version (5: one bar and one way to answer)" "5" "$tplv"
+check "template: declares a numeric version (6: a note takes images)" "6" "$tplv"
 # the options page uses the full window width: no max-width or auto side margin
 # on body, a small gutter, and a fixed data-canvas mock centred at its size
 _body="$(grep -E '^  body \{' "$PLUGIN/templates/ui-options.html")"
