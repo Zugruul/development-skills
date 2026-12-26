@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # hook.sh -- the client hooks (hooks/hooks.json): what an agent's own client says, as it happens.
-# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send     (the hook's JSON on stdin)
+# Usage: hook.sh stop|prompt|ask|ask-done|permission|denied|stop-failure|tool|send     (the hook's JSON on stdin)
 # These hooks load in every chat where the plugin is enabled, so a pane that is neither a lane
 # agent's nor the orchestrator's leaves after one file test, with no tool run (src/panes.sh).
 #
@@ -16,7 +16,13 @@
 #                 tool is AskUserQuestion (Claude Code), request_user_input (Codex) or question
 #                 (OpenCode, through opencode/herdr-graph.js). An answer the user gave there counts
 #                 as a message of the user's
-#   permission    the tool an approval is asked for
+#   permission    the tool an approval is asked for. Only the user answers it, in the agent's pane
+#   denied        an action that the auto mode check of Claude Code refused (PermissionDenied; Codex and OpenCode
+#                 have no such event). It has a file of its own beside the claim, <node>.refused.json, as the
+#                 stop event writes the claim again: the last refusal in plain words, the count of this turn
+#                 and a hash of each full command of this run. view.sh shows it as a NEEDS YOU item once the
+#                 turn ended. A new turn ends the item; the hashes stay until the node's next run. The hook
+#                 prints nothing: it never asks for a retry
 #   stop-failure  the client's own error (rate limit, login, ...)
 #   tool          a shell call ended: a pull request it closed (gh pr close) is attached to the lane
 #   send          (also in the orchestrator's pane) before a shell call that runs herdr agent prompt or the
@@ -219,8 +225,53 @@ link_prs() {
     done
 }
 
+# action_json PROTECTED: the action of a tool call: {action, ref, full}. action: plain words, then the command,
+# file or address; ref: the tool and the same; full: the whole command, for its hash only. A secret is replaced
+# (src/probe.sh). A protected lane keeps only what kind of action it is.
+action_json() {
+    local raw
+    raw="$(field '.tool_input | if type == "object" then (.command // .cmd // .file_path // .notebook_path // .path // .url // .query // "") | if type == "array" then map(tostring) | join(" ") else tostring end else "" end')"
+    jq -cn --arg t "$(field '.tool_name // "" | tostring')" --arg d "$(printf '%s' "$raw" | probe_mask)" --arg full "${raw:-$(field '.tool_input | tojson')}" --arg p "$1" '
+        def cut: gsub("[\r\n\t]+"; " ") | .[0:200];
+        ({bash: "Run a command", shell: "Run a command", exec_command: "Run a command", local_shell: "Run a command", unified_exec: "Run a command",
+          edit: "Change a file", multiedit: "Change a file", notebookedit: "Change a file", apply_patch: "Change a file", write: "Write a file",
+          read: "Read a file", grep: "Search in files", glob: "Search for files", webfetch: "Open a web page", websearch: "Search the web", web_search: "Search the web",
+          external_directory: "Use a folder outside the checkout", task: "Start a subagent", agent: "Start a subagent"}[$t | ascii_downcase]
+         // (if $t == "" then "Use a tool" else "Use the tool \($t)" end)) as $label
+        | {action: ((if $p == "" and $d != "" then "\($label): \($d)" else $label end) | cut),
+           ref: ("\(if $t == "" then "a tool" else $t end): \(if $p == "" then $d else "(protected)" end)" | cut), full: $full}'
+}
+
+# denied_note OUT RUN PROTECTED: one more refused action into OUT. Two refusals can come at once: a lock of its own
+denied_note() {
+    local l="${1%.json}.lock" i=0 act sum reason old
+    act="$(action_json "$3")" && [ -n "$act" ] || return 0
+    sum="$(jq -rj .full <<<"$act" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d" " -f1)"
+    reason="$(field '.reason // "" | tostring')"
+    mkdir -p "${1%/*}" || return 0
+    until lock_mkdir "$l"; do
+        # a lock whose hook was stopped (20 s is its time limit) is taken over
+        [ -z "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rm -rf "${l:?}"
+        i=$((i + 1)); [ "$i" -lt 100 ] || return 0
+        sleep 0.1
+    done
+    old="$(jq -c --arg r "$2" 'objects | select(.run == $r)' "$1" 2>/dev/null)" || old=""
+    jq -c --arg run "$2" --arg at "$(now)" --arg sum "$sum" --arg p "$3" --arg reason "$(printf '%s' "$reason" | probe_mask)" \
+        --argjson old "${old:-null}" '
+        ($old // {}) as $o
+        # no verdict of the check: nobody judged the action
+        | ($reason | test("^(Auto mode could not evaluate this action|Classifier unavailable)") | not) as $judged
+        | {kind: "refused", source: "denied-hook", run: $run, at: $at, open: true, action, judged: $judged,
+           # a protected lane keeps only the name of the rule, which holds no text of the lane
+           reason: ($reason | gsub("[\r\n\t]+"; " ") | if $p == "" or ($judged | not) then .[0:200] else (capture("^(?<r>\\[[^\\]]{1,80}\\])").r // "") end),
+           count: ((if $o.open == true then $o.count else 0 end) + 1), total: (($o.total // 0) + 1),
+           sums: ((($o.sums // []) - [$sum]) + [$sum] | .[-100:])}' <<<"$act" >"$1.$$" && mv "$1.$$" "$1"
+    rm -f "$1.$$"
+    lock_rmdir "$l"
+}
+
 lane_hook() {
-    local ref repo lane node agent file run dir out claim bg said ask live=""
+    local ref repo lane node agent file run dir out claim bg said ask act protected refused live=""
     ref="$(cat "$panes/$key.lane" 2>/dev/null)"
     repo="$(jq -r .repo <<<"$ref")" lane="$(jq -r .lane <<<"$ref")" node="$(jq -r .node <<<"$ref")" agent="$(jq -r .agent <<<"$ref")"
     file="$(lane_file "$repo" "$lane")"
@@ -233,7 +284,18 @@ lane_hook() {
     dir="$(lane_dir "$repo")"
     out="$(claim_file "$dir" "$lane" "$node")"
     jq -e . >/dev/null 2>&1 <<<"$input" || return 0
+    refused="${out%.json}.refused.json"
+    protected=""
+    case "$event" in permission | denied)
+        # the mask of secrets (probe_mask)
+        # shellcheck source=src/probe.sh
+        . "$HERE/src/probe.sh"
+        protected="$(read_json "$file" | jq -r '(.data.tags // []) | join(",")')" ;; esac
     case "$event" in
+        denied)
+            denied_note "$refused" "$run" "$protected"
+            signal
+            return 0 ;;
         stop)
             claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
@@ -253,6 +315,11 @@ lane_hook() {
         prompt)
             ! jq -e '.kind == "question" or .result == "question"' "$out" >/dev/null 2>&1 || live=1
             rm -f "$out"
+            # the refusals of the turn before are over; their hashes stay
+            if [ -f "$refused" ]; then
+                jq -c --arg at "$(now)" '.open = false | .over_at = $at' "$refused" >"$refused.$$" && mv "$refused.$$" "$refused"
+                rm -f "$refused.$$"
+            fi
             ask="$(field '.prompt // ""')"
             ! from_user "$agent" "$ask" || tab_answer "$repo" "$lane" "$node" "${ask:0:1000}" "$live"
             signal
@@ -271,7 +338,8 @@ lane_hook() {
         permission)
             # the question dialog asks permission too: its question claim says more
             ! question_tool || return 0
-            claim="$(field '{kind: "permission", source: "permission-hook", ref: ("\(.tool_name // "a tool"): \(.tool_input | objects | .command // .file_path // .url // "")" | gsub("[\r\n\t]+"; " ") | .[0:200])} | tojson')" ;;
+            act="$(action_json "$protected")"
+            claim="$(jq -c '{kind: "permission", source: "permission-hook", ref, action}' <<<"$act")" ;;
         stop-failure)
             claim="$(field '{kind: "failure", source: "stop-failure-hook", ref: ((.error // .error_type // .reason // "unknown error") | if type == "string" then . else tojson end | gsub("[\r\n\t]+"; " ") | .[0:200])} | tojson')" ;;
         *) return 0 ;;

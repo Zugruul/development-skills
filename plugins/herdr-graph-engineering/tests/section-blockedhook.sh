@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=_blockeditem.sh
-. "$PLUGIN/tests/_blockeditem.sh"
+. "$HERE/_blockeditem.sh"
 
 echo "== blockedhook: the hook records a refused action and decides nothing =="
 blane r1
@@ -32,7 +32,8 @@ check_eq "the other form of no verdict" "false" "$(jq -r .judged "$B_F")"
 B_SEC="ghp_$(printf 'a%.0s' {1..30})"
 bhook denied "$(jq -cn --arg c "curl -H 'Authorization: Bearer $B_SEC' https://x.test/$(printf 'y%.0s' {1..400})" '{tool_name: "Bash", tool_input: {command: $c}, reason: "[X]"}')" >/dev/null
 check_absent "a secret is replaced" "$B_SEC" "$(cat "$B_F")"
-check_rc "the action is 200 characters or less" 0 "$([ "$(jq '.action | length' "$B_F")" -le 200 ]; echo $?)"
+bhook denied "$(jq -cn --arg c "echo $(printf 'y%.0s' {1..400})" '{tool_name: "Bash", tool_input: {command: $c}, reason: "[X]"}')" >/dev/null
+check_eq "the action is cut at 200 characters" "200" "$(jq '.action | length' "$B_F" 2>/dev/null)"
 bhook denied '{"tool_name":"mcp__docs__write","tool_input":{"a":1},"reason":"[X]"}' >/dev/null
 check_eq "an unknown tool keeps its name" "Use the tool mcp__docs__write" "$(jq -r .action "$B_F")"
 bhook denied '{"tool_name":"Edit","tool_input":{"file_path":"/a/b.txt"},"reason":"[X]"}' >/dev/null

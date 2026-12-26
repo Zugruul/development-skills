@@ -5,7 +5,7 @@
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=_blockeditem.sh
-. "$PLUGIN/tests/_blockeditem.sh"
+. "$HERE/_blockeditem.sh"
 
 echo "== blockedprompt: a refusal, then a result: no item =="
 blane r2
@@ -31,7 +31,7 @@ bview
 check_eq "a check that ended with a refusal and no step: an item" "refused" "$(bv mon '.blocks[0].kind')"
 bhook prompt '{"prompt":"check now"}' >/dev/null
 bhook denied "$B_DENY" >/dev/null
-bhook stop '{"last_assistant_message":"NODE monitor STEP check1 RESULT: pass","background_tasks":[]}' >/dev/null
+bhook stop '{"last_assistant_message":"NODE monitor STEP: check1 pass r.md","background_tasks":[]}' >/dev/null
 bagent "$B_AG" "done"
 bview
 check_eq "a check that reported its step: none" "0" "$(bv mon '(.blocks // []) | length')"

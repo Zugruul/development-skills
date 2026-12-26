@@ -1144,6 +1144,12 @@ act() { # repo file
             [ "$paused" != null ] || start_ready "$r" "$f"
             # an after-merge node whose agent is gone or stopped holds the lane: say so, with the action
             view_entry "$n" "{}"
+            # an action of it was refused: it holds the lane too, but only the user goes on with it, in its pane
+            out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and (.drift.kind // "") == "refused")] | first // empty | "\(.node) (\(.agent))"' <<<"$VE" 2>/dev/null)" || out=""
+            if [ -n "$out" ]; then
+                printf 'WAIT %s after the merge: %s waits for you: an action was refused; go to its pane and tell it what you decide\n' "$n" "$out"
+                return 0
+            fi
             out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and ((.drift.kind // "") | IN("gone", "stopped", "agent-failed")))] | first // empty
                 | "\(.node) agent \(if .drift.kind == "gone" then "gone" else "stopped" end)\u001f\(.node)"' <<<"$VE" 2>/dev/null)" || out=""
             if [ -n "$out" ]; then
@@ -1470,6 +1476,7 @@ post_check_do() {
 # waited on has ended) gets one prompt per run: read what finished and go on, then end as the brief
 # says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
 # tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
+# A "refused" one (the client's check stopped an action of it) gets neither: only the user goes on with it.
 nudge_stopped() {
     local r="$1" f="$2" lj n ve node agent run pane tf out rc
     lj="$(read_json "$f" 2>/dev/null)" || return 0

@@ -5,7 +5,7 @@
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=_blockeditem.sh
-. "$PLUGIN/tests/_blockeditem.sh"
+. "$HERE/_blockeditem.sh"
 
 echo "== blockeditem: the turn ended after a refusal: an item, no nudge =="
 blane r1
@@ -48,7 +48,10 @@ check_eq "one event" "1" "$(bconds | jq '[.[] | select(.lane == "r1" and .node =
 check_eq "it does not wait the 30 s of a stopped" "1 0" "$(bpend refused) $(bpend stopped)"
 
 echo "== blockeditem: a new turn ends the item, the hash stays =="
+: >"$B_TMP/calls.log"
 bhook prompt '{"prompt":"go on"}' >/dev/null
+btick r1
+check_eq "the user answered, Herdr still says idle: no nudge on top of it" "0 0" "$(bprompts) $(bv r1 '.blocks | length')"
 bagent "$B_AG" working
 bview
 check_eq "no item" "0 working" "$(bv r1 '"\(.blocks | length) \(.section)"')"
@@ -58,7 +61,7 @@ bagent "$B_AG" idle
 : >"$B_TMP/calls.log"
 btick r1
 check_eq "a later stop with no refusal is a stop again" "0" "$(bv r1 '.blocks | length')"
-check_eq "and gets its one nudge" "1" "$(bprompts)"
+check "and gets its one nudge" "DID r1 nudged impl" "$B_OUT"
 bhook prompt '{"prompt":"go on"}' >/dev/null
 for t in "git push origin a" "git push origin b" "git push --force origin c"; do
     bhook denied "$(jq -cn --arg c "$t" '{tool_name: "Bash", tool_input: {command: $c}, reason: "[Git Destructive]"}')" >/dev/null
@@ -68,6 +71,7 @@ bagent "$B_AG" idle
 bview
 check_eq "three refusals in a turn: the last one, and the count" "Run a command: git push --force origin c 3" "$(bv r1 '.blocks[0] | "\(.action) \(.count)"')"
 B_REF2="$(bconds | jq -r '.[] | select(.lane == "r1" and .node == "impl") | "\(.reason) \(.ref)"')"
-check_rc "the next refusal is another event" 0 "$([ -n "$B_REF2" ] && [ "$B_REF2" != "$B_REF1" ]; echo $?)"
+check "the next refusal is an event too" "refused " "$B_REF2"
+check_absent "of its own" "$B_REF1" "$B_REF2"
 
 bdone
