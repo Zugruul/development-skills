@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.158.0 — 2026-12-26
+
+- feat(herdr-graph): the servers list shows ports, opens them with one press, and names the environment (#1120) (`ac6bda3e`)
+
+### v0.157.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): an agent that waits in its own pane shows under needs you, with focus only (#1117) (`9d687717`)
+
 ### v0.156.4 — 2026-12-24
 
 - fix(herdr-graph-engineering): a queued lane that starts moves at once, under one claim (#1114) (`dd538bc7`)

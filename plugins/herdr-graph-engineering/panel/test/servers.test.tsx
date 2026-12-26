@@ -12,7 +12,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows, type Row} from '../src/model/rows.js';
 import {isSelectable} from '../src/model/row-model.js';
-import {itemMark, parseResults, parseServers, serverCount, serverName, serverRowId, serverState, webUrl} from '../src/model/servers.js';
+import {itemMark, parseResults, parseServers, serverCount, serverName, serverPorts, serverRowId, serverState, webUrl} from '../src/model/servers.js';
 import {splitWidth} from '../src/model/layout.js';
 import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -131,10 +131,10 @@ test('webUrl: http and https only, and no character that a shell of the opener r
 test('eight servers: the header counts the states, each row has its mark, name and count, a long name is cut', () => {
   const out = frame(snapOf(EIGHT), 60);
   assert.match(out, /SERVERS \(8\) +4 up · 1 down · 2 unknown · 1 ended/);
-  assert.match(out, /● local - feat-search +1\/3/);
+  assert.match(out, /● local - feat-search {2}:3000 +1\/3/);
   assert.match(out, /× local - fix-login/);
   assert.match(out, /\? ephemeral - demo-7/);
-  assert.match(out, /● local - chore-deps +2\/2 ✓/);
+  assert.match(out, /● local - chore-deps {2}:3000 +2\/2 ✓/);
   assert.match(out, /local - feat-invoice-export\S*…/);
   assert.match(out, /– ephemeral - pr-9 +ended/);
 });
@@ -163,7 +163,7 @@ test('a wide pane shows the selected server beside the list, with its links and 
   const snap = snapOf(EIGHT);
   const out = frame(snap, 120, 30, {cursorId: idOf(snap, 'feat-search')});
   assert.match(out, /SERVERS \(8\) .*│ local - feat-search +● up 1\/3/);
-  assert.match(out, /› ● local - feat-search +1\/3 │/);
+  assert.match(out, /› ● local - feat-search {2}:3000 +1\/3 │/);
   assert.match(out, /shop · lane feat-search · version a1b2c3/);
   assert.match(out, /LINKS/);
   assert.match(out, /app +http:\/\/127\.0\.0\.1:3000 +\[open\] \[copy\]/);
@@ -228,7 +228,6 @@ test('o opens and y copies the link at the cursor; on an item, the link that giv
   const p = panel(snapOf(EIGHT), 60);
   p.pick('feat-search');
   assert.equal(p.key('y'), null, 'in the list y copies nothing');
-  assert.equal(p.key('o'), null, 'in the list o opens no server link');
   p.key('', {return: true});
   p.key('j');
   assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'https://git.example.test/shop/pull/12', web: true});
@@ -255,6 +254,84 @@ test('clicks: [open], [copy] and a box act, also in the wide preview; the pointe
   assert.equal(interactiveAt(p.state, box.line, box.col, p.ctx()), true);
   const title = p.cell('LINKS');
   assert.equal(interactiveAt(p.state, title.line, title.col, p.ctx()), false);
+});
+
+/** The list row of a server as drawn, and a click on a text of it. */
+const rowText = (snap: ViewSnapshot, id: string, columns: number, more: Partial<PanelState> = {}): string => {
+  const line = frame(snap, columns, 30, more).split('\n').find((l) => l.includes(`- ${id.slice(0, 8)}`));
+  assert.ok(line !== undefined, `no row ${id}`);
+  return line;
+};
+const link = (label: string, url: string): Server['links'][number] => ({label, url, check: false});
+const PORTS = srv('local', 'my-feature', {links: [link('pull request', 'https://git.example.test:8443/1'), link('app', 'http://localhost:4300'), link('docs', 'http://localhost:4300/docs'), link('api', 'http://127.0.0.1:4301'), link('db', 'http://192.168.1.5:4302')],
+  items: [item(1, 'a')]});
+
+test('the ports of a local server: each one time, with its first link; none of another host; none when it is not local', () => {
+  assert.deepEqual(serverPorts(PORTS), [{port: 4300, url: 'http://localhost:4300'}, {port: 4301, url: 'http://127.0.0.1:4301'}, {port: 4302, url: 'http://192.168.1.5:4302'}]);
+  assert.deepEqual(serverPorts({...PORTS, type: 'staging'}), []);
+  assert.deepEqual(serverPorts(DEMO), []);
+  const of = (url: string): number[] => serverPorts(srv('local', 'x', {links: [link('a', url)]})).map((p) => p.port);
+  assert.deepEqual(of('http://localhost/x'), [80], 'the port of the scheme');
+  assert.deepEqual(of('HTTPS://LOCALHOST?x'), [443]);
+  for (const h of ['[::1]', '[fd00::1]', '0.0.0.0', 'app.localhost', '10.1.2.3', '172.16.0.1', '172.31.0.1', '169.254.1.1']) assert.deepEqual(of(`http://${h}:81`), [81], h);
+  for (const h of ['172.32.0.1', '11.0.0.1', 'localhost.example.test', '10.example.test']) assert.deepEqual(of(`http://${h}:81`), [], h);
+  assert.deepEqual([...of('http://localhost:0'), ...of('http://localhost:70000')], [], 'no port has that number');
+});
+
+test('the row shows the ports; the last ones become +N; the name wins on a narrow panel', () => {
+  const snap = snapOf([PORTS, PR], []);
+  assert.match(rowText(snap, 'my-feature', 60), /\? local - my-feature {2}:4300 :4301 :4302 +0\/1/);
+  assert.match(rowText(snap, 'my-feature', 40), /\? local - my-feature {2}:4300 \+2 +0\/1/);
+  const narrow = rowText(snap, 'my-feature', 32);
+  assert.match(narrow, /local - my-feature +0\/1/);
+  assert.doesNotMatch(narrow, /[:+]\d/);
+  assert.doesNotMatch(rowText(snap, 'pr-1234', 60), /:\d/);
+  for (let w = 30; w < 70; w++) assert.doesNotMatch(rowText(snap, 'my-feature', w), /my-f\S*… +[:+]\d/, `no port beside a cut name: ${w}`);
+});
+
+test('one press on a port opens its first link at once; another part of the row does what it did; o opens the first link', () => {
+  const p = panel(snapOf([PORTS, FIX, PR], []), 60);
+  const at = (id: string, text: string): {line: number; col: number} => {
+    const c = p.ctx();
+    const r = c.rows.findIndex((x) => x.kind === 'server' && x.server.id === id);
+    const col = `  ? ${serverName((c.rows[r] as Extract<Row, {kind: 'server'}>).server)}  :4300 :4301 :4302`.indexOf(text);
+    assert.ok(r >= 0 && col >= 0);
+    return {line: c.layout.listTop + r, col};
+  };
+  p.pick('fix-login');
+  assert.deepEqual(p.send({type: 'click', ...at('my-feature', ':4300')}), {type: 'openUrl', url: 'http://localhost:4300', web: true}, 'also on a row that is not selected');
+  assert.equal(p.state.mode, 'list', 'no detail screen');
+  assert.deepEqual(p.send({type: 'click', ...at('my-feature', ':4301')}), {type: 'openUrl', url: 'http://127.0.0.1:4301', web: true});
+  p.send({type: 'hover', ...at('my-feature', ':4301')});
+  assert.equal(p.state.hoverLink, 'http://127.0.0.1:4301', 'the port shows that it can be pressed');
+  p.send({type: 'hover', ...at('my-feature', 'my-f')});
+  assert.equal(p.state.hoverLink, null);
+  p.pick('fix-login');
+  assert.equal(p.send({type: 'click', ...at('my-feature', 'my-f')}), null, 'the first click on the name selects');
+  assert.equal(p.state.mode, 'list');
+  assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'https://git.example.test:8443/1', web: true});
+  assert.equal(p.state.mode, 'list');
+  p.send({type: 'click', ...at('my-feature', 'my-f')});
+  assert.equal(p.state.mode, 'detail', 'the second one opens the detail');
+  p.key('', {escape: true});
+  assert.equal(p.send({type: 'click', line: at('pr-1234', 'pr-1').line, col: 26}), null, 'a server that is not local has no port to press');
+  const none = panel(snapOf([DEMO]), 60);
+  none.pick('demo-7');
+  assert.equal(none.key('o'), null);
+  assert.match(none.state.message, /no link/);
+});
+
+test('a row that asks for its deletion: a press on a port that shows opens it, one on a hidden port only cancels', () => {
+  const press = (columns: number, col: number): readonly [Effect | null, string | null] => {
+    const p = panel(snapOf([PORTS], []), columns);
+    p.pick('my-feature');
+    p.key('x');
+    const e = p.send({type: 'click', line: p.ctx().layout.listTop + p.at(), col});
+    return [e, p.state.noteArmed];
+  };
+  const col = '  ? local - my-feature  '.length;
+  assert.deepEqual(press(70, col), [{type: 'openUrl', url: 'http://localhost:4300', web: true}, null]);
+  assert.deepEqual(press(46, col), [null, null]);
 });
 
 test('delete takes two steps, by x or by its button; any other key cancels it', () => {
