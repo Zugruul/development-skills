@@ -41,6 +41,36 @@ check_eq "a file tool names the file" "Change a file: /a/b.txt" "$(jq -r .action
 bhook denied 'not json' >/dev/null; rc=$?
 check_rc "bad input never fails the agent" 0 "$rc"
 
+echo "== blockedhook: a large input never loses the refusal or the prompt =="
+B_BIG="$B_TMP/big.txt"; head -c 200000 /dev/zero | tr '\0' 'y' >"$B_BIG"
+blarge() { # lane input-json-file action-prefix
+    blane "$1"
+    bhook denied "$(jq -c '. + {reason: ("[X] " + $t[0:150000])}' --rawfile t "$B_BIG" "$2")" >/dev/null
+    B_F="$B_DIR/claims/$1/impl.refused.json"
+    check "$1: the refusal is kept, with its action" "$3" "$(jq -r .action "$B_F" 2>/dev/null)"
+    check_eq "$1: cut at 200 characters" "true" "$(jq '(.action | length) <= 200 and (.reason | length) == 200' "$B_F" 2>/dev/null)"
+    bhook permission "$(cat "$2")" >/dev/null
+    check "$1: the permission prompt too" "permission $3" "$(jq -r '"\(.kind) \(.action)"' "$B_DIR/claims/$1/impl.json" 2>/dev/null)"
+    bhook stop "$B_STOP" >/dev/null
+    bagent "$B_AG" idle
+    : >"$B_TMP/calls.log"
+    btick "$1"
+    check_eq "$1: the engine does not prompt it" "0" "$(bprompts)"
+    check_eq "$1: it needs the user" "refused" "$(bv "$1" '.blocks[0].kind')"
+}
+jq -cn --rawfile t "$B_BIG" '{tool_name: "Bash", tool_input: {command: ("echo " + $t)}}' >"$B_TMP/big1.json"
+blarge big1 "$B_TMP/big1.json" "Run a command: echo yyy"
+check_eq "the hash is of the full command" "$({ printf 'echo '; cat "$B_BIG"; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)" "$(jq -r '.sums[-1]' "$B_F" 2>/dev/null)"
+jq -cn --rawfile t "$B_BIG" '{tool_name: "mcp__docs__publish", tool_input: {content: $t}}' >"$B_TMP/big2.json"
+blarge big2 "$B_TMP/big2.json" "Use the tool mcp__docs__publish"
+# a text that cannot be masked: the refusal is kept with the name of the tool only
+blane nomask
+B_JQ="$(command -v jq)"
+printf '#!/bin/sh\ncase "$1" in -Rjs) exit 5 ;; esac\nexec "%s" "$@"\n' "$B_JQ" >"$B_BIN/jq"; chmod +x "$B_BIN/jq"
+bhook denied "$B_DENY" >/dev/null
+rm -f "${B_BIN:?}/jq"
+check_eq "a mask that fails: the tool only" "Run a command" "$(jq -r .action "$B_DIR/claims/nomask/impl.refused.json" 2>/dev/null)"
+
 echo "== blockedhook: a protected lane shows no text of the action =="
 blane r4
 B_LF="$B_DIR/r4.yaml" yq -i '.data = {"tags": ["phi"]}' "$B_DIR/r4.yaml"
@@ -50,7 +80,14 @@ check_eq "only what kind of action" "Run a command" "$(jq -r .action "$B_DIR/cla
 check_absent "no text in the files" "patients.csv" "$(cat "$B_DIR"/claims/r4/*.json)"
 
 echo "== blockedhook: after the merge a refusal holds the lane, with the right words =="
-check "engine.sh holds the lane" "waits for you: an action was refused" "$(cat "$PLUGIN/scripts/engine.sh")"
+blane mg
+yq -i '.state = "merged" | .graph.impl.after_merge = true' "$B_DIR/mg.yaml"
+bhook denied "$B_DENY" >/dev/null
+bhook stop "$B_STOP" >/dev/null
+bagent "$B_AG" idle
+btick mg
+check "the tick holds the lane for the user" "waits for you: an action was refused" "$B_OUT"
+check_absent "it does not say to start it again" "start it again" "$B_OUT"
 
 echo "== blockedhook: no text tells the orchestrator to answer a permission prompt =="
 B_RU="$(cat "$PLUGIN/references/running.md")"

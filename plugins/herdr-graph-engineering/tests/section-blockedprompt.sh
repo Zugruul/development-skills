@@ -18,9 +18,12 @@ check_eq "the result wins" "0" "$(bv r2 '(.blocks // []) | length')"
 echo "== blockedprompt: work in the background shows no item yet =="
 blane r5
 bhook denied "$B_DENY" >/dev/null
-bagent "$B_AG" idle "$(printf 'I wait.\n\n> \n  1 shell still running')"
-bs engine tick --repo "$B_REPO" --lane r5 --wait >/dev/null 2>&1
+bagent "$B_AG" idle "$(grep -v "RESULT:" "$FIX/screen-claude-background.txt")"
+bview; bview
 check_eq "not judged yet: no item" "0" "$(bv r5 '(.blocks // []) | length')"
+bagent "$B_AG" idle "I stop here."
+bview; bview
+check_eq "the work ended: the item shows" "refused" "$(bv r5 '.blocks[0].kind')"
 
 echo "== blockedprompt: a monitor lane =="
 blane mon monitor monitor targets=x
@@ -50,8 +53,9 @@ check_absent "drift.sh never asks to relay it" "lane.sh ask" "$B_OUT"
 check "lane.sh item: not stale" "OPEN: p1 waits for the user" "$(bs lane item --repo "$B_REPO" --lane p1 2>&1)"
 bs engine tick --repo "$B_REPO" --lane p1 --wait >/dev/null 2>&1
 B_PF="$B_TMP/brief.txt"; echo hello >"$B_PF"
-HERDR_GRAPH_BRIEF_WAIT=1 bs brief send --agent "$B_AG" --pane "$(jq -r --arg a "$B_AG" '.agents[$a].pane_id' "$B_TMP/state.json")" --file "$B_PF" >/dev/null 2>&1
-bs model-switch --repo "$B_REPO" --lane p1 --node impl --model opus >/dev/null 2>&1
+B_P="$(jq -r --arg a "$B_AG" '.agents[$a].pane_id' "$B_TMP/state.json")"
+check "brief.sh refuses" "is blocked on a dialog" "$(HERDR_GRAPH_BRIEF_WAIT=1 bs brief send --agent "$B_AG" --pane "$B_P" --file "$B_PF" 2>&1)"
+check "model-switch.sh refuses" "it is blocked" "$(bs model-switch --agent "$B_AG" --pane "$B_P" --model opus 2>&1)"
 bs engine start --repo "$B_REPO" --lane p1 --node impl >/dev/null 2>&1
 check_absent "the tick, brief.sh, model-switch.sh and a start press nothing in it" "send-keys" "$(cat "$B_TMP/calls.log")"
 check_absent "and send no text" "agent prompt $B_AG" "$(cat "$B_TMP/calls.log")"

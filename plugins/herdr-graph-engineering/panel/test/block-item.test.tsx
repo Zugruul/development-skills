@@ -77,6 +77,13 @@ for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', 
     const ctx = ctxFor(on, snap);
     const go = {type: 'openUrl', url: `${PANE_LINK}${AG}`};
     assert.deepEqual(update(on, {type: 'goTo'}, ctx)[1], go);
+    // on each line under the title too: the message of `a` there says that f goes to this agent
+    const under = ctx.rows.filter((r) => r.kind === 'question' && r.ref?.kind === 'block');
+    assert.ok(under.length > 0);
+    for (const r of under) {
+      const line: PanelState = {...INITIAL, cursorId: r.id};
+      assert.deepEqual(update(line, {type: 'goTo'}, ctxFor(line, snap))[1], go, r.id);
+    }
     const at = ctx.layout.listWidth - DISMISS_MARK.length - 2 - FOCUS_MARK.length;
     assert.deepEqual(update(on, {type: 'click', line: ctx.layout.listTop + ctx.rows.findIndex((r) => r.kind === 'title'), col: at + 1}, ctx)[1], go);
     assert.deepEqual(update(on, {type: 'card', act: 'focus', move: moveOf(l).ref}, ctx)[1], go);
