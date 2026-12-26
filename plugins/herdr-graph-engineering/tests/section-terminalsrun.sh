@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # section-terminalsrun.sh -- sourced by run-tests.sh; do not run standalone.
-# The program in the tab of a prepared terminal (terminal.sh exec), in a real pseudo terminal: nothing runs
+# The program in the pane of a prepared terminal (terminal.sh exec), in a real pseudo terminal: nothing runs
 # before a lone Enter, a changed command is shown again, `sudo -k` before and after, the exit code, the
 # event, and nothing of the terminal is recorded.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -11,9 +11,9 @@ if [ -z "$E_TTY" ]; then
     echo "SKIP: script(1) gives no pseudo terminal here"
 else
     echo "== terminals: nothing runs before Enter =="
-    eadd "First" "echo ran >>'$E_TMP/did'; echo out-line; exit 4"
+    eadd "First" "echo ran >>'$E_TMP/did'; echo out-line; exit 4" >/dev/null
     out="$(ex terminal exec --id 1 </dev/null)"; rc=$?
-    check "with no terminal it refuses" "only in its own tab" "$out"
+    check "with no terminal it refuses" "only in its own pane" "$out"
     check_rc "no terminal: exit 6" 6 "$rc"
     check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
     eopen 1
@@ -23,10 +23,10 @@ else
     ekey 'some text\r'
     sleep 3
     check_eq "a pasted text that ends with Enter starts nothing" "" "$(cat "$E_TMP/did")"
-    ex terminal set --id 1 --cmd "sudo echo second; echo out-line; exit 4" >/dev/null
+    ex terminal set --id 1 --does "Another step runs" --cmd "sudo echo second; echo out-line; exit 4" >/dev/null
     euntil eshows "sudo echo second"
     check "set: the screen shows the new command" "sudo echo second" "$(cat "$E_TMP/scr")"
-    sleep 1
+    sleep 1.5
     check_eq "set runs nothing" "" "$(cat "$E_TMP/did")"
     ekey '\r'
     euntil estate 1 failed
@@ -44,16 +44,16 @@ else
     check_absent "it holds no output" "out-line" "$(grep '^notification show Terminal' "$E_TMP/calls.log")"
     check_eq "the end switches no focus and prompts no agent" "" "$(grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)' "$E_TMP/calls.log")"
 
-    echo "== terminals: a new command in the same tab, then done =="
-    ex terminal set --id 1 --cmd "echo third" >/dev/null
+    echo "== terminals: a new command in the same pane, then done =="
+    ex terminal set --id 1 --does "Another step runs" --cmd "echo third" >/dev/null
     euntil eshows "echo third"
     check_eq "it waits again" waiting "$(ef '.terminals[0].state')"
-    sleep 1
+    sleep 1.5
     ekey '\r'
     euntil estate 1 "done"
     check_eq "exit code 0" 0 "$(ef '.terminals[0].exit')"
     euntil eshows "exit code 0"
-    sleep 1
+    sleep 1.5
     ekey '\r'
     eclose
     check_eq "Enter ended the program, its result stays" "done 0" "$(ef '.terminals[0] | "\(.state) \(.pid)"')"

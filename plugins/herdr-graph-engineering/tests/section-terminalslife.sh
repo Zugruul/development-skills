@@ -10,7 +10,7 @@ L_REPO="$L_TMP/repo"
 git init -q -b main "$L_REPO" && git -C "$L_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 data_rules_none "$L_TMP/config"
 L_FILE="$L_TMP/state/herdr-graph/terminals.json"
-lx() { local s="$1"; shift; (cd "$L_REPO" && env -u HERDR_PANE_ID -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_GRAPH_AUTO_ASK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$L_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 NO_COLOR=1 \
+lx() { local s="$1"; shift; (cd "$L_REPO" && env -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_GRAPH_AUTO_ASK HERDR_PANE_ID=w1:p1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$L_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 NO_COLOR=1 \
     HERDR_GRAPH_INTERVAL=0 HERDR_CTL_INTERVAL=0 HERDR_GRAPH_BRIEF_WAIT=1 HERDR_GRAPH_NO_SIGNAL=1 XDG_STATE_HOME="$L_TMP/state" XDG_CONFIG_HOME="$L_TMP/config" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 lset() { jq -c "$1" "$L_FILE" >"$L_FILE.t" && mv "$L_FILE.t" "$L_FILE"; }
 l_agent() { # the status of the lane's agent; the other state (tabs, panes) stays
@@ -27,13 +27,13 @@ lx lane new --repo "$L_REPO" --lane fix --pattern investigate --idea "a fix" --o
 lx lane node --repo "$L_REPO" --lane fix --node investigate --status running --agent claude-fix >/dev/null
 
 echo "== terminals life: the item shows at once, also while its lane works =="
-lx terminal add --title "Install it" --why "It needs root" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
+lx terminal add --title "Install it" --why "It needs root" --does "It installs" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
 lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
 check_eq "only the other item of the lane is held" '["Merge the fix"]' "$(lx status --json --repo "$L_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].waiting_needs | map(.title)')"
 lx session del --list needs --lane fix >/dev/null
 lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
 lx terminal close --id 1 >/dev/null
-lx terminal add --title "Install it" --why "It needs root" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
+lx terminal add --title "Install it" --why "It needs root" --does "It installs" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
 lset '.terminals[0].pid = '"$$"
 
 echo "== terminals life: no dialog, and no message to the lane's agent =="
@@ -43,7 +43,7 @@ check "the other item is still asked" "fix/- ask-need" "$l_ev"
 check_eq "the terminal's item is not" 1 "$(grep -c 'ask-need' <<<"$l_ev")"
 l_agent idle
 printf 'More\n' >"$L_TMP/more.md"
-check_absent "a follow-up to the agent names no held terminal" "Press Enter" "$(lx brief send --agent claude-fix --file "$L_TMP/more.md")"
+check_absent "a follow-up to the agent names no held terminal" "Your turn: " "$(lx brief send --agent claude-fix --file "$L_TMP/more.md")"
 
 echo "== terminals life: an agent that waits for a terminal is not nudged =="
 l_agent idle
@@ -71,7 +71,7 @@ check_eq "an ended one closes with its lane" 0 "$(jq '.terminals | length' "$L_F
 check_absent "with no event of a lost terminal" "terminal-lost" "$(lx notify list --session graph)"
 
 echo "== terminals life: the engine loop finds a lost one =="
-lx terminal add --title "Alone" --why "It needs root" --cwd "$L_REPO" --cmd "sudo true" >/dev/null
+lx terminal add --title "Alone" --why "It needs root" --does "It installs" --cwd "$L_REPO" --cmd "sudo true" >/dev/null
 lset '.terminals[0] += {pid: 2, ident: "another process"}'
 (cd "$L_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$L_TMP" XDG_STATE_HOME="$L_TMP/state" XDG_CONFIG_HOME="$L_TMP/config" HERDR_GRAPH_NO_SIGNAL=1 \
     HERDR_GRAPH_TICK_EVERY=1800 HERDR_GRAPH_LOOP_TICK_LIMIT=1 HERDR_GRAPH_LOOP_GH_LIMIT=1 GRAPH_GH=/nonexistent bash "$PLUGIN/scripts/engine.sh" loop </dev/null >/dev/null 2>&1 &)
