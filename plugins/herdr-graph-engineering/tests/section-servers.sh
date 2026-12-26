@@ -170,6 +170,53 @@ check_eq "a known label gets the new URL" '["https://c.example.test","https://b.
 sv "$SV_SHOP" add --type ephemeral --id pr-3 --link https://c.example.test --link https://d.example.test >/dev/null
 check_rc "two links with one label in one command are refused" 2 $?
 
+echo "== servers: the type is the name of the environment =="
+sv_reset
+for u in http://localhost:3000 http://127.0.0.1:3000 'http://[::1]:3000' http://0.0.0.0:3000 http://app.localhost:3000 http://10.1.2.3 http://172.16.0.9:80 http://172.31.0.9:80 http://192.168.1.5:3000 http://169.254.1.1 'http://[fd00::1]:3000' 'http://[fe80::1]:3000'; do
+    out="$(sv "$SV_TMP/plain" add --type ephemeral --id here --link "$u")"; rc=$?
+    check_rc "ephemeral on this computer or a private address is refused: $u" 2 "$rc"
+    check "... and the message names the right type: $u" "--type local" "$out"
+done
+check "a private address: the message names the other types too" "production, preview, staging, development" "$(sv "$SV_TMP/plain" add --type ephemeral --id here --link http://10.1.2.3)"
+check_eq "nothing is stored" "false" "$([ -e "$SV_STATE/servers.json" ] && echo true || echo false)"
+for u in https://pr-1.example.test http://172.32.0.1 http://11.0.0.1 http://localhost.example.test http://10.example.test https://app.cluster.internal; do
+    sv "$SV_TMP/plain" add --type ephemeral --id "far" --link "$u" >/dev/null
+    check_rc "ephemeral on another host is taken: $u" 0 $?
+done
+sv "$SV_TMP/plain" add --type ephemeral --id mixed --link http://localhost:3000 --link logs=https://logs.example.test >/dev/null
+check_rc "ephemeral with one link of another host is taken" 0 $?
+sv "$SV_TMP/plain" add --type ephemeral --id empty >/dev/null
+sv "$SV_TMP/plain" link add --type ephemeral --id empty --url http://localhost:3000 >/dev/null
+check_rc "link add: the first link of an ephemeral server cannot be of this computer" 2 $?
+before="$(svj .)"
+sv "$SV_TMP/plain" apply <<<'{"servers":[{"type":"staging","id":"eu"},{"type":"ephemeral","id":"x","links":[{"label":"app","url":"http://localhost:1"}]}]}' >/dev/null
+check_rc "apply refuses it too, and all of it" 2 $?
+check_eq "... nothing changed" "$before" "$(svj .)"
+for t in production preview staging development; do
+    out="$(sv "$SV_TMP/plain" add --type "$t" --id shop --link "https://$t.example.test")"
+    check_eq "the type $t" "ADDED $t - shop" "$out"
+done
+out="$(sv "$SV_TMP/plain" add --type local --id web --link https://staging.example.test)"; rc=$?
+check_rc "local with only links of another host is stored" 0 "$rc"
+check "... with a warning" "WARNING local - web" "$out"
+check "apply gives the warning too" "WARNING local - web2" "$(sv "$SV_TMP/plain" apply <<<'{"servers":[{"type":"local","id":"web2","links":[{"label":"app","url":"https://staging.example.test"}]}]}')"
+check_absent "local with one link of this computer: no warning" "WARNING" "$(sv "$SV_TMP/plain" add --type local --id web --link dev=http://localhost:3000)"
+check_absent "local with no link: no warning" "WARNING" "$(sv "$SV_TMP/plain" add --type local --id bare)"
+
+echo "== servers: an entry that exists keeps its type =="
+printf '%s\n' '{"v":1,"servers":[{"type":"ephemeral","id":"old","project":"","repo":"","worktree":"","lane":"","version":"v1","until":"","next_item":1,"links":[{"label":"app","url":"http://localhost:3000"}],"items":[]}]}' >"$SV_STATE/servers.json"
+sv "$SV_TMP/plain" add --type ephemeral --id old --version v2 --link http://localhost:3000 >/dev/null
+check_rc "a new version of it is taken" 0 $?
+check_eq "... and its type stays" '["ephemeral","v2",1]' "$(svj '[.servers[0].type, .servers[0].version, (.servers | length)]')"
+
+echo "== servers: list prints the ports of a local server =="
+sv_reset
+sv "$SV_TMP/plain" add --type local --id web --link http://localhost:4300 --link api=http://127.0.0.1:4301/x --link docs=http://localhost:4300/docs --link plain=http://localhost/ --link pr=https://git.example.test:8443/1 >/dev/null
+sv "$SV_TMP/plain" add --type staging --id eu --link https://eu.example.test:9443 >/dev/null
+out="$(sv "$SV_TMP/plain" list)"
+check "each port one time, none of another host" "local - web  :4300 :4301 :80  unknown" "$out"
+check "a server that is not local shows no port" "staging - eu  unknown" "$out"
+
 echo "== servers: the view contract =="
 sv_valid() { jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "$SV_STATE/$2" 2>&1; }
 sv "$SV_SHOP" item tick --type ephemeral --id pr-2 --item 1 >/dev/null
@@ -182,10 +229,15 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-o
     id="{lane}"; [ "$r" != ui-options-designer ] || id="{lane}-<screen>"
     check "role $r: registers its servers, with the repository and an id of its lane" "servers.sh add --type local --id $id --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/roles/$r.md")"
+    for t in production preview staging development ephemeral; do check "role $r: an example of the type $t" "\`$t\` (\`https://" "$(cat "$PLUGIN/roles/$r.md")"; done
+    check "role $r: ephemeral is never for this computer" "never a server on this computer" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
 check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
+for f in skills/servers/SKILL.md README.md; do
+    for t in local production preview staging development ephemeral; do check "$f: an example of the type $t" "\`$t\` | \`http" "$(grep -E '^\| `[a-z]+` \|' "$PLUGIN/$f" | sed 's/ | [^|]* | `http/ | `http/')"; done
+done
 check_eq "the servers skill: no angle bracket in its description" "" "$(sed -n 's/^description://p' "$PLUGIN/skills/servers/SKILL.md" | grep '[<>]')"
 
 rm -rf "${SV_TMP:?}"
