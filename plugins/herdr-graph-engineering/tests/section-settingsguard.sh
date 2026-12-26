@@ -71,6 +71,7 @@ for pane in w1:p1 w2:p1 w9:p9; do
     printf '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Compact this chat at 40%% of its context?","options":[{"label":"Compact at 40%% (Recommended)"},{"label":"Keep the default"}]}]}}' | G_PANE=$pane gs hook ask >/dev/null 2>&1
     printf '{"tool_name":"AskUserQuestion"}' | G_PANE=$pane gs hook ask-done >/dev/null 2>&1
     printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | G_PANE=$pane gs hook permission >/dev/null 2>&1
+    printf '{"tool_name":"Bash","tool_input":{"command":"ls"},"reason":"[Rule]"}' | G_PANE=$pane gs hook denied >/dev/null 2>&1
     printf '{"last_assistant_message":"NODE impl RESULT: pass abc","background_tasks":[]}' | G_PANE=$pane gs hook stop >/dev/null 2>&1
     printf '{"error":"rate_limit"}' | G_PANE=$pane gs hook stop-failure >/dev/null 2>&1
     printf '{"tool_name":"Bash","tool_input":{"command":"gh pr close 9 -R o/r"}}' | G_PANE=$pane gs hook tool >/dev/null 2>&1
@@ -82,7 +83,7 @@ for pane in w1:p1 w2:p1 w9:p9; do
 done
 # every command of hooks.json is one of the above: a new hook needs a line here
 cmds="$(jq -r '.hooks[][].hooks[].command' "$PLUGIN/hooks/hooks.json" | sed 's|.*/scripts/||' | LC_ALL=C sort -u | tr '\n' '|')"
-check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|data-rules.sh\" guard|data-rules.sh\" verify --self|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" permission|hook.sh\" prompt|hook.sh\" send|hook.sh\" stop|hook.sh\" stop-failure|hook.sh\" tool|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
+check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|data-rules.sh\" guard|data-rules.sh\" verify --self|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" denied|hook.sh\" permission|hook.sh\" prompt|hook.sh\" send|hook.sh\" stop|hook.sh\" stop-failure|hook.sh\" tool|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
 
 echo "== settings guard: from a folder with no settings, the orchestrator's start writes none =="
 before="$(snap)"

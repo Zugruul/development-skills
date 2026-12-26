@@ -209,6 +209,10 @@ export function reasonOf(m: Move): Reason {
     const opts = m.kind === 'approval' ? '' : optionsWords(r.options);
     return {text: opts ? `${ended(text)} ${opts}` : text, refs, label: m.kind === 'approval' ? 'open plan' : 'open file'};
   }
+  // an agent that waits in its own pane: its own lines (model/requests.ts), the action as it is
+  if (r?.ref.kind === 'block') {
+    return {text: r.text.split('\n').filter(Boolean).map((t) => (t.endsWith(':') ? t : ended(t))).join(' '), refs: [], label: 'open file'};
+  }
   if (r?.ref.kind === 'ui') return {text: `${ownWords(r.title.replace(/^UI decision: /, ''))} waits for your choice. Open the decision hub and pick an option.`, refs: [], label: 'open file'};
   if (r) {
     // the view says "a question, written in <path>" for an ask that is only a path (src/view.sh ask_words)

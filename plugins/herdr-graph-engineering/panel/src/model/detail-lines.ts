@@ -213,10 +213,10 @@ export function graphHead(lane: Lane, width: number, now = '', board: BoardOpts 
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
   if (requests.length) {
-    out.push([seg(`${requests.length > 1 ? `Questions (${requests.length})` : 'Question'}${hasLiveRequest(lane) ? ' (live, a: answer)' : ''}`, 'red', true)]);
+    out.push([seg(`${requests.every((r) => r.ref.kind === 'block') ? 'Waits for you' : requests.length > 1 ? `Questions (${requests.length})` : 'Question'}${hasLiveRequest(lane) ? ' (live, a: answer)' : ''}`, 'red', true)]);
     for (const r of requests) {
       // each request in full, with its identity: a live ask names its node and agent
-      const [first = '', ...rest] = (r.ref.kind === 'live' ? requestLine(r) : r.text).split('\n');
+      const [first = '', ...rest] = (r.ref.kind === 'live' ? requestLine(r) : r.ref.kind === 'block' ? `${r.title}\n${r.text}` : r.text).split('\n');
       const lead = requests.length > 1 ? '? ' : '';
       out.push(...fitSegs([seg(`${lead}${first}`, 'red')], width, lead.length));
       for (const line of rest) out.push(...(line.trim() ? fitSegs([seg(`${' '.repeat(lead.length)}${line}`, 'grey')], width, lead.length) : [[]]));
