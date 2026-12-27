@@ -2115,6 +2115,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.7.0 — 2026-12-26
+
+- feat(ui-design): a note on a design takes images (#1125) (`78c33294`)
+
 ### v0.6.1 — 2026-12-26
 
 - fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
