@@ -687,7 +687,7 @@ reconcile() {
         [ "$st" = "done" ] || [ "$closed" -eq 1 ] || [ "$st" = closed ] || continue
         # merged: the lane's own pull request merged; done: it reached DONE; closed: closed before DONE
         outc="$(jq -r '((.facts.pr.state // "") == "MERGED" or (.settled // null) != null) as $m
-            | (.state == "done" or any((.history // [])[]; test(" -> done: "))) as $d
+            | (.state == "done" or any((.history // [])[]; test("^\\S+ state \\S+ -> done: "))) as $d
             | if $m then "merged" elif $d then "done" elif .state == "gone" then "gone" else "closed" end' <<<"$lj")"
         pr="$(jq -r '.pr // .facts.pr.url // ""' <<<"$lj")"
         jq --arg o "$outc" --arg pr "$pr" --arg now "$(ingest_iso "$NOW")" \

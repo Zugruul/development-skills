@@ -1695,8 +1695,8 @@ record_node() {
 # reviewer reviews again after it. Without a retry edge, or at the retry limit: fail_route asks.
 # A review never holds a lane forever: from round HERDR_GRAPH_REVIEW_ROUNDS (3) on (the round is the
 # changes verdicts this review node already sent back to its retry target, plus one: the lane history
-# lines "<node> asked for changes, retry <to> ..." of lane.sh retry; a gate failure that retried the
-# same target does not count), a changes verdict counts as passed (lane.sh node, the
+# lines "<node> asked for changes, retry <to> ..." of lane.sh retry, never a note: src/state.sh
+# changes_rounds; a gate failure that retried the same target does not count), a changes verdict counts as passed (lane.sh node, the
 # reason in its note), its findings file goes to a follow-up lane that is queued (queue_action)
 # and the change lands; the decision is recorded (decide.sh, class auto-record). A lane with a data mark: they are one
 # item for the user (secret), never a lane with no mark. No lane could be made: findings_left says so until it is decided.
@@ -1705,7 +1705,7 @@ retry_changes() {
     to="$(jq -r --arg n "$node" '.graph[$n].retry.to // ""' <<<"$lj")"
     [ -n "$to" ] || return 0
     lim="$(review_max)"
-    done_r="$(jq -r --arg k "$node" --arg t "$to" '[(.history // [])[] | select(contains(" \($k) asked for changes, retry \($t) "))] | length' <<<"$lj")"
+    done_r="$(jq -r --arg k "$node" "$STATE_JQ"'changes_rounds($k)' <<<"$lj")"
     if [ $((done_r + 1)) -ge "$lim" ] &&
         lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
             --note "review round limit $lim reached: its findings go to a follow-up lane, the change lands" >/dev/null 2>&1; then
@@ -2296,7 +2296,7 @@ reconcile() {
     fi
     # a pr: draft or pr: ready lane is DONE before its PR merges: a later merge settles it once (E.1, E.2)
     if [ "$c" -eq 0 ] && read_json "$f" 2>/dev/null | jq -e "$STATE_JQ$DONE_JQ"' .state == "done" and settled and (.settled // null) == null
-            and ([(.history // [])[] | select(test("settled: the PR merged"))] | length) == 0' >/dev/null; then
+            and ([(.history // [])[] | select(test("^\\S+ settled: the PR merged"))] | length) == 0' >/dev/null; then
         settle_merged "$r" "$f"
         did="$did${did:+, }settled: PR merged"
         MOVED=1
@@ -4850,7 +4850,8 @@ rerun_stale() {
 # own stuck records), first the state's recovery action (a DO line, recorded "stuck: recovery"),
 # then, one more limit later, DO <lane> decide stuck. The retry clock: when a move back happened since
 # the clock started (lane start) and the working plus the reviewing limit passed (planning: the planning
-# limit), one lane note "advice: retried N times in ..."; it holds nothing and asks nobody.
+# limit), one lane note "advice: retried N times in ..." for each retry, however many ticks follow; it
+# holds nothing and asks nobody.
 # Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
 # working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10, feedback 30 (a merged
 # lane that only waits for the feedback notes: no stuck question until then).
@@ -4937,19 +4938,21 @@ stuck() {
             return 0
         fi
     fi
-    plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(( $(date +%s) + skew ))" '
+    plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(( $(date +%s) + skew ))" "$HISTORY_JQ"'
         def ts: split(" ")[0] | (try fromdate catch null);
+        # the own records of the engine about a lane that does not move: no progress
+        def own_record: is_advice or test("^\\S+ note: stuck") or (test("^\\S+ ([^ :]+ )?question") and test(" stuck"));
         # an answered stuck question for the running node'"'"'s current run (its run id starts with the epoch)
         . as $lane
         | ([(.graph // {}) | keys_unsorted[] | select(($lane.nodes[.].status // "") == "running")][0] // "") as $rn
         | (($lane.nodes[$rn].run // "") | split("-")[0] | (try tonumber catch null)) as $runat
         | ($runat != null and ([(.questions // [])[] | select(.kind == "stuck" and .answer != null)
             | (.answered_at // "") | (try fromdate catch 0) | select(. >= $runat)] | length) > 0) as $answered
-        | [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
+        | [(.history // [])[] | select(own_record | not) | ts | select(. != null)] as $prog
         | ([$prog[], (.state_since // "" | try fromdate catch empty)] | max // $now) as $last
-        | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
+        | ([(.history // [])[] | select(test("^\\S+ note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
         | ($lim[$st] // 0) as $l
-        | ([(.history // [])[] | select(test("note: stuck") | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
+        | ([(.history // [])[] | select(own_record | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
         # a merged or done lane only waits for feedback or auto-done: one stuck question per stay in
         # that state, never a new one each time the last is withdrawn
         | (.state_since // "" | try fromdate catch 0) as $since
@@ -4963,9 +4966,11 @@ stuck() {
           # creation), or the last answered advice
           ( ([(.history[0] // "" | ts), ((.history // [])[] | select(test("^[^ ]+ state queued -> ")) | ts),
               ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
-            | [(.history // [])[] | select(test(", retry ")) | select((ts // 0) >= $start)] as $back
+            | [(.history // [])[] | select(is_retry and (ts // 0) >= $start)] as $back
+            # one note for a retry: none when one is newer than the last retry
+            | (reduce (.history // [])[] as $h (false; if $h | is_retry then false elif $h | is_advice then true else . end)) as $noted
             | (if $st == "planning" then $lim.planning + $lim.reviewing else $lim.working + $lim.reviewing end) as $clock
-            | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
+            | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($noted | not) and ($now - $start) >= $clock
                  and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
               then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\(if $st == "planning" then " (planning)" else "" end)\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
     local kind a b c action agent node steered
@@ -5014,9 +5019,8 @@ stuck() {
             stuck_held "$r" "$n" "$lj" "$(jq -r --arg s "$st" '.[$s] // 3600' <<<"$lim")" ||
                 printf 'DO %s decide stuck: in %s, the recovery did not help; last: %s; a fresh agent, a smaller step, or end it with what works; record it (decide.sh add --class stuck)\n' "$n" "$st" "$b" ;;
         advice)
-            # a note, once for each number of retries: the lane goes on
-            jq -e --arg t "advice: retried $a times" 'any((.notes // [])[]; (.text // "") | startswith($t))' >/dev/null 2>&1 <<<"$lj" ||
-                lane_sh note --repo "$r" --lane "$n" --text "advice: retried $a times in $b: $c" >/dev/null 2>&1 ;;
+            # a note, once for a retry: the lane goes on
+            lane_sh note --repo "$r" --lane "$n" --text "advice: retried $a times in $b: $c" >/dev/null 2>&1 ;;
         esac
     done <<<"$plan"
 }
@@ -5051,7 +5055,7 @@ stuck_monitor() {
         ([ (.nodes[$n].run // "" | split("-")[0] | tonumber? // empty), $mt,
            ((.nodes[$n].steps // [])[] | .at // "" | iso | select(. != null)),
            ((.questions // [])[] | select(.kind == "stuck" and .answer != null) | .answered_at // "" | iso | select(. != null)) ] | max // $now) as $last
-        | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
+        | ([(.history // [])[] | select(test("^\\S+ note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
         | ($lim.monitor // 3600) as $l
         | if ($now - $last) > $l then
               (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min"

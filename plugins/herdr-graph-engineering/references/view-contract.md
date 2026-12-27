@@ -85,7 +85,7 @@ Rules of a lane entry:
 - `asks[].text` is the agent's own question (its `NEED` line) when it gave one, not only its report path.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
-- `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
+- `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10. Both leave out the repeated advice notes of an older release (`src/state.sh`, `repeats_advice`).
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
 - `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off. `digest` is the number of its unseen digest lines that need the user (`decide.sh`, class `needs-person`); the card shows it.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.

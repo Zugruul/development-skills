@@ -734,8 +734,8 @@ view_build() {
                         | if $note != null then .cause = $note else . end
                     else . end
                 else
-                    (if ($h | test("^\\S+ (failed|done changes)( |$)|^\\S+ claim rejected: ")) then .cause = $h else . end)
-                    | if ($h | test("^\($n) (done|failed)( |$)| (failed|asked for changes), retry \($n) ")) then .ended = true else . end
+                    (if ($h | test("^[^ :]+ (failed|done changes)( |$)|^[^ :]+ claim rejected: ")) then .cause = $h else . end)
+                    | if ($h | test("^\($n) (done|failed)( |$)|^[^ :]+ (failed|asked for changes), retry \($n) ")) then .ended = true else . end
                 end);
         # $nodes: the shown nodes of the lane; the time limit counts only while none of them works
         def stuck($l; $nodes):
@@ -800,6 +800,8 @@ view_build() {
               | ((. - $h0) / 3600 | floor)]) as $starts
           | [range(0; 12) as $i | [$starts[] | select(. == $i)] | length] as $hourly
           | [($l.history // [])[] | strings] as $hist
+          # what a reader sees of the history: the repeated advice notes of an older release are one line
+          | [($l.history // [])[] | select(repeats_advice | not)] as $shown_history
           # the history lines of the retry edges, in order: a retry lane.sh retry recorded, a limit
           # stop, and the result lines of a node (the loops of the nodes, below)
           | [$hist[] | (capture("^(?<t>\\S+) (?<src>\\S+) (failed|asked for changes), retry (?<to>\\S+) [0-9]+(/[0-9]+)?$")? | . + {ev: "retry"})
@@ -1151,12 +1153,12 @@ view_build() {
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
-             branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
+             branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($shown_history[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
-             # the panel audit: the last 200 history lines, in order (history holds the total)
-             audit: [($l.history // [])[-200:][] | strings],
+             # the panel audit: the last 200 history lines, in order, without repeated advice notes (history holds the total)
+             audit: [$shown_history[-200:][] | strings],
              # the model override (lane.sh --input model[.<node>]=M): "lane M · <node> M"; "" when none
              model: (($l.inputs // {}) | [(if (.model // "") != "" then "lane \(.model)" else empty end),
                  (to_entries[] | select((.key | startswith("model.")) and (.value // "") != "") | "\(.key | ltrimstr("model.")) \(.value)")] | join(" · ")),
@@ -1184,7 +1186,7 @@ view_build() {
              closed: ($l | closed_at), close_id: ($l.close_id // ""),
              # the last event of the lane: a standup bookkeeping line (lane.sh standup, also the
              # sync of the engine after a pause) only echoes an event already in the history
-             nodes: $nodes, last: ([($l.history // [])[] | select((type == "string" and test("^[^ ]+ standup: ")) | not)][-1] // $l.history[-1] // ""),
+             nodes: $nodes, last: ([$shown_history[] | select((type == "string" and test("^[^ ]+ standup: ")) | not)][-1] // $l.history[-1] // ""),
              held: $held_for,
              # the own open pull request of the lane conflicts with its base (src/state.sh conflicting): one event
              conflict: (($l | lstatus) == "open" and ($is_merged | not) and ($l | conflicting)),

@@ -82,7 +82,7 @@ report="$(report_of "$node")"
 [ -n "$report" ] || { echo "node $node of lane $lane has no report" >&2; exit 1; }
 
 # the engine's words after the node's last result line
-next="$(yq -r '.history // [] | .[]' "$f" | sed 's/^[^ ]* //' | awk -v n="$node" '
+next="$(yq -r '.history // [] | .[] | split("\n") | .[0]' "$f" | sed 's/^[^ ]* //' | awk -v n="$node" '
     index($0, n " done ") == 1 || index($0, n " failed") == 1 { seen = 1; next_line = ""; next }
     seen && next_line == "" && index($0, n " ") == 1 { next_line = $0 }
     END { print next_line }')"
@@ -93,7 +93,7 @@ fallback_round="$(yq -r ".nodes[\"$node\"].runs // 1" "$f")"
 fallback_head="$(yq -r ".nodes[\"$node\"].head // \"\"" "$f")"
 fallback_verdict="$(yq -r ".nodes[\"$node\"].result // \"\"" "$f")"
 # a node that runs again has no result: its last "<node> done <result>" line has it
-[ -n "$fallback_verdict" ] || fallback_verdict="$(yq -r '.history // [] | .[]' "$f" | sed 's/^[^ ]* //' | awk -v n="$node" 'index($0, n " done ") == 1 { split($0, w, " "); v = w[3] } index($0, n " failed") == 1 { v = "fail" } END { print v }')"
+[ -n "$fallback_verdict" ] || fallback_verdict="$(yq -r '.history // [] | .[] | split("\n") | .[0]' "$f" | sed 's/^[^ ]* //' | awk -v n="$node" 'index($0, n " done ") == 1 { split($0, w, " "); v = w[3] } index($0, n " failed") == 1 { v = "fail" } END { print v }')"
 
 if [ -f "$report.summary.json" ] && jq -e 'type == "object"' "$report.summary.json" >/dev/null 2>&1; then
     summary="$(cat "$report.summary.json")" fell=""

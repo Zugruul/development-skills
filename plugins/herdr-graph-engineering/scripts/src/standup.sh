@@ -384,7 +384,7 @@ STANDUP_JQ='
            else {name: (($l.idea // "") | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end) | su_idea_name),
                  from: "idea"} end) as $nm
         | ((($l.state // "") | IN("merged", "done", "closed")) or ($l._where // "open") != "open") as $fin
-        | ([($l.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "") as $closed
+        | ([($l.history // [])[] | strings | select(test("^\\S+ lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "") as $closed
         | (if ($l.state // "") == "done" and ($l.state_since // "") != "" then $l.state_since
            elif $closed != "" then $closed else (($l.state_since // "") | su_nz) end) as $finat
         | ([($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice") | not))]) as $openq
@@ -419,7 +419,7 @@ STANDUP_JQ='
            book: (($own | length) == 0 and ((($l.idea // "") | test("^\\W*action items of lane"; "i"))
                   or ($fin and ((($l.pattern // "") | IN("investigate", "plan")) or (($l.idea // "") | test("investigate only"; "i"))
                                  or ($ticket == null and ($l.state // "") != "done"
-                                     and ([($l.history // [])[] | strings | select(test(" -> done(:|$)"))] | length) == 0
+                                     and ([($l.history // [])[] | strings | select(test("^\\S+ state (migrated: )?\\S+ -> done(:|$)"))] | length) == 0
                                      and ([$all[] | select(.type | IN("main", "scope", "review", "done"))] | length) == 0))))),
            # what su_summary_opts reads for the project of an item with none: its idea, branch and lane name
            hint: ([(($l.idea // "") | tostring | .[0:400]), ($l.branch // ""), ($l.lane // "")] | join(" ") | ascii_downcase)};

@@ -40,12 +40,12 @@ rows="$(jq -c "$LSTATUS_JQ$LANE_TYPE_JQ"'
     map(. as $l
       | ($l.history | map(split(" ")[0])) as $t
       | {lane: $l.lane, pattern: ($l | lane_type),
-         outcome: (if ($l | lstatus) == "closed" and any($l.history[]; test("set status = done|status = done")) then "done"
+         outcome: (if ($l | lstatus) == "closed" and any($l.history[]; test("^\\S+ (set )?status = done")) then "done"
                    elif ($l | lstatus) == "done" then "done" elif ($l | lstatus) == "closed" then "closed early" else "open" end),
          minutes: (if ($t | length) > 1 then ((($t[-1] | ts) - ($t[0] | ts)) / 60 | floor) else 0 end),
          retries: ([$l.nodes[].retries // 0] | add // 0),
-         questions: ([$l.history[] | select(test(" question"))] | length),
-         failed: ([$l.history[] | select(test(" failed"))] | length)})' <<<"$all")"
+         questions: ([$l.history[] | select(test("^\\S+ ([^ :]+ )?question"))] | length),
+         failed: ([$l.history[] | select(test("^\\S+ [^ :]+ failed"))] | length)})' <<<"$all")"
 
 if [ "$as_json" -eq 1 ]; then
     printf '%s\n' "$rows"
