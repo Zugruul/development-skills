@@ -53,7 +53,7 @@ export interface Inputs {
   readonly listWidth: number;
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
-  readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number; needsOpen?: boolean}) => readonly Row[];
+  readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number; needsOpen?: boolean; serversOpen?: boolean}) => readonly Row[];
   /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
   readonly real?: ReadonlyMap<string, string>;
   /** The references of the moves' reasons that exist, with their links (source/reason-links.ts). */
@@ -179,7 +179,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const screenWidth = placed ? splitWidth(inp.columns).list : inp.columns - 2;
   // the Look this state draws with: a hit test measures the lines the screen shows (model/look-cells.ts)
   setDrawLook(state.look, colorLevel());
-  const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
+  const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen, serversOpen: state.serversOpen});
   // the epics screen: its rows and lines; the card follows its cursor, never the hidden one of control
   const epics = state.screen === 'epics' ? epicsLayout(state, inp, screenWidth) : null;
   const shows = epics && state.filter ? epicsFilter(epics.tasks, state.filter) : undefined;
@@ -218,7 +218,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const serverRow = state.screen === 'control' && cursorRow?.kind === 'server' ? cursorRow : null;
   const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom || serverRow !== null);
   const server = serverRow && layout.detail ? serverPart(state, serverRow, layout.detail) : null;
-  const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
+  const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen, serversOpen: state.serversOpen});
   let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
     buttons, ...(afk.place === 'side' ? {side: afkSide(afkOffGrey)} : {})}, afk.mainWidth, afk.place === 'side' ? afk.rows : baseH) : []};
   if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, afkOffGrey)};

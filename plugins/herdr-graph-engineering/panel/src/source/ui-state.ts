@@ -6,7 +6,7 @@
 // (epics_folds, at most 100 ids), the settings of the epics screen (epics_config: hidden states,
 // columns that are off, the order; model/epics-config.ts), and the Look (look: a drawing style per
 // chart kind, model/look.ts) and the owner filter of each ingest board (board_owner: lane key -> owner,
-// model/ingest-board.ts). Read once at start with the bounded reader;
+// model/ingest-board.ts), and the folds of the NEEDS YOU and the SERVERS section (needs_open, servers_open). Read once at start with the bounded reader;
 // the dismissed panel alerts (dismissed_alerts: alert key -> the occurrence dismissed) are also read when the
 // file changes (source/live-source.ts). It is written only when the user changes one (t or a click), atomically (a temporary file in the
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
@@ -107,6 +107,11 @@ export function readNeedsOpen(path: string): boolean {
   return readState(path)['needs_open'] === true;
 }
 
+/** The saved SERVERS fold: false when the user folded the section; true (open) when the file is missing, broken or holds anything else. */
+export function readServersOpen(path: string): boolean {
+  return readState(path)['servers_open'] !== false;
+}
+
 /** The dismissed panel alerts, alert key -> its occurrence; none when the file is missing, broken or holds anything else. */
 export function readDismissedAlerts(path: string): Readonly<Record<string, string>> {
   return dismissedOf(readState(path));
@@ -146,8 +151,8 @@ export function writeBoardOwner(path: string, key: string, owner: string): void 
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), board_owner: Object.fromEntries(Object.entries({...owners, [key]: owner}).slice(-MAX_OWNERS))});
 }
 
-/** Writes the keys atomically, with the saved screen, standup folds, look, NEEDS YOU fold and dismissed alerts kept; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: Screen; standup_collapsed?: readonly string[]; epics_folds?: readonly string[]; epics_config?: EpicsConfig; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>; board_owner?: Readonly<Record<string, string>>}): void {
+/** Writes the keys atomically, with the saved screen, standup folds, look, NEEDS YOU and SERVERS folds and dismissed alerts kept; throws on a failure (the caller says so once in the footer). */
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: Screen; standup_collapsed?: readonly string[]; epics_folds?: readonly string[]; epics_config?: EpicsConfig; look?: Look; needs_open?: boolean; servers_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>; board_owner?: Readonly<Record<string, string>>}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   // the screen key only once it was chosen (the file of an older panel stays as it was)
@@ -157,12 +162,13 @@ function writeState(path: string, state: {graph_view: SavedView; map_layout: Map
   const epics = state.epics_folds ?? (Array.isArray(readState(path)['epics_folds']) ? [...readEpicsFolds(path)] : undefined);
   // the settings of the epics screen only once they were set; every other write keeps them
   const epicsConfig = state.epics_config ?? (readState(path)['epics_config'] !== undefined ? readEpicsConfig(path) : undefined);
-  // the look and the NEEDS YOU fold only once each was set; every other write keeps them
+  // the look and the folds of NEEDS YOU and SERVERS only once each was set; every other write keeps them
   const look = state.look ?? (readState(path)['look'] !== undefined ? readLook(path) : undefined);
   const needsOpen = state.needs_open ?? (typeof readState(path)['needs_open'] === 'boolean' ? readNeedsOpen(path) : undefined);
+  const serversOpen = state.servers_open ?? (typeof readState(path)['servers_open'] === 'boolean' ? readServersOpen(path) : undefined);
   const alerts = state.dismissed_alerts ?? readDismissedAlerts(path);
   const owners = state.board_owner ?? readBoardOwners(path);
-  const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}),
+  const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}), ...(serversOpen !== undefined ? {servers_open: serversOpen} : {}),
     ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {}),
     ...(epics ? {epics_folds: epicFolds(epics)} : {}),
     ...(epicsConfig ? {epics_config: epicsConfigOf(epicsConfig)} : {}),
@@ -194,6 +200,11 @@ export function writeScreen(path: string, screen: Screen): void {
 /** Writes the NEEDS YOU fold and keeps every other key. */
 export function writeNeedsOpen(path: string, open: boolean): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), needs_open: open});
+}
+
+/** Writes the SERVERS fold and keeps every other key. */
+export function writeServersOpen(path: string, open: boolean): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), servers_open: open});
 }
 
 /** Records the dismissed occurrence of a panel alert (it replaces the alert's earlier one) and keeps every other key. */

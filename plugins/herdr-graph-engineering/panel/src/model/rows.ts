@@ -20,7 +20,7 @@ import {waitingText} from './flow.js';
 import {laneBadges} from './targets.js';
 import {pauseLine, shownLane, worksText} from './pause.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
-import {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
+import {closedAvailable, defaultFolded, DISMISS_MARK, foldSign, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, SERVERS_HEADER_ID, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
 
 export {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK};
 export type {ClosedButton, ClosedMarks, Dismiss, Row};
@@ -82,7 +82,9 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
   const title = `${row.title} (${row.count})`;
   if (row.cols) return (title + row.cols.slice(title.length)).trimEnd();
-  return row.needs === 'folded' ? `${title} ▸ ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
+  if (!row.needs) return title;
+  const head = title + foldSign(row.needs);
+  return row.needs === 'folded' ? `${head} ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : head;
 }
 
 /** The words after the folded NEEDS YOU header's count while the card is drawn: its items are on the card; n steps it. */
@@ -90,7 +92,7 @@ export const NEEDS_FOLDED_TEXT = 'on the card above · n next';
 
 /** The part of a header the [N address all] must leave room for: the folded NEEDS YOU header's words are cut first. */
 function headerMin(row: Extract<Row, {kind: 'header'}>): string {
-  return row.needs === 'folded' ? `${row.title} (${row.count}) ▸` : headerLeft(row);
+  return row.needs === 'folded' ? `${row.title} (${row.count})${foldSign(row.needs)}` : headerLeft(row);
 }
 
 export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {some: '[remove some]', all: '[remove all]', configure: '[configure]'};
@@ -249,6 +251,8 @@ export interface RowOptions {
   readonly width: number;
   /** The NEEDS YOU section open (false: only its header, folded under the next move card); absent: open. */
   readonly needsOpen?: boolean;
+  /** The SERVERS section open (false: only its header, with the counts); absent: open. */
+  readonly serversOpen?: boolean;
 }
 
 const CLOSED_SHOWN = 5;
@@ -467,7 +471,7 @@ export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     .filter((r) => r.kind !== 'closedbar' && r.id !== 'gap-closed' && !(r.kind === 'header' && r.section === 'closed'));
 }
 
-/** The SERVERS group, before NOTES: its header, then one line per server; with no server, how to add one. */
+/** The SERVERS group, before NOTES: its header, then (when it is open) one line per server; with no server, how to add one. */
 function serverRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
   if (!snap.servers) return [];
   const {servers, results} = snap.servers;
@@ -477,8 +481,9 @@ function serverRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
   if (opt.filter && !shown.length) return [];
   const states = {up: 0, down: 0, unknown: 0, ended: 0};
   for (const r of shown) states[r.state.state] += 1;
-  return [...(gap ? [{kind: 'gap' as const, id: 'gap-servers'}] : []), {kind: 'servershead', id: 'Hservers', count: shown.length, states},
-    ...(shown.length ? shown : [{kind: 'serversnone' as const, id: 'Hservers-none'}])];
+  const folded = opt.serversOpen === false;
+  return [...(gap ? [{kind: 'gap' as const, id: 'gap-servers'}] : []), {kind: 'servershead', id: SERVERS_HEADER_ID, count: shown.length, states, fold: folded ? 'folded' : 'open'},
+    ...(folded ? [] : shown.length ? shown : [{kind: 'serversnone' as const, id: 'Hservers-none'}])];
 }
 
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */

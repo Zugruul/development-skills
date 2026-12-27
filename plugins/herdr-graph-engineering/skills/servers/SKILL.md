@@ -53,6 +53,6 @@ A server is a place where the user can test a change: a type (the name of its en
 
 ## In the graph panel
 
-The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server.
+The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server. `-` on a server, or a click on the header, folds the section to one line that keeps the counts; Space, Enter or a click on the header opens it again.
 
 Without the panel (no Node.js 20), `list` prints the same: the ports, the state, the links and the checks.

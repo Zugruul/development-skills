@@ -37,13 +37,16 @@ export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?:
   return b === 'configure' && keepSeen(lanes, repos).hint !== null;
 }
 
+/** A section that folds as a whole to its header line (NEEDS YOU, SERVERS): its rows drawn, or only the header. */
+export type SectionFold = 'open' | 'folded';
+
 export type Row =
   /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
   /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
   /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
      /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
-     readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded';
+     readonly closed?: {readonly keep: string | null}; readonly needs?: SectionFold;
      /** NEEDS YOU folded while no card is drawn (m, a short pane): the current item, shown on the header in place of "on the card above". */ readonly item?: string;
      /** INGESTION: its column titles, at their columns (model/ingest-cells.ts ingestHead), drawn after the title. */ readonly cols?: string}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
@@ -76,8 +79,8 @@ export type Row =
   /** The column titles under the MONITORING or INGESTION header (model/monitor-cells.ts monitorHead,
    * model/ingest-cells.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
-  /** The SERVERS header, before NOTES: how many servers have each state. */
-  | {readonly kind: 'servershead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<ServerState['state'], number>>}
+  /** The SERVERS header, before NOTES: how many servers have each state; fold: its rows drawn, or only this line. */
+  | {readonly kind: 'servershead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<ServerState['state'], number>>; readonly fold: SectionFold}
   /** SERVERS with no server: how to add one. */
   | {readonly kind: 'serversnone'; readonly id: string}
   /** One server with its state and its count of the test list; its detail is beside the list, or on the whole narrow pane. */
@@ -96,14 +99,28 @@ export const ID_SEP = '\u001f';
 /** The id of the NEEDS YOU header row. */
 export const NEEDS_HEADER_ID = 'Hneeds';
 
+/** The id of the SERVERS header row. */
+export const SERVERS_HEADER_ID = 'Hservers';
+
+/** The sections that fold as a whole. */
+export type FoldSection = 'needs' | 'servers';
+
+/** The section a header row folds, or null: another row, or a header whose section does not fold as a whole. */
+export function foldSectionOf(r: Row | undefined): FoldSection | null {
+  return r?.kind === 'servershead' ? 'servers' : r?.kind === 'header' && r.section === 'needs' ? 'needs' : null;
+}
+
+/** The mark of a header that folds its section, after its count: ▸ folded, ▾ open. */
+export const foldSign = (fold: SectionFold): string => (fold === 'folded' ? ' ▸' : ' ▾');
+
 /** The NEEDS YOU header folded to one line (the next move card holds its items). */
 export function isFoldedNeeds(r: Row | undefined): boolean {
   return r?.kind === 'header' && r.needs === 'folded';
 }
 
-/** Whether a row is a place the cursor can stop on (the folded NEEDS YOU header too: Space unfolds it). */
+/** Whether a row is a place the cursor can stop on (the folded NEEDS YOU and SERVERS headers too: Space unfolds them). */
 export function isSelectable(r: Row): boolean {
-  return isFoldedNeeds(r) || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return isFoldedNeeds(r) || (r.kind === 'servershead' && r.fold === 'folded') || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */

@@ -63,7 +63,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
-    case 'servershead': return <ServersHead row={row} width={width} />;
+    case 'servershead': return <ServersHead row={row} width={width} selected={selected} />;
     case 'serversnone': return <Text color={theme.grey} wrap="truncate-end">  {ADD_ONE}</Text>;
     case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} hoverLink={hoverLink} />;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;

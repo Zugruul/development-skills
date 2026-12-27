@@ -11,7 +11,7 @@ import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {boardAct, laneNamed, NO_BOARD_UI, type BoardAct, type BoardUi} from '../model/ingest-board.js';
 import {answerable, findRequest, openRequests, PANE_ONLY, refKey, type AnswerRef, type RequestRef} from '../model/requests.js';
-import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
+import {closedAvailable, foldSectionOf, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, SERVERS_HEADER_ID, type ClosedButton, type ClosedMarks, type Dismiss, type FoldSection, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
@@ -176,6 +176,8 @@ export interface PanelState {
   readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
   /** The NEEDS YOU section drawn open; false: folded to its header under the next move card. Kept in panel-ui.json. */
   readonly needsOpen: boolean;
+  /** The SERVERS section drawn open; false: folded to its header with the counts. Kept in panel-ui.json. */
+  readonly serversOpen: boolean;
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
@@ -240,8 +242,8 @@ export type Effect =
   /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
   | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
   | {readonly type: 'saveEpicsConfig'; readonly config: EpicsConfig}
-  /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
-  | {readonly type: 'saveNeedsFold'; readonly open: boolean}
+  /** Space, Enter, ← →, - + or a click on the NEEDS YOU or the SERVERS header: keep the section's fold across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveSectionFold'; readonly section: FoldSection; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
   | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
@@ -378,6 +380,7 @@ export const INITIAL: PanelState = {
   look: TODAY,
   cardArmed: null,
   needsOpen: false,
+  serversOpen: true,
   cardMove: null,
   handed: new Map(),
 };
@@ -484,7 +487,7 @@ export function effectTarget(e: Effect): string {
     case 'saveStandupFold': return 'save-standup-fold';
     case 'saveEpicsFold': return 'save-epics-fold';
     case 'saveEpicsConfig': return 'save-epics-config';
-    case 'saveNeedsFold': return 'save-needs-fold';
+    case 'saveSectionFold': return `save-${e.section}-fold`;
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'alertFix': return e.key;
@@ -535,7 +538,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveSectionFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const hands = effect.type === 'epicsSetup' || effect.type === 'afkOff' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
@@ -631,12 +634,15 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   if (target === null) {
     for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
       const r = ctx.rows[i];
+      if (r?.kind === 'servershead') return sectionFold(state, 'servers', open, ctx);
+      // a note is in no group that folds: never the one above NOTES
+      if (r?.kind === 'noteshead') break;
       if (r?.kind === 'header') target = r.section;
     }
   }
   if (target === null) return [state, null];
   // NEEDS YOU: - folds the section to its header; + opens it, then unfolds its lane cards as any group
-  if (target === 'needs' && state.needsOpen !== open && ctx.rows.some((r) => r.kind === 'header' && r.section === 'needs')) return needsFold(state, open);
+  if (target === 'needs' && state.needsOpen !== open && ctx.rows.some((r) => r.kind === 'header' && r.section === 'needs')) return sectionFold(state, 'needs', open, ctx);
   let flipped = state.flipped;
   for (const r of ctx.rows) {
     if (r.kind === 'lane' && r.lane.section === target && r.folded === open) flipped = withFlip(flipped, r.key);
@@ -644,10 +650,19 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
 }
 
-/** The NEEDS YOU section open or folded, the cursor on its header, and the fold saved. The next move card never folds. */
-export function needsFold(state: PanelState, open: boolean): [PanelState, Effect | null] {
-  if (state.needsOpen === open) return [state, null];
-  return [{...state, needsOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
+const FOLDS = {needs: {key: 'needsOpen', header: NEEDS_HEADER_ID}, servers: {key: 'serversOpen', header: SERVERS_HEADER_ID}} as const;
+
+/**
+ * The NEEDS YOU or the SERVERS section open or folded, the cursor on its header, and the fold saved. The next move card
+ * never folds. The detail beside the list follows the cursor, so the list gets the keys; an open detail of a server stays.
+ */
+export function sectionFold(state: PanelState, section: FoldSection, open: boolean, ctx: Context): [PanelState, Effect | null] {
+  const {key, header} = FOLDS[section];
+  if (state[key] === open) return [state, null];
+  if (section === 'servers' && state.mode === 'detail' && ctx.rows[cursorIndex(state, ctx.rows)]?.kind === 'server') return [{...state, message: 'a server is open: Esc closes the detail, then the section folds'}, null];
+  // the rows above the header stay, so its place is the same after the fold: keep it on the screen
+  const scroll = keepVisible(state.scroll, ctx.rows.findIndex((r) => r.id === header), Math.max(1, ctx.listHeight));
+  return [{...state, [key]: open, cursorId: header, scroll, mode: 'list', zoom: false, message: ''}, {type: 'saveSectionFold', section, open}];
 }
 
 /** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
@@ -1188,8 +1203,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
-        // the NEEDS YOU header: Enter opens the section
-        case 'header': return row.section === 'needs' ? needsFold(state, true) : [state, null];
+        // the NEEDS YOU or the SERVERS header: Enter opens the section
+        case 'header': case 'servershead': {
+          const section = foldSectionOf(row);
+          return section ? sectionFold(state, section, true, ctx) : [state, null];
+        }
         // a note folds or unfolds: its entries show under it
         case 'note': return [{...state, flipped: withFlip(state.flipped, row.id), cursorId: row.id}, null];
         case 'question': return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
@@ -1211,8 +1229,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
       return [{...state, message: ''}, null];
     case 'fold': {
-      // the NEEDS YOU header: ← folds the section, → unfolds it, Space toggles
-      if (row?.kind === 'header' && row.section === 'needs') return needsFold(state, intent.open ?? !state.needsOpen);
+      // the NEEDS YOU or the SERVERS header: ← folds the section, → unfolds it, Space toggles
+      const section = foldSectionOf(row);
+      if (section) return sectionFold(state, section, intent.open ?? !state[FOLDS[section].key], ctx);
       // a note: ← folds, → unfolds, Space toggles
       if (row?.kind === 'note') {
         if (intent.open === (!row.folded)) return [state, null];
