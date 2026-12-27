@@ -971,7 +971,7 @@ view_build() {
           | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
-               elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); waits for you"
+               elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); the engine tells it to leave that out"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
                elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"
                elif (.kind | startswith("step-")) then "\($n): step \(.ref) (\($ag))"
@@ -1041,20 +1041,23 @@ view_build() {
                  any($l.questions[]; waits_for_user($afkids))
              else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
+          # a live question of an agent that names a reason (NEED ACCESS: ...; src/person.sh); each other one is answered
+          # by the orchestrator, as is a refused action (the engine tells the agent to leave it out)
+          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and ((.drift.ask // "") | test("^[^A-Za-z]*NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b"))) as $user_ask
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
-          # question of an agent or a blocked node needs the user too
+          # question for the user, a permission prompt or a blocked node needs the user too
           # a file in closed/ is closed whatever its state; else closed > done > merged > needs >
           # paused > state, where needs is an open question for the user that AFK does not decide,
-          # a question its agent asks, or a blocked node
+          # such a question of its agent, or a blocked node
           | ($l.state // "working") as $st
           | (if $l.closed_file or $st == "closed" then "closed"
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
-             elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or ($asks | length) > 0) then "needs"
+             elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or $user_ask) then "needs"
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
              elif $st == "done" and ($l | merge_asked) then "needs"
              elif $st == "done" or $st == "merged" then $st
              # a start that does not end is no work (src/state.sh start_late)
-             elif $asked or ($asks | length) > 0 or ($blocks | length) > 0 or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
+             elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
           # the section without needs: where the lane goes once the user has answered (the panel
           # moves an addressed lane there before the next tick)
