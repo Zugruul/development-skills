@@ -1916,12 +1916,28 @@ plan)
         plines="$(awk '/^## / { on = ($0 ~ /^## Changes since revision/); next } on && NF' "$pref" | sed 's/^[-*] *//' | paste -sd ';' - | sed 's/;/; /g')"
         [ -z "$plines" ] || pnote="Changed since revision ${pfrom:-?}: $plines"
     fi
+    # the user reserved the plans (a standing answer with --limit plan-approval): their limit holds the plan, with no flag
+    psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
+    person_ok "$person" || [ -z "$(person_limit "$(session_json "$psess")" "$repo" "$lane" plan-approval)" ] || person=limit
     ptitle="Plan r$prev waits for you: $pbase"
     ptext="Plan $pbase (revision $prev) waits for your decision: approve, decline, steer or fix."
     [ -z "$pnote" ] || ptext="$ptext"$'\n'"$pnote"
     ptext="$ptext"$'\n'"Open: file://$phtml"
+    plan_show() { # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
+        # browser once per plan revision (.plans_opened keeps "<file>#r<N>"), also when the orchestrator decides the plan
+        pkey="$pref#r$prev"
+        case "$(toggle_state autoopenplans "$psess" "$repo" "$lane")" in
+        "on "*)
+            if [ "$(afk_json "$psess" | jq -r '.state')" = on ]; then echo "NOT OPENED: AFK is on (auto-open-plans waits for you)"
+            elif read_json "$file" | jq -e --arg k "$pkey" '(.plans_opened // []) | index($k) != null' >/dev/null; then :
+            elif open_in_browser "$phtml"; then
+                update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
+                printf 'OPENED %s\n' "$phtml"
+            else echo "NOT OPENED: ${OPEN_WHY:-no browser opener}"; fi ;;
+        esac
+    }
     # no reason of the list (a limit: the user reserved it): the orchestrator decides the plan, nobody is asked
-    if ! person_ok "$person"; then printf 'PLAN %s decide revision %s: %s; after its review, take it to the build and record it (decide.sh add --class plan-approval)\n' "$lane" "$prev" "$phtml"; exit 0; fi
+    if ! person_ok "$person"; then plan_show; printf 'PLAN %s decide revision %s: %s; after its review, take it to the build and record it (decide.sh add --class plan-approval)\n' "$lane" "$prev" "$phtml"; exit 0; fi
     # the same plan again: nothing changes
     had="$(read_json "$file" | jq -r --arg r "$pref" --arg t "$ptext" '[(.questions // [])[] | select(.answer == null and .purpose == "plan-approval" and .ref == $r and .text == $t) | .id][0] // ""')"
     if [ -n "$had" ]; then printf 'PLAN %s question %s revision %s (already open)\n' "$lane" "$had" "$prev"; exit 0; fi
@@ -1930,19 +1946,7 @@ plan)
         --ref "$pref" --title "$ptitle" --text "$ptext" --option approve --option decline --option steer --option fix 2>&1)" ||
         die "the plan could not be recorded: $(tail -1 <<<"$out")" 1
     case "$out" in DIGEST*) printf '%s\n' "$out"; exit 0 ;; esac
-    # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
-    # browser once per plan revision (.plans_opened keeps "<file>#r<N>")
-    psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
-    pkey="$pref#r$prev"
-    case "$(toggle_state autoopenplans "$psess" "$repo" "$lane")" in
-    "on "*)
-        if [ "$(afk_json "$psess" | jq -r '.state')" = on ]; then echo "NOT OPENED: AFK is on (auto-open-plans waits for you)"
-        elif read_json "$file" | jq -e --arg k "$pkey" '(.plans_opened // []) | index($k) != null' >/dev/null; then :
-        elif open_in_browser "$phtml"; then
-            update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
-            printf 'OPENED %s\n' "$phtml"
-        else echo "NOT OPENED: ${OPEN_WHY:-no browser opener}"; fi ;;
-    esac
+    plan_show
     printf 'PLAN %s question %s revision %s\n' "$lane" "$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | tail -1)" "$prev" ;;
 asked)
     need_lane
