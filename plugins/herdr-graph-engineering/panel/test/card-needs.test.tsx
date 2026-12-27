@@ -170,7 +170,7 @@ test('folded: n steps the card and says waiting k of n · name; nothing waiting:
 test('the section folds and unfolds: Space, Enter, → and ← on its header, - and +, a click; each is saved', () => {
   const onHead: PanelState = {...INITIAL, cursorId: 'Hneeds'};
   const [opened, e1] = act(onHead, {type: 'fold', open: null});
-  assert.deepEqual([opened.needsOpen, e1], [true, {type: 'saveNeedsFold', open: true}]);
+  assert.deepEqual([opened.needsOpen, e1], [true, {type: 'saveSectionFold', section: 'needs', open: true}]);
   assert.ok(ctxFor(opened).rows.some((r) => r.kind === 'title'), 'Space draws the old rows');
   assert.equal(act(opened, {type: 'fold', open: null})[0].needsOpen, false, 'Space again folds them');
   assert.equal(act(onHead, {type: 'activate'})[0].needsOpen, true, 'Enter opens it');
@@ -182,7 +182,7 @@ test('the section folds and unfolds: Space, Enter, → and ← on its header, - 
   const ctx = ctxFor(INITIAL);
   const at = ctx.rows.findIndex((r) => r.id === 'Hneeds');
   const [clicked, e2] = update(INITIAL, {type: 'click', line: ctx.layout.listTop + at, col: 3}, ctx);
-  assert.deepEqual([clicked.needsOpen, clicked.cursorId, e2], [true, 'Hneeds', {type: 'saveNeedsFold', open: true}]);
+  assert.deepEqual([clicked.needsOpen, clicked.cursorId, e2], [true, 'Hneeds', {type: 'saveSectionFold', section: 'needs', open: true}]);
   // the cursor reaches the folded header with the keys
   assert.equal(run(INITIAL, {type: 'edge', to: 'first'}).cursorId, 'Hneeds');
 });
