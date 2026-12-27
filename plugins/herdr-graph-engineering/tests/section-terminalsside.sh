@@ -83,6 +83,8 @@ check "an agent of another lane may not" "NOT YOUR LANE" "$out"
 s_no() { check "$1" "$2" "$(side "Other $1" "$3")"; }
 s_no "a password" "terminal.sh add" "sudo make install"
 s_no "a password later in the line" "terminal.sh add" "make && sudo make install"
+s_no "sudo with its folder" "terminal.sh add" "/usr/bin/sudo make install"
+s_no "another program that asks for a password" "terminal.sh add" "pkexec make install"
 s_no "a credential" "SECRET" "serve --token=abcdef0123456789"
 check "a folder that is not there" "no such folder" "$(ex terminal side --repo "$E_REPO" --lane fix --title T --cwd "$E_TMP/none" --cmd ls)"
 check "it is never staged again" "NOT STAGED" "$(ex terminal restage --id "$s_id")"

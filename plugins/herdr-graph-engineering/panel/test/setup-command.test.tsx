@@ -48,6 +48,8 @@ test('the definition: a command step, and what it cannot have', () => {
     [{does: undefined}, /"does" is missing/],
     [{cmd: 'echo {app_id}'}, /a value never goes into a command/],
     [{on: 'db 01'}, /"on" must be one ssh name/],
+    [{on: '-oProxyCommand=x'}, /"on" must be one ssh name/],
+    [{on: '-db'}, /"on" must be one ssh name/],
     [{confirm: 'quit'}, /"confirm" must be one word/],
     [{watch: 'a'}, /"watch" must be a list/],
     [{password: 'x'}, /"password" is not known here/],
@@ -62,6 +64,14 @@ test('the definition: a command step, and what it cannot have', () => {
   const s = read((d) => { d.steps[1].command = 'sudo make install'; });
   assert.ok(!s.ok);
   assert.match(s.faults[0]?.say ?? '', /"command" must be an object/);
+});
+
+test('the definition: the ssh names that terminal.sh --on takes are good', () => {
+  for (const on of ['db-01', 'deploy@db-01', 'deploy@db01', 'db_01.example.test', 'db01']) {
+    const r = read((d) => { d.steps[1].command.on = on; });
+    assert.ok(r.ok, r.ok ? '' : `${on}: ${r.faults.map((f) => f.say).join(' ')}`);
+    assert.equal(r.def.steps[1]?.command?.on, on);
+  }
 });
 
 test('the step shows what will happen, and its button hands it over', () => {

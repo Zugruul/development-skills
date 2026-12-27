@@ -27,6 +27,14 @@ c_bad "check: a credential in the command" "SECRET" "cmd: login --token=abcdef01
 c_bad "check: a folder that is not there" "no such folder" "cmd: sudo true, does: x, cwd: $G_TMP/none"
 c_bad "check: a script that is not there" "no such file" "script: $G_TMP/none.sh, does: x"
 c_bad "check: ssh in the command" "--on" "cmd: ssh db-01 true, does: x"
+# setup.sh and terminal.sh have one rule for the name of another computer
+for n in db-01 deploy@db-01 db_01.example.test; do
+    c_def "cmd: sudo true, does: x, cwd: /srv, on: $n"
+    check "check: on $n is good" "GOOD: example-chat" "$(gx setup check --file "$G_DEF")"
+    check "terminal.sh takes it too" "GOOD" "$(gx terminal add --check --title T --why W --does D --cwd /srv --cmd "sudo true" --on "$n")"
+done
+c_bad "check: on with an option" "one ssh name" "cmd: sudo true, does: x, cwd: /srv, on: -oProxyCommand=x"
+check "terminal.sh refuses it too" "one ssh name" "$(gx terminal add --check --title T --why W --does D --cwd /srv --cmd "sudo true" --on -oProxyCommand=x)"
 check_eq "check stores nothing" "" "$(cat "$C_FILE" 2>/dev/null)"
 c_def "$C_GOOD"
 
