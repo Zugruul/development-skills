@@ -160,8 +160,8 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
 
 - For every node recorded as `running`, `status.sh` (and the panel through it) looks at its agent in Herdr.
 - An agent that is blocked, gone, finished, asking, failed or stopped gets an attention line (`!`).
-- Only a question, a blocked agent or a refused action moves its lane to NEEDS YOU. The orchestrator handles the rest.
-- **A refused action**: the check of the client refused an action, and the agent ended its turn with no result, step or question. The engine does not prompt that agent. The item shows the last refused action, its time and the count of this turn. It goes when the agent works again.
+- Only a question that needs you ([the five reasons](../references/needs-person.md)) or an open permission prompt moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- **A refused action**: the check of the client refused an action, and the agent ended its turn with no result, step or question. The engine sends that agent one message: leave this action out, do the rest, and name it as not done. Nobody tries the action in another way. The lane shows the last refused action, its time and the count of this turn. It goes when the agent works again.
 - **An open permission prompt** is only yours. Neither the engine nor the orchestrator answers it. Both items have `[focus]` only.
 
 `src/result.sh` reads what a finished agent claims, in this order:
@@ -269,12 +269,12 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - A reminder comes after 5 minutes and after 15 minutes unhandled. It goes to the orchestrator and shows as a Herdr notification.
   - With the second reminder, at 15 minutes, an event that waits for the user marks the lane **‼ needs manual intervention** under NEEDS YOU. An event of the orchestrator adds an **‼ orchestrator:** line to the lane in its own section, out of the NEEDS YOU count.
   - A `gate-*` or `recorded-*` event never escalates. It closes by itself (`auto-acked: superseded by <what>`) when the lane state supersedes it, or once it was delivered and the next tick left no DO line for its node.
-  - A question that waits for you reminds only you.
+  - A question that waits for you reminds only you. With AFK on there is none.
   - Herdr can show no notification. Its config key `ui.toast.delivery` decides. Then `herdr notification show` answers `shown: false`, and `notify.sh list` says so.
-- **Questions** go to you at once, in a dialog, one decision per question.
+- **Questions** that need you go to you at once, in a dialog, one decision per question. The orchestrator decides every other one and records it, with AFK on and off.
   - A lane keeps every open question.
   - An answer never sends a node with a live agent back to `waiting`.
-  - The `Stop` hook (or the OpenCode plugin) refuses one time to end a turn that leaves a question unasked.
+  - The `Stop` hook (or the OpenCode plugin) refuses one time to end a turn that leaves such a question unasked.
 
 **The lane hooks only observe.**
 

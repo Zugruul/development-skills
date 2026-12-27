@@ -201,7 +201,7 @@ Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES
 - **Nothing runs before you start it.** Enter starts a normal step. A step that cannot be undone starts only when you type its exact word, for example YES. `q` declines, and the orchestrator does not ask for that step again. A pasted text starts nothing. A file that changed is shown again.
 - **It takes the focus only when it runs.** Text that you type for the chat until then does not reach a shell.
 - **One at a time.** A second step waits until the first is finished. In a small window the pane is a tab.
-- **When you are away (AFK), nothing opens.** The step waits under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
+- **When you are away (AFK), nothing opens.** The step is a line of the digest. When AFK goes off, it stands under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
 - **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself. After a failure it stays open for you to read.
 - **No agent types there**, and none reads the pane while the step runs. Only the orchestrator of the session can make one. An action that a check refused cannot come back in this way.
 - **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled.
@@ -290,10 +290,10 @@ The values are in one file for you alone (`~/.local/state/herdr-graph/setups/<id
 1. The gate and the reviews pass. The draft pull request is open.
 2. You merge the pull request on GitHub. With auto-merge on, the orchestrator merges it through `merge.sh`.
 3. The merged lane stays in **DONE**, with its worktree and its agent.
-4. The orchestrator asks you one cleanup question for the lane.
-5. On your yes, it closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**.
+4. You close the lane in the panel, or say it in the chat. With auto-close on, the engine closes it.
+5. The close closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**.
 
-Nothing is removed without your yes. The exceptions are auto-close and AFK with `cleanup`, and only after their checks pass. Full detail: [How a lane ends](docs/lane-end.md).
+Nothing is removed without your yes. The exception is auto-close, and only after its checks pass. Full detail: [How a lane ends](docs/lane-end.md).
 
 ## Common tasks
 
@@ -301,7 +301,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | --- | --- |
 | Show the lanes | `/herdr-graph-engineering:display` |
 | Show every setting | `/herdr-graph-engineering:settings` |
-| Let the orchestrator decide safe things while you are away | `/herdr-graph-engineering:afk on` |
+| Let the orchestrator work every lane to its end while you are away | `/herdr-graph-engineering:afk on` |
 | Let the orchestrator merge after the gate and reviews pass | `/herdr-graph-engineering:auto-merge on` |
 | Open each finished plan in your browser at once | `/herdr-graph-engineering:auto-open-plans on` |
 | Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
@@ -366,7 +366,7 @@ Every setting is off by default unless the table says so.
 
 | Setting | While on |
 | --- | --- |
-| `afk` | The orchestrator decides the safe things itself, records each, and shows the list when you return. |
+| `afk` | Nobody is here: no dialog opens, and what only you can do is one line of a digest. With AFK on and off, the orchestrator decides everything else and records it ([the list](references/needs-person.md)). |
 | `auto-merge` | The orchestrator may merge a lane's pull request after its gate and reviews pass. |
 | `auto-done` | A finished lane's agent is disposed of without asking. |
 | `auto-close` | A DONE lane's worktree is removed without asking. |

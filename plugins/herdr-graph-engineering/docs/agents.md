@@ -9,7 +9,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
 
 1. It runs `kind.sh --role R --repo <repo> --lane <lane> --list`. Every pick for the node carries the same `--repo` and `--lane`: they choose the `preferred-agents` scope.
-2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH. `agy` runs only when you name it, and it must be signed in ([agy](agy.md)).
+2. It takes the recommended kind of the installed ones, and says it. You can name another. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH. `agy` runs only when you name it, and it must be signed in ([agy](agy.md)).
 3. It puts the recommended kind first, with the reason.
 
 Rules for the choice:
@@ -38,7 +38,7 @@ Rules for the choice:
 | `/herdr-graph-engineering:preferred-agents claude only` | every role claude |
 | `/herdr-graph-engineering:preferred-agents claude except review` | every role claude; a review any other installed kind |
 | `/herdr-graph-engineering:preferred-agents claude; review: codex` | every role claude; a review only codex |
-| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
+| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; a second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
 | `/herdr-graph-engineering:preferred-agents status` / `clear` | show it / every installed kind again |
 
 Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.
