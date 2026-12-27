@@ -233,12 +233,24 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-o
     check "role $r: ephemeral is never for this computer" "never a server on this computer" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
+for r in implementer fast-implementer hotfix-implementer atomic-implementer; do
+    check "role $r: a server that is not a web page is registered too" "not a web page: no \`--link\`, its port and protocol in the id" "$(cat "$PLUGIN/roles/$r.md")"
+done
 check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate skill: the chat registers the servers that it starts" "register your servers" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
+check "the servers skill: a server that is not a web page is registered too" "not a web page: no \`--link\`, its port and protocol in the id" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
 # shellcheck disable=SC2016  # the backticks are Markdown
 for f in skills/servers/SKILL.md README.md; do
     for t in local production preview staging development ephemeral; do check "$f: an example of the type $t" "\`$t\` | \`http" "$(grep -E '^\| `[a-z]+` \|' "$PLUGIN/$f" | sed 's/ | [^|]* | `http/ | `http/')"; done
 done
 check_eq "the servers skill: no angle bracket in its description" "" "$(sed -n 's/^description://p' "$PLUGIN/skills/servers/SKILL.md" | grep '[<>]')"
+
+echo "== servers: a server that is not a web page =="
+sv_reset
+sv "$SV_TMP/plain" add --type local --id game-udp-7777 --repo "$SV_SHOP" >/dev/null 2>&1
+check_eq "add with no link stores it" '["game-udp-7777",0]' "$(svj '.servers[0] | [.id, (.links | length)]')"
+sv "$SV_TMP/plain" del --type local --id game-udp-7777 --repo "$SV_SHOP" >/dev/null 2>&1
+check_eq "del removes it" 0 "$(svj '.servers | length')"
 
 rm -rf "${SV_TMP:?}"

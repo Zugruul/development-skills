@@ -13,6 +13,11 @@ check_rc "its first line is RULES and a number" 0 "$([ -n "$C_N" ] && echo 0 || 
 check "answer the user first" "Answer the user first" "$(cat "$C_RULES" 2>&1)"
 check "no foreground wait" "No foreground wait" "$(cat "$C_RULES" 2>&1)"
 check "no poll" "Do not poll" "$(cat "$C_RULES" 2>&1)"
+check "a server that the chat starts is registered in the same step" "In the same step in which you start a server" "$(cat "$C_RULES" 2>&1)"
+check "with servers.sh add" 'run `servers.sh add --type local' "$(cat "$C_RULES" 2>&1)"
+check "also when a command starts it inside" "a command that starts a server inside it" "$(cat "$C_RULES" 2>&1)"
+check "removed when the program ends" 'When the program ends, run `servers.sh del`' "$(cat "$C_RULES" 2>&1)"
+check "a server that is not a web page too" 'not a web page: no `--link`, its port and protocol in the id' "$(cat "$C_RULES" 2>&1)"
 check_rc "short: at most 1500 characters" 0 "$([ "$(wc -c <"$C_RULES")" -le 1500 ] && echo 0 || echo 1)"
 check "the orchestrate skill names the file" "references/chat-rules.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
@@ -42,11 +47,13 @@ echo "== chat rules: session start, resume block, start.sh, wake =="
 cold
 out="$(printf '{"source":"compact"}' | HERDR_PANE_ID=w1:p1 HERDR_GRAPH_HOOK_WAIT=0 cs resume --hook session-start 2>/dev/null | jq -r .hookSpecificOutput.additionalContext)"
 check "the session start hook brings the rules" "Answer the user first" "$out"
+check "after a compaction also the rule for a server" "Register each server" "$out"
 check_eq "and records them" "$C_N" "$(csess .chatrules.number)"
 check_eq "a lane agent's session start brings none" "" "$(printf '{}' | HERDR_PANE_ID=w1:p2 cs resume --hook session-start 2>/dev/null)"
 cold
 out="$(HERDR_PANE_ID=w1:p1 cs resume 2>/dev/null)"
 check "the resume block holds the rules" "Answer the user first" "$out"
+check "also the rule for a server" "Register each server" "$out"
 check "and the proof line" "chat rules $C_N: in use, 0 waits stopped" "$out"
 check_eq "the chat that ran it has them" "$C_N" "$(csess .chatrules.number)"
 cold
