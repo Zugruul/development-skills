@@ -4312,6 +4312,15 @@ start_ready() {
                 { printf 'DID %s skipped %s: its review was skipped by the user\n' "$n" "${BASH_REMATCH[1]}"; MOVED=1; }
             continue
         fi
+        # a poster after a human node that said no (do not post): skipped by when, so the lane ends
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \(when\ pass\ does\ not\ hold\)$ ]] &&
+            jq -e --arg p "${BASH_REMATCH[1]}" '.graph as $g | . as $l | $g[$p].agent == "poster"
+                and any(($g[$p].needs // [])[]; $g[.].human != null and $l.nodes[.].status == "done" and $l.nodes[.].result == "fail")' >/dev/null 2>&1 <<<"$lj"; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "it is not posted" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: it is not posted\n' "$n" "${BASH_REMATCH[1]}"; MOVED=1; }
+            continue
+        fi
         # under gate-policy none, a review or post step after a skipped gate is skipped by the setting
         # too (ready.sh says "a node it needs was skipped" or "when pass does not hold")
         if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((a\ node\ it\ needs\ was\ skipped|when\ .*\ does\ not\ hold)\)$ ]]; then
