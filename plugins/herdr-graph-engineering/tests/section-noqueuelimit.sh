@@ -13,7 +13,7 @@ ne session add --list standing --text "only I approve the list of lane own" --li
 for afk in off on; do
     ne session afk "$afk" >/dev/null
     nelane "own-$afk" look; nenode "own-$afk" first --status "done" --result pass
-    nelane "po-$afk" post; nenode "po-$afk" look --status "done" --result pass --ref r.md
+    ne lane new --repo "$NE_REPO" --lane "po-$afk" --pattern review --idea x --input pr=https://github.com/o/r/pull/7 --owner graph >/dev/null; nenode "po-$afk" review --status "done" --result pass --ref r.md
     nelane "ma-$afk" look; ne lane mark --repo "$NE_REPO" --lane "ma-$afk" --tags phi --from test >/dev/null; yq -i '.nodes.first.status = "done" | .nodes.first.result = "pass"' "$NE_REPO/.git/herdr-graph/ma-$afk.yaml"
     netick >"$NE_TMP/out"; netick >/dev/null
     for l in own:limit po:final ma:secret; do

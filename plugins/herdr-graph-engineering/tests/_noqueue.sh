@@ -24,7 +24,6 @@ ne session set --key orchestrator --value graph >/dev/null
 printf '%s\n' 'when: "x"' 'nodes:' '  first: {agent: implementer, access: write, brief: "{idea}"}' '  look: {human: "Which list do we take?", needs: [first]}' '  last: {agent: implementer, access: write, brief: "{idea}", needs: [look], when: pass}' 'done: [draft-pr]' >"$NE_TMP/look.yaml"
 printf '%s\n' 'when: "x"' 'nodes:' '  impl: {agent: implementer, access: write, brief: "{idea}"}' '  tests: {gate: "{gate}", needs: [impl]}' 'done: [draft-pr, {gate: tests}]' >"$NE_TMP/gate.yaml"
 sed 's/needs: \[impl\]}/needs: [impl], retry: {to: impl, max: 1}}/' "$NE_TMP/gate.yaml" >"$NE_TMP/max.yaml"
-printf '%s\n' 'when: "x"' 'nodes:' '  look: {agent: reviewer, access: read, brief: "{idea}"}' '  approve: {human: "Post it?", needs: [look]}' '  post: {agent: poster, access: post, needs: [approve], when: pass, brief: "{idea}"}' 'done: [posted-review]' >"$NE_TMP/post.yaml"
 ne_end() {
     export XDG_STATE_HOME="$NE_STATE_OLD"
     unset XDG_CONFIG_HOME
@@ -49,7 +48,7 @@ necases() {
     nelane ho look; ne engine pause --repo "$NE_REPO" --lane ho --text "wait for the other one" --until up >/dev/null
     nelane hs look; ne engine pause --repo "$NE_REPO" --lane hs --text "until I say so" >/dev/null
     ne lane new --repo "$NE_REPO" --lane nv --pattern solo --idea x --gate true --branch feat/nv --queued --after merged:gone >/dev/null
-    yq -i ".created = \"2020-01-01T00:00:00Z\" | .history[0] = \"2020-01-01T00:00:00Z created\" | .queue.at = \"2020-01-01T00:00:00Z\" | .state_since = \"2020-01-01T00:00:00Z\"" "$d/nv.yaml"
+    yq -i ".created = \"2020-01-01T00:00:00Z\" | .history[0] = \"2020-01-01T00:00:00Z created\" | .queue.since = \"2020-01-01T00:00:00Z\" | .state_since = \"2020-01-01T00:00:00Z\"" "$d/nv.yaml"
     nelane od look
     yq -i ".questions = [{\"id\": 1, \"text\": \"Red or blue?\", \"at\": \"2026-01-01T00:00:00Z\", \"asked_at\": null, \"answer\": null, \"kind\": \"agent\"}] | .question = \"Red or blue?\"" "$d/od.yaml"
     # the pause of ho ran its own tick: that one can lift the hold already
