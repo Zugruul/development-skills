@@ -86,6 +86,19 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 - The lock folders are `servers/` and `servers-check/`. A check never waits for a tick, and never writes over one.
 - To remove every server, delete `servers.json`.
 
+## The guided set-ups
+
+Each guided set-up ([guided-setup.md](../references/guided-setup.md)) has the folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/setups/<id>/` (mode 700).
+
+| File | Holds | Writer |
+| --- | --- | --- |
+| `definition.json` | The definition that is open | `setup.sh` |
+| `run.json` | The session, the lane, the pane, the state and the round | `setup.sh` |
+| `values.json` | The values that you gave (mode 600), and the state of each step. No agent reads it | The screen |
+| `result.json` | The state of each step and the sentences, never a value | The screen |
+
+To forget the values of a set-up, delete its folder.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:

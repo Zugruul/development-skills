@@ -22,6 +22,8 @@ While nothing changes it starts no process. A missing or bad `view.json` keeps i
 
 This is the only graph panel: the old bash panel is removed. `scripts/panel-ink.sh` starts it for the Herdr pane. Without Node 20 or without `dist/panel.mjs` the launcher prints a clear error that names what is missing and how to fix it, and exits 1.
 
+`src/setup/` is a second program with its own bundle, `dist/setup.mjs`: the screen of a guided set-up ([guided-setup.md](../references/guided-setup.md)). `scripts/setup.sh` starts it. It takes nothing from the panel but `src/platform/install-node.ts`, and the panel takes nothing from it.
+
 `dist/panel.mjs` is committed, so an install needs no `npm`. After a change in `src/`, run `npm run build` and commit the new bundle: `tests/section-panel-ink.sh` checks that the build gives the committed file byte for byte.
 
 ## Run
