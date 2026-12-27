@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.160.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): a guided set-up for the steps that only the user can do (#1127) (`16d831ad`)
+
 ### v0.159.3 — 2026-12-26
 
 - fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
