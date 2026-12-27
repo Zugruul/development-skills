@@ -138,7 +138,7 @@ setup_values_named() {
         END {
             # deep: the call reads all of a folder
             for (k = 2; k <= NR; k++) {
-                gsub(/[;|&()<>`,=]/, " ", all[k]); m = split(all[k], w, " ")
+                gsub(/[&;()<>`,=|]/, " ", all[k]); m = split(all[k], w, " ")
                 for (i = 1; i <= m; i++) {
                     if (w[i] ~ /(^|\/)(rg|ag|tar|rsync|zip)$/ || (finds && w[i] ~ /^(-exec|-execdir|xargs)$/)) deep = 1
                     if (w[i] ~ /(^|\/)find$/) finds = 1

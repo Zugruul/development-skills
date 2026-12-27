@@ -96,21 +96,21 @@ done
 
 echo "== guided set-up: no agent reads the values =="
 S="$G_TMP/state/herdr-graph"
-# gtool TOOL-NAME TOOL-INPUT [FOLDER]: the exit code of the guard for that call
-gtool() { jq -cn --arg n "$1" --argjson i "$2" --arg d "${3:-$G_TMP/work}" '{tool_name: $n, tool_input: $i, cwd: $d}' | gx data-rules guard >/dev/null; echo $?; }
+# gtool TOOL-NAME FOLDER [KEY VALUE]...: the exit code of the guard for that call, made in FOLDER
+gtool() { local n="$1" d="$2"; shift 2; jq -cn --arg n "$n" --arg d "$d" '($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}] | from_entries) as $i | {tool_name: $n, tool_input: $i, cwd: $d}' --args "$@" | gx data-rules guard >/dev/null; echo $?; }
 for c in "cat $G_DIR/*.json" "cat $G_DIR/*" "cat $G_DIR/v*.json" "cat $G_DIR/{run,values}.json" "grep -r x $S/setups" "ls $G_DIR" "cat $G_DIR/result.json $G_DIR/values.json" "cat $G_DIR/../example-chat/values.json" "cat $S/*/*/*.json" "grep -rn x $S" "rg x $S/" \
     "cd $S && cat setups/example-chat/*" "cd $G_DIR; cat values.json" 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/setups/example-chat/"*' "cp -r $S /tmp/x" "find $S -type f -exec cat {} +" "cat $G_DIR/./values.json" "cd $S/setups && cat example-chat/values.json"; do
     guard "$c" >/dev/null
     check_rc "guard: refused: ${c//$G_TMP/T}" 2 $?
 done
-check_eq "guard: a search tool in the folder" "2 2 2" "$(gtool Grep "{\"pattern\": \"x\", \"path\": \"$G_DIR\"}") $(gtool Grep "{\"pattern\": \"x\", \"path\": \"$S/setups\"}") $(gtool grep "{\"pattern\": \"x\", \"path\": \"$S\"}")"
-check_eq "guard: a relative path in the folder of the call" 2 "$(gtool Bash '{"command": "cat setups/example-chat/*"}' "$S")"
+check_eq "guard: a search tool in the folder" "2 2 2" "$(gtool Grep "$G_TMP/work" pattern "x" path "$G_DIR") $(gtool Grep "$G_TMP/work" pattern "x" path "$S/setups") $(gtool grep "$G_TMP/work" pattern "x" path "$S")"
+check_eq "guard: a relative path in the folder of the call" 2 "$(gtool Bash "$S" command "cat setups/example-chat/*")"
 for c in "cat $G_DIR/result.json" "jq .state $G_DIR/run.json" "cat $G_DIR/definition.json $G_DIR/result.json" "bash x/scripts/setup.sh list" "ls $S" "find $S -name run.json" "grep -rn values.json $G_TMP/work" "cat $G_REPO/setups/*.json"; do
     guard "$c" >/dev/null
     check_rc "guard: permitted: ${c//$G_TMP/T}" 0 $?
 done
-check_eq "guard: a read tool on the result" 0 "$(gtool Read "{\"file_path\": \"$G_DIR/result.json\"}")"
-check_eq "guard: a text that only names the folder is written" 0 "$(gtool Write "{\"file_path\": \"$G_TMP/work/a.md\", \"content\": \"see $G_DIR/values.json\"}")"
+check_eq "guard: a read tool on the result" 0 "$(gtool Read "$G_TMP/work" file_path "$G_DIR/result.json")"
+check_eq "guard: a text that only names the folder is written" 0 "$(gtool Write "$G_TMP/work" file_path "$G_TMP/work/a.md" content "see $G_DIR/values.json")"
 # another place for the values
 mkdir -p "$G_TMP/safe" "$G_TMP/home/keep"
 jq -c --arg v "$G_TMP/safe/chat-data" '. + {values_file: $v}' "$G_DIR/definition.json" >"$G_TMP/r" && cp "$G_TMP/r" "$G_DIR/definition.json"
@@ -118,7 +118,7 @@ for c in "cat $G_TMP/safe/chat-data" "cat $G_TMP/safe/*" "cat $G_TMP/safe/chat-d
     guard "$c" >/dev/null
     check_rc "guard: values_file: refused: ${c//$G_TMP/T}" 2 $?
 done
-check_eq "guard: values_file: a read tool, a search tool" "2 2" "$(gtool Read "{\"file_path\": \"$G_TMP/safe/chat-data\"}") $(gtool Grep "{\"pattern\": \"x\", \"path\": \"$G_TMP/safe\"}")"
+check_eq "guard: values_file: a read tool, a search tool" "2 2" "$(gtool Read "$G_TMP/work" file_path "$G_TMP/safe/chat-data") $(gtool Grep "$G_TMP/work" pattern "x" path "$G_TMP/safe")"
 for c in "cat $G_TMP/safe/chat-data2" "ls $G_TMP/*" "cat $G_TMP/work/setup.yaml"; do
     guard "$c" >/dev/null
     check_rc "guard: values_file: permitted: ${c//$G_TMP/T}" 0 $?
