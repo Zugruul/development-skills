@@ -12,13 +12,20 @@
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
 #   GET  /shots/<id>/<file>.png  a screenshot ui-gate.sh --shots wrote
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
-#                           feedback and leaves the card pending
+#                           feedback and leaves the card pending.
+#                           images? is [{note, data}]: the number of the element note
+#                           (from 1) and the file as base64. The hub checks each one by its
+#                           first bytes, saves it as images/<id>/<time>-<pid>-<n>.<ext>, names
+#                           the path under its note, and saves nothing when it refuses one.
 #
-# Needs: bash, jq, cksum, head. State dir: $UI_HUB_STATE_DIR (set by ui-hub.sh).
+# Needs: bash, jq, cksum, head, base64, od, split. State dir: $UI_HUB_STATE_DIR (set by ui-hub.sh).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../.." && pwd)"
 S="${UI_HUB_STATE_DIR:?UI_HUB_STATE_DIR must be set}"
+# One image, all images of an answer (bytes), and how many. The page reads them in /api/state.
+IMAGE_ONE=5242880; IMAGE_ALL=20971520; IMAGE_COUNT=20
+BODY_MAX=$((IMAGE_ALL * 4 / 3 + 1048576))
 INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"
 HUB_PAGE="$PLUGIN/templates/hub.html"
 AXE="$PLUGIN/scripts/vendor/axe.min.js"
@@ -26,7 +33,8 @@ AXE="$PLUGIN/scripts/vendor/axe.min.js"
 reason() {
     case "$1" in
         200) echo OK ;; 400) echo "Bad Request" ;; 404) echo "Not Found" ;;
-        501) echo "Not Implemented" ;; *) echo Status ;;
+        413) echo "Payload Too Large" ;; 415) echo "Unsupported Media Type" ;;
+        501) echo "Not Implemented" ;; 507) echo "Insufficient Storage" ;; *) echo Status ;;
     esac
 }
 
@@ -66,7 +74,8 @@ state() {
         done | jq -s 'sort_by(.answered // 0) | .[-20:]'
     } | jq -s --arg rev "$hub_rev" --arg sd "$S" --arg hid "$(cat "$S/hub-id" 2>/dev/null)" \
         --arg ix "$([[ "${UI_INDEX_OFF:-0}" == 1 ]] || echo "http://127.0.0.1:${UI_INDEX_PORT:-4747}")" \
-        '{hubRev: $rev, stateDir: $sd, hubId: $hid, indexUrl: $ix, pending: .[0], answered: .[1]}'
+        --argjson one "$IMAGE_ONE" --argjson all "$IMAGE_ALL" --argjson count "$IMAGE_COUNT" \
+        '{hubRev: $rev, stateDir: $sd, hubId: $hid, indexUrl: $ix, images: {one: $one, all: $all, count: $count}, pending: .[0], answered: .[1]}'
 }
 
 # answered_banner <id> -- the "Answered" box of a card the human sent a final answer for
@@ -101,7 +110,7 @@ answered_banner() {
         + "<p style=\"margin: 0 0 6px;\"><b>Answered.</b> "
         + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + "</p>"
         + "<ul style=\"margin: 0 0 6px; padding: 0 0 0 20px;\">" + (.selection | plain | map("<li"
-            + (if .kind == "note" then " data-option=\"\(.option | @html)\" data-path=\"\(.path | @html)\" data-quote=\"\(.quote | @html)\" data-note=\"\(.note | @html)\" data-state=\"\(.state // "" | @html)\" data-part=\"\(.testid // "" | @html)\""
+            + (if .kind == "note" then " data-option=\"\(.option | @html)\" data-path=\"\(.path | @html)\" data-quote=\"\(.quote | @html)\" data-note=\"\(.note | @html)\" data-state=\"\(.state // "" | @html)\" data-part=\"\(.testid // "" | @html)\"" + (if .images then " data-images=\"\(.images | length)\"" else "" end)
                elif .kind == "approve" then " data-approve" else "" end)
             + ">" + (.text | @html) + "</li>") | join("")) + "</ul>"
         + "<details><summary style=\"cursor: pointer;\">The text that the agent reads</summary>"
@@ -118,9 +127,81 @@ index_beat() {
     return 0
 }
 
-answer() {
-    local body="$1" did selection keep now meta req_file
-    if ! jq -e 'type == "object" and has("id") and has("selection")' >/dev/null 2>&1 <<<"$body"; then
+# refuse <code> <words> -- an error that the page shows as it is
+refuse() { send_json "$1" "$(jq -cn --arg e "$2" '{error: $e}')"; }
+
+b64d() { base64 -d <"$1" 2>/dev/null || base64 -D <"$1" 2>/dev/null; } # an older macOS knows -D only
+
+# image_ext <file> -- png, jpg, webp or gif by its first bytes; nothing for any other file.
+image_ext() {
+    local hex
+    hex="$(head -c 12 "$1" | od -An -tx1 | tr -d ' \n')"
+    case "$hex" in
+        89504e470d0a1a0a*) echo png ;;
+        ffd8ff*) echo jpg ;;
+        474946383761*|474946383961*) echo gif ;;
+        52494646????????57454250) echo webp ;;
+    esac
+}
+
+# save_images <request file> <request without the data> <card id> <time> -- check every image,
+# then save them all. Sets IMAGES to [{note, path, type, bytes}]; answers the request and
+# returns 1 when it refuses one: then the answer is not saved.
+IMAGES='[]'
+save_images() {
+    local req="$1" body="$2" did="$3" now="$4" bad dir part n=0 total=0 bytes ext type path list="$WORK/list"
+    bad="$(jq -r -L "$HERE" --argjson one "$IMAGE_ONE" --argjson count "$IMAGE_COUNT" 'include "plain-answer";
+        (.selection | tostring | note_count) as $notes
+        | if (.images | type) != "array" then "400 The images of this answer cannot be read."
+          elif (.images | length) > $count then "413 There are too many images: an answer takes \($count)."
+          elif any(.images[]; .chars < 1) then "400 An image cannot be read."
+          elif any(.images[]; (.note | type) != "number" or .note < 1 or .note > $notes or .note != (.note | floor)) then "400 There is no such note for an image."
+          elif any(.images[]; .chars > ($one * 4 / 3 + 4)) then "413 An image is too large: the limit is \($one / 1048576 | floor) MB."
+          else "" end' <<<"$body")" || bad="400 The images of this answer cannot be read."
+    if [[ -n "$bad" ]]; then refuse "${bad%% *}" "${bad#* }"; return 1; fi
+    # the name of the folder: the card id when it is a safe name; never a path
+    if [[ "$did" == */* || "$did" == .* ]]; then refuse 400 "This card takes no images: its id is no safe name."; return 1; fi
+    dir="$did"
+    [[ "$dir" =~ ^[A-Za-z0-9._-]+$ ]] || dir="card-$(cksum <<<"$did" | cut -d' ' -f1)"
+    dir="$(cd "$S" && pwd)/images/$dir"
+    if ! jq -r '.images[].data' "$req" >"$WORK/data" || ! split -l 1 -a 3 "$WORK/data" "$WORK/part."; then
+        refuse 507 "The hub cannot save the images: its disk may be full."; return 1
+    fi
+    : >"$list"
+    for part in "$WORK"/part.*; do
+        n=$((n + 1))
+        if ! b64d "$part" >"$WORK/image.$n" || [[ ! -s "$WORK/image.$n" ]]; then refuse 400 "Image $n cannot be read."; return 1; fi
+        bytes="$(wc -c <"$WORK/image.$n" | tr -d ' ')"; total=$((total + bytes))
+        if [[ $bytes -gt $IMAGE_ONE ]]; then refuse 413 "Image $n is too large: the limit is $((IMAGE_ONE / 1048576)) MB."; return 1; fi
+        if [[ $total -gt $IMAGE_ALL ]]; then refuse 413 "The images are too large together: the limit is $((IMAGE_ALL / 1048576)) MB."; return 1; fi
+        ext="$(image_ext "$WORK/image.$n")"
+        if [[ -z "$ext" ]]; then refuse 415 "Image $n is not a PNG, JPEG, WebP or GIF image."; return 1; fi
+        type="$ext"; [[ "$ext" == jpg ]] && type=jpeg
+        jq -cn --arg p "$dir/$now-$$-$n.$ext" --arg t "image/$type" --argjson b "$bytes" '{path: $p, type: $t, bytes: $b}' >>"$list"
+    done
+    n=0
+    while IFS= read -r path; do
+        n=$((n + 1))
+        if ! mkdir -p "$dir" || ! mv "$WORK/image.$n" "$path"; then refuse 507 "The hub cannot save the images: its disk may be full."; return 1; fi
+    done < <(jq -r .path "$list")
+    IMAGES="$(jq -c --slurpfile f "$list" '[.images, $f] | transpose | map({note: .[0].note} + .[1])' <<<"$body")"
+}
+
+# put_answer <json> <name> -- write the answer whole or not at all, and say when it cannot be written.
+put_answer() {
+    printf '%s' "$1" >"$WORK/answer" && mv "$WORK/answer" "$OUTBOX/$2.json" && return 0
+    refuse 507 "The hub cannot save the answer: its disk may be full."
+    return 1
+}
+
+answer() { # <request file>
+    local req="$1" body did selection keep now meta req_file
+    # the request without the data of its images: some MB stay in the file
+    if ! body="$(jq -ce 'select(type == "object" and has("id") and has("selection"))
+        | if .images == null or .images == [] then del(.images)
+          elif (.images | type) != "array" then .images = "bad"
+          else .images |= map({note: (.note? // null), chars: ((.data? // null) as $d
+            | if ($d | type) == "string" and ($d | contains("\n") | not) then $d | length else 0 end)}) end' "$req" 2>/dev/null)"; then
         send_json 400 '{"error": "expected JSON {id, selection}"}'
         return
     fi
@@ -128,18 +209,23 @@ answer() {
     selection="$(jq -r '.selection | tostring' <<<"$body")"
     keep="$(jq -r '.keep | if . == null or . == false or . == 0 or . == "" or . == [] or . == {} then "no" else "yes" end' <<<"$body")"
     now="$(date +%s)"
+    if jq -e 'has("images")' >/dev/null <<<"$body"; then
+        save_images "$req" "$body" "$did" "$now" || return
+        selection="$(jq -r -L "$HERE" --argjson i "$IMAGES" 'include "plain-answer"; .selection | tostring | with_images($i)' <<<"$body")"
+    fi
     req_file="$INBOX/$did.json"
     if [[ -f "$req_file" ]]; then meta="$(cat "$req_file")"; else meta="$(jq -n --arg id "$did" '{id: $id}')"; fi
-    meta="$(jq --indent 1 --arg s "$selection" --argjson t "$now" '. + {selection: $s, answered: $t}' <<<"$meta")"
+    meta="$(jq --indent 1 --arg s "$selection" --argjson t "$now" --argjson i "$IMAGES" \
+        '. + {selection: $s, answered: $t} + (if $i == [] then {} else {images: $i} end)' <<<"$meta")"
     if [[ "$keep" == yes ]]; then
         # partial feedback (e.g. "fix these a11y issues") — deliver it to the
         # agent but keep the card pending so the human can still decide.
-        printf '%s' "$meta" >"$OUTBOX/$did.fix-$now.json"
+        put_answer "$meta" "$did.fix-$now" || return
         send_json 200 '{"ok": true, "kept": true}'
         index_beat "$did" pending
         return
     fi
-    printf '%s' "$meta" >"$OUTBOX/$did.json"
+    put_answer "$meta" "$did" || return
     [[ -f "$req_file" ]] && mv "$req_file" "$ARCHIVE/asked/$did.json"
     send_json 200 '{"ok": true}'
     # the final answer: the preview servers recorded for this design stop (ui-hub.sh
@@ -195,10 +281,23 @@ case "$method" in
             send_json 404 '{"error": "not found"}'
         fi ;;
     POST)
-        body=""
-        [[ "${length:-0}" -gt 0 ]] && body="$(head -c "$length")"
-        if [[ "$path" == "/api/answer" ]]; then answer "$body"
-        else send_json 404 '{"error": "not found"}'; fi ;;
+        # more than 9 digits is no size of an answer
+        [[ ${#length} -gt 9 ]] && length=999999999
+        length=$((10#${length:-0}))
+        if [[ "$path" != "/api/answer" ]]; then
+            head -c "$length" >/dev/null
+            send_json 404 '{"error": "not found"}'
+        elif [[ $length -gt $BODY_MAX ]]; then
+            head -c "$length" >/dev/null   # read it, so that the page gets the answer
+            refuse 413 "This answer is too large: the limit is $((IMAGE_ALL / 1048576)) MB of images."
+        elif ! WORK="$(mktemp -d "$S/.in.XXXXXX")"; then
+            head -c "$length" >/dev/null
+            refuse 507 "The hub cannot save the answer: its disk may be full."
+        else
+            trap 'rm -rf "${WORK:?}"' EXIT
+            head -c "$length" >"$WORK/request"
+            answer "$WORK/request"
+        fi ;;
     *)
         send_json 501 '{"error": "unsupported method"}' ;;
 esac
