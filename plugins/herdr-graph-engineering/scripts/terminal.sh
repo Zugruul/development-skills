@@ -41,14 +41,15 @@
 #   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run; one whose
 #                                result is not handled yet stays as it is
 #   terminal.sh lane-renamed --repo R --lane L --to NEW
-#   terminal.sh side --lane L --repo R --title T --cwd DIR --cmd C
+#   terminal.sh side --lane L --repo R --title T --cwd DIR --cmd C [--port [LABEL=]PORT/udp|tcp]... [--link [LABEL=]URL]...
 #                                a side pane: a long program that a person watches or uses, beside the agent of its lane
 #                                (references/orchestrator-needs.md, "Where a task runs"). It starts at once, takes no
 #                                focus and raises no event. For the orchestrator, and for the agent of that lane.
 #                                Prints SIDE N and where: beside the agent, below it (a narrow window), below the side
 #                                pane that is open, or in a tab of the lane (no room, or no agent). Its end stays on the
 #                                screen until Enter. result, close and list are as for the others; close needs --yes
-#                                while it runs, and so does the close of the lane
+#                                while it runs, and so does the close of the lane. --port, --link: the program is a
+#                                server. It starts through servers.sh run, so SERVERS shows it as <lane>-<title> until it ends
 #   terminal.sh add ... --check  (setup.sh) GOOD, or why add would refuse this step. It stores nothing
 #   terminal.sh taken --session S   (setup.sh) the terminal that has the place below the chat; exit 1: none
 #   terminal.sh add --setup ID --step N ...   (setup.sh) the same step, as step N of the guided set-up ID: READY N. It
@@ -634,10 +635,31 @@ stray() {
     if [ -n "$(get confirm)" ]; then again "$1"; elif [ -z "$STRAY" ]; then stray_note; fi
     STRAY=1
 }
+# serve_id: the id of the server of E: its lane, then its title
+serve_id() { printf '%s-%s' "$(get lane)" "$(get title | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//')"; }
+# serve_args: ARGS, what servers.sh add and run get for the server of E; none when E is no server
+serve_args() {
+    local a cwd
+    ARGS=()
+    while IFS= read -r a; do ARGS+=("$a"); done < <(jq -r '.serve[]?' <<<"$E")
+    [ "${#ARGS[@]}" -gt 0 ] || return 0
+    cwd="$(get cwd)"
+    ARGS+=(--id "$(serve_id)" --repo "$(get repo)" --lane "$(get lane)" --version "$(git -C "$cwd" rev-parse --short HEAD 2>/dev/null)")
+    a="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && ARGS+=(--worktree "$a")
+}
+# serve_check: servers.sh takes ARGS; it says why not. Tried on an empty list, so nothing is registered
+serve_check() {
+    local d rc
+    d="$(mktemp -d)" || return 1
+    XDG_STATE_HOME="$d" HERDR_GRAPH_SERVERS_CHECK=off bash "$HERE/servers.sh" add --type local "$@" 2>&1 >/dev/null </dev/null
+    rc=$?
+    rm -rf "${d:?}"
+    return "$rc"
+}
 # run_side: the program of a side pane. It starts at once; the pane is the user's to watch and to type in. With no trap for
 # a hang-up, a closed pane ends this program, and then the system ends the command too: nothing runs on unseen
 run_side() {
-    local rc state k
+    local rc state k ARGS=()
     if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then die "NOT RUN: a side pane runs only in its own pane" 6; fi
     REV="$(get rev)"
     (claim && begin) || exit 6
@@ -647,7 +669,9 @@ run_side() {
     # Ctrl+C ends the command, not this program; there is no shell that could continue a stopped one
     trap ':' INT
     stty susp undef 2>/dev/null
-    (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash -c "$(get cmd)")
+    serve_args
+    if [ "${#ARGS[@]}" -gt 0 ]; then (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash "$HERE/servers.sh" run ${ARGS[@]+"${ARGS[@]}"} -- bash -c "$(get cmd)")
+    else (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash -c "$(get cmd)"); fi
     rc=$?
     stty "$SAVED" 2>/dev/null
     state="done"
@@ -787,7 +811,7 @@ side_open() {
 no_step() { [ -z "$(get setup)" ] || die "terminal $ID belongs to the set-up $(get setup): the user opens it there (setup.sh)" 6; }
 
 main() {
-    local setup="" step="" round=0 plain_way=0 only_check=0 side=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() yes=0 again=false as_json=0 output=1
+    local setup="" step="" round=0 plain_way=0 only_check=0 side=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() serve=() ARGS=() yes=0 again=false as_json=0 output=1
     local f root out key lf agent="" w='[]' stop types_set=0 confirm_set=0
     case "$cmd" in add | side | set | restage | wait | result | close | list | show | check | exec | taken | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
     while [ $# -gt 0 ]; do
@@ -809,6 +833,7 @@ main() {
             --id) need_value "$1" $#; id="$2"; shift 2 ;;
             --timeout) need_value "$1" $#; timeout="$2"; shift 2 ;;
             --to) need_value "$1" $#; to="$2"; shift 2 ;;
+            --port | --link) need_value "$1" $#; [ "$cmd" = side ] || usage "$USAGE"; serve+=("$1" "$2"); shift 2 ;;
             --yes) yes=1; shift ;;
             --again) again=true; shift ;;
             --setup) need_value "$1" $#; setup="$2"; shift 2 ;;
@@ -860,18 +885,25 @@ main() {
         ! grep -qE '(^|[^A-Za-z0-9_./-])(sudo|doas|su)([^A-Za-z0-9_./-]|$)' <<<"$text" || die "NOT OPENED: a person must type a password for this. That is the pane below the chat: terminal.sh add" 2
         may_run "$text" "" "$cwd"
         not_refused "$text" "" ""
+        for f in ${serve[@]+"${serve[@]}"}; do w="$(jq -c --arg f "$(plain "$f")" '. + [$f]' <<<"$w")"; done
+        # its own variable E, only for this check
+        out="$(E="$(jq -cn --arg l "$lane" --arg t "$title" --arg r "$repo" --arg d "$cwd" --argjson s "$w" '{lane: $l, title: $t, repo: $r, cwd: $d, serve: $s}')"
+            serve_args
+            [ "${#ARGS[@]}" -eq 0 ] || serve_check ${ARGS[@]+"${ARGS[@]}"})" || die "NOT OPENED: the server cannot be registered: $(head -1 <<<"$out")" 2
         herdr_bin || die "$HERDR_BIN_ERROR" 1
         sweep
         change '([.terminals[] | select(.side == true and .repo == $r and .lane == $l and .title == $t and (.state | IN("waiting", "running")))][0]) as $o
             | if $o != null then refuse(6; "ALREADY OPEN \($o.id): \($o.title) runs in pane \($o.pane). A new start: ask the user, then terminal.sh close --id \($o.id) --yes first") else . end
-            | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, side: true, setup: "", step: 0, round: 0, title: $t, why: "", does: "", types: "", host: "", cwd: $d, cmd: $c, script: "", hash: $x, confirm: "",
+            | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, side: true, serve: $sv, setup: "", step: 0, round: 0, title: $t, why: "", does: "", types: "", host: "", cwd: $d, cmd: $c, script: "", hash: $x, confirm: "",
                 rev: 1, watch: [], repo: $r, lane: $l, node: "", agent: "", session: $s, pane: "", terminal_id: "", tab: "", queued: false, pid: 0, ident: "", state: "waiting", exit: null,
                 created_at: ($now | todateiso8601), staged_at: ($now | todateiso8601), opened_at: ($now | todateiso8601), started_at: "", ended_at: ""}]' \
-            --arg t "$title" --arg d "$cwd" --arg c "$text" --arg x "$(hash_of "$text")" --arg r "$repo" --arg l "$lane" --arg s "$SESSION"
+            --argjson sv "$w" --arg t "$title" --arg d "$cwd" --arg c "$text" --arg x "$(hash_of "$text")" --arg r "$repo" --arg l "$lane" --arg s "$SESSION"
         entry "$(jq -r '.terminals[-1].id' <<<"$DOC")"
         id="$(get id)"
         side_open "$lf" || { change '.terminals |= map(select(.id != $id))' --argjson id "$id"; die "NOT OPENED: $OPEN_WHY" 6; }
         printf 'SIDE %s %s (pane %s). It runs now, with no focus and no event at its end. Tell the user in one line what it is\n' "$id" "$UP_SAY" "$UP_PANE"
+        if [ "${#serve[@]}" -gt 0 ]; then printf 'SERVER local - %s: SERVERS shows it until its program ends\n' "$(serve_id)"
+        else echo "Is it a server? Then close it and open it with --port PORT/udp or --link URL, so that SERVERS shows it"; fi
         exit 0
     fi
 

@@ -223,7 +223,7 @@ Some programs are for you to watch or to use: a dev server, a play session, a li
 - **When the program ends**, its last lines and the exit code stay. Enter closes the pane. Ctrl+C ends the program.
 - **When you close the pane**, the program ends too.
 - **A running program is never stopped without your word.** The close of its lane asks first, and the tab of a finished agent stays open while a program runs beside it.
-- **The section TERMINALS** of the panel lists it.
+- **The section TERMINALS** of the panel lists it. When the program is a server, the section [SERVERS](#servers) shows it too, with its port and its lane, until the program ends.
 
 The table [Where a task runs](references/orchestrator-needs.md#where-a-task-runs) has the rule for the agents, and the background shell of each client.
 
@@ -332,7 +332,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
-| Open a long program that you watch, beside the agent of its lane | `bash scripts/terminal.sh side --lane <lane> --title <task> --cwd <folder> --cmd <command>` ([Side panes](#side-panes)) |
+| Open a long program that you watch, beside the agent of its lane | `bash scripts/terminal.sh side --lane <lane> --title <task> --cwd <folder> --cmd <command> [--port <port>/udp] [--link app=<url>]` ([Side panes](#side-panes)) |
 | Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
 | Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
