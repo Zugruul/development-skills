@@ -11,7 +11,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows, type Row} from '../src/model/rows.js';
-import {isSelectable} from '../src/model/row-model.js';
+import {isSelectable, SERVERS_HEADER_ID} from '../src/model/row-model.js';
 import {itemMark, parseResults, parseServers, serverCount, serverName, serverPorts, serverRowId, serverState, webUrl} from '../src/model/servers.js';
 import {splitWidth} from '../src/model/layout.js';
 import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
@@ -19,8 +19,11 @@ import {keyToIntent} from '../src/input/keys.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
 import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
+import {serversHeadLine} from '../src/model/servers-cells.js';
 import {createStore} from '../src/state/store.js';
 import {mockEffects, realEffects, type Outcome} from '../src/source/effects.js';
+import {readNeedsOpen, readServersOpen, writeGraphView, writeNeedsOpen, writeServersOpen} from '../src/source/ui-state.js';
+import {KEY_HELP} from '../src/input/keys.js';
 import {LiveSource} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
@@ -130,7 +133,7 @@ test('webUrl: http and https only, and no character that a shell of the opener r
 
 test('eight servers: the header counts the states, each row has its mark, name and count, a long name is cut', () => {
   const out = frame(snapOf(EIGHT), 60);
-  assert.match(out, /SERVERS \(8\) +4 up · 1 down · 2 unknown · 1 ended/);
+  assert.match(out, /SERVERS \(8\) ▾ +4 up · 1 down · 2 unknown · 1 ended/);
   assert.match(out, /● local - feat-search {2}:3000 +1\/3/);
   assert.match(out, /× local - fix-login/);
   assert.match(out, /\? ephemeral - demo-7/);
@@ -140,7 +143,7 @@ test('eight servers: the header counts the states, each row has its mark, name a
 });
 
 test('one server; no server: one line says how to add one; no servers part in the snapshot: no section', () => {
-  assert.match(frame(snapOf([FIX]), 60), /SERVERS \(1\) +1 down/);
+  assert.match(frame(snapOf([FIX]), 60), /SERVERS \(1\) ▾ +1 down/);
   const none = frame(snapOf([]), 60);
   assert.match(none, /SERVERS \(0\)/);
   assert.match(none, /add one: servers\.sh add --type T --id I/);
@@ -372,6 +375,127 @@ test('a server that leaves the list while its detail is open: the list shows aga
   store.reconcile(snapOf([PR]));
   assert.equal(store.getState().mode, 'list');
   assert.match(store.getState().message, /left the list/);
+});
+
+// ---- the section folds as NEEDS YOU does ------------------------------------------------------
+
+const servers = (p: ReturnType<typeof panel>): number => p.ctx().rows.filter((r) => r.kind === 'server').length;
+/** A click on the SERVERS header, on its title. */
+const clickHead = (p: ReturnType<typeof panel>): Effect | null => {
+  const c = p.ctx();
+  return p.send({type: 'click', line: c.layout.listTop + c.rows.findIndex((r) => r.id === SERVERS_HEADER_ID), col: 3});
+};
+const SAVE = (open: boolean): Effect => ({type: 'saveSectionFold', section: 'servers', open});
+
+test('the section starts open; folded it is one line with the number and the counts, in a wide and a narrow pane', () => {
+  assert.equal(INITIAL.serversOpen, true);
+  for (const columns of [120, 60]) {
+    const out = frame(snapOf(EIGHT), columns, 30, {serversOpen: false});
+    assert.match(out, /SERVERS \(8\) ▸ +4 up · 1 down · 2 unknown · 1 ended/);
+    assert.doesNotMatch(out, /feat-search|fix-login/);
+  }
+  assert.doesNotMatch(frame(snapOf([]), 60, 30, {serversOpen: false}), /add one/, 'no server: the line that says how to add one folds too');
+});
+
+test('the counts: a down server keeps its colour, and it is the last count to go when the line is narrow', () => {
+  const row = {kind: 'servershead', id: SERVERS_HEADER_ID, count: 8, states: {up: 4, down: 1, unknown: 2, ended: 1}, fold: 'folded'} as const;
+  const text = (w: number, selected = false): string => serversHeadLine(row, w, selected).map((s) => s.text).join('');
+  for (let w = 22; w <= 70; w++) {
+    for (const selected of [false, true]) {
+      const line = serversHeadLine(row, w, selected);
+      assert.ok(text(w, selected).length <= w, `${w}`);
+      assert.equal(line.find((s) => s.text === '1 down')?.color, 'red', `${w}`);
+    }
+  }
+  assert.match(text(40), /▸ +4 up · 1 down · 2 unknown$/);
+  assert.match(text(24), /▸ +1 down$/);
+  assert.ok(text(60, true).startsWith('› SERVERS (8) ▸'), 'the cursor on the header shows as on NEEDS YOU');
+});
+
+test('Space, Enter, ← →, - + and a click on the header fold and unfold the section; each is saved', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  p.pick('fix-login');
+  assert.deepEqual(p.key('-'), SAVE(false), '- on a server folds the section');
+  assert.deepEqual([servers(p), p.state.cursorId], [0, SERVERS_HEADER_ID], 'the selection goes to the header');
+  assert.deepEqual(p.key(' '), SAVE(true));
+  assert.deepEqual([servers(p), p.state.cursorId], [8, SERVERS_HEADER_ID]);
+  assert.deepEqual(p.key(' '), SAVE(false));
+  assert.deepEqual(p.key('', {return: true}), SAVE(true), 'Enter opens it');
+  assert.deepEqual(p.key('', {leftArrow: true}), SAVE(false));
+  assert.equal(p.key('', {leftArrow: true}), null, 'folded already');
+  assert.deepEqual(p.key('', {rightArrow: true}), SAVE(true));
+  p.key('-');
+  assert.deepEqual(p.key('+'), SAVE(true));
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.deepEqual(clickHead(p), SAVE(true));
+  assert.equal(p.state.needsOpen, INITIAL.needsOpen, 'NEEDS YOU keeps its own fold');
+});
+
+test('the cursor stops on the folded header, and j goes from the open header to the first server', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  clickHead(p);
+  p.send({type: 'edge', to: 'last'});
+  assert.equal(p.state.cursorId, SERVERS_HEADER_ID);
+  assert.match(frame(snapOf(EIGHT), 60, 30, {serversOpen: false, cursorId: SERVERS_HEADER_ID}), /› SERVERS \(8\) ▸/);
+  p.key(' ');
+  p.key('j');
+  assert.equal(p.ctx().rows[p.at()]?.kind, 'server');
+});
+
+test('an open server detail is not lost: - and a click on the header keep it and say how to close it', () => {
+  const p = panel(snapOf(EIGHT), 120);
+  p.pick('fix-login');
+  p.key('', {return: true});
+  const on = p.state.cursorId;
+  for (const act of [() => clickHead(p), () => p.key('-')]) {
+    assert.equal(act(), null);
+    assert.deepEqual([p.state.mode, p.state.cursorId, p.state.serversOpen], ['detail', on, true]);
+    assert.notEqual(p.state.message, '');
+  }
+  clickHead(p);
+  assert.match(p.state.message, /Esc closes the detail/);
+  p.key('', {escape: true});
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.equal(p.state.mode, 'list');
+});
+
+test('a click on the header while the detail of a lane is open gives the keys back to the list', () => {
+  const lane = FIXTURE.lanes[0] as Lane;
+  const p = panel({...snapOf(EIGHT), lanes: [{...lane, section: 'working'}]}, 120);
+  p.key('j');
+  p.key('', {return: true});
+  assert.equal(p.state.mode, 'detail');
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.deepEqual([p.state.mode, p.state.cursorId], ['list', SERVERS_HEADER_ID]);
+});
+
+test('- on a note does not fold SERVERS above it', () => {
+  const p = panel({...snapOf(EIGHT), notes: [{session: 'g', name: 'n', entries: []}]}, 60);
+  p.send({type: 'edge', to: 'last'});
+  assert.equal(p.ctx().rows[p.at()]?.kind, 'note');
+  assert.equal(p.key('-'), null);
+  assert.equal(p.state.serversOpen, true);
+});
+
+test('the fold survives a restart (panel-ui.json); other writes keep it, and a bad value means open', async () => {
+  const home = join(root, 'fold');
+  const file = join(home, 'herdr-graph', 'panel-ui.json');
+  assert.equal(readServersOpen(file), true, 'no file: open');
+  assert.equal((await real({XDG_STATE_HOME: home}).run({type: 'saveSectionFold', section: 'servers', open: false})).ok, true);
+  assert.equal(readServersOpen(file), false);
+  writeGraphView(file, 'time');
+  writeNeedsOpen(file, true);
+  assert.deepEqual([readServersOpen(file), readNeedsOpen(file)], [false, true]);
+  writeServersOpen(file, true);
+  assert.deepEqual([readServersOpen(file), readNeedsOpen(file)], [true, true]);
+  writeFileSync(file, '{"servers_open":"no"}');
+  assert.equal(readServersOpen(file), true);
+});
+
+test('the key help names the fold of SERVERS', () => {
+  const help = new Map(KEY_HELP);
+  assert.match(help.get('← → Space') ?? '', /NEEDS YOU or SERVERS header/);
+  assert.match(help.get('SERVERS') ?? '', /folds the section/);
 });
 
 // ---- the real effects, with stubs -------------------------------------------------------------
