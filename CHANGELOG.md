@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.164.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): the orchestrator decides and moves on; it queues nothing for the user (#1132) (`db4745aa`)
+
 ### v0.163.1 — 2026-12-27
 
 - fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
