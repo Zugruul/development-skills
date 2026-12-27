@@ -155,10 +155,13 @@
 #                                         (src/view.sh WAITING_NEEDS_JQ)
 #                                         --terminal N (terminal.sh only): the item of a prepared terminal: it
 #                                         never waits under its lane, and it is never an ask-need event
-#                                         --pane P: the pane the user must act in (a blocked permission
-#                                         prompt, a startup dialog): the panel shows [focus] (key f), which
-#                                         switches Herdr to that pane and types nothing
+#                                         --pane P: only a pane that terminal.sh add or setup.sh open made for a
+#                                         step of the user: the panel shows [focus] (key f). Each other pane is
+#                                         refused (exit 6): those two are the only way to open one
 #   session.sh del --list LIST (--id N | --lane L)
+#                                         an item of needs with a pane: the pane ends too. When its program
+#                                         ended, it is closed; while one runs or waits there for the user, the
+#                                         item stays (NOT REMOVED, exit 6)
 #   session.sh idea add --name NAME --text T   the user's own notes (the note skill, /note): a note named
 #                                         NAME gets one entry with its time; a new name starts a note.
 #                                         Only the user writes them: never the engine, an agent or the
@@ -193,6 +196,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/files.sh"
 # shellcheck source=src/person.sh
 . "$HERE/src/person.sh"
+# shellcheck source=src/userpane.sh
+. "$HERE/src/userpane.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -278,6 +283,32 @@ no_secret() { # text...
     done
 }
 
+# pair_end ITEM: before ITEM leaves the list, its pane ends too. A program that runs in it, or waits there for the user,
+# is never stopped: then the item stays (exit 6)
+pair_end() {
+    local p t st out title
+    t="$(jq -r '.terminal // ""' <<<"$1")" p="$(jq -r '.pane // ""' <<<"$1")" title="$(jq -r '.title // .text | .[0:80]' <<<"$1")"
+    if [ -n "$t" ]; then
+        out="$(jq -c --argjson t "$t" '.terminals[]? | select(.id == $t)' "$(state_root)/terminals.json" 2>/dev/null)"
+        [ -n "$out" ] || return 0
+        st="$(jq -r .state <<<"$out")"
+        [ "$st" != waiting ] || [ "$(jq -r .opened_at <<<"$out")" != "" ] || st=held
+        case "$st" in
+            waiting) die "NOT REMOVED: \"$title\" waits for the user in its pane, and the item and the pane end together. The user declines it there with q. To take it back: terminal.sh close --id $t" 6 ;;
+            running) die "NOT REMOVED: \"$title\" runs in its pane, and the item and the pane end together. Wait for its end. On the user's word: terminal.sh close --id $t --yes" 6 ;;
+        esac
+        out="$(bash "$HERE/terminal.sh" close --id "$t" --panel </dev/null 2>&1)" || die "NOT REMOVED: \"$title\": $(head -1 <<<"$out")" 6
+    elif [ -n "$p" ]; then
+        case "$(pane_state "$p")" in
+            gone | agent) ;;
+            shell) hx pane close "$p" >/dev/null 2>&1 || die "NOT REMOVED: \"$title\": Herdr did not close its pane $p" 6 ;;
+            busy) die "NOT REMOVED: \"$title\": a program still runs in its pane $p, and the user can be typing there. The item and the pane end together, when that program ended" 6 ;;
+            *) die "NOT REMOVED: \"$title\": Herdr does not say what runs in its pane $p. Close the pane, or try again" 6 ;;
+        esac
+    fi
+}
+only_terminal() { [ "${HERDR_GRAPH_TERMINAL_ITEM:-}" = 1 ] || die "--terminal: only terminal.sh makes and removes the item of a prepared terminal: terminal.sh add, terminal.sh close --id N" 2; }
+
 # Apply a jq program to the session under the lock, stamp it, write it back.
 update() { # jq program, extra jq args...
     local prog="$1" out cur='{}'
@@ -318,6 +349,8 @@ add)
     case "$pane" in -* | *[[:cntrl:]]* | *[[:space:]]*) die "--pane must be one pane id, as herdr names it (w1:p2)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$terminal" ] || die "--terminal is only for --list needs" 2
     case "$terminal" in *[!0-9]*) die "--terminal must be the number of a prepared terminal (terminal.sh list)" 2 ;; esac
+    [ -z "$terminal" ] || only_terminal
+    [ -z "$pane" ] || step_pane "$session" "$pane" || die "NOT ADDED: pane $pane was not opened for a step of the user: $ONE_WAY. For an agent that waits in its own pane, the panel shows [focus] by itself: leave out --pane, and give --lane L --repo R" 6
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"} ${nfiles[@]+"${nfiles[@]}"}
     # the files the need is about (src/files.sh), as a lane's question keeps them
     fj='[]'
@@ -328,11 +361,16 @@ add)
     done
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
-    # an item for the user needs a reason of the list; under AFK it is one digest line (src/person.sh)
+    # an item for the user needs a reason of the list; under AFK it is one digest line (src/person.sh). Not the item of a
+    # prepared terminal whose pane is open, or that is there already: the item and its pane live and end together
     [ "$list" = needs ] || [ -z "$person" ] || die "--person is only for --list needs" 2
-    [ "$list" != needs ] || person_gate "$person" "$session" "$lane" "$repo" "$(if [ "$group" -eq 1 ] || [ -z "$title" ]; then printf '%s' "${text%%$'\n'*}"; else printf '%s' "$title"; fi)" "$text"
-    update '.next_id as $id | .next_id += 1
-            | .[$l] += [{id: $id, text: $t, at: $now}
+    if [ "$list" != needs ]; then :
+    elif [ -n "$terminal" ] && person_ok "$person" && { [ "${HERDR_GRAPH_TERMINAL_OPEN:-}" = 1 ] ||
+        session_json "$session" | jq -e --arg t "$terminal" 'any((.needs // [])[]; (.terminal // "" | tostring) == $t)' >/dev/null 2>&1; }; then :
+    else person_gate "$person" "$session" "$lane" "$repo" "$(if [ "$group" -eq 1 ] || [ -z "$title" ]; then printf '%s' "${text%%$'\n'*}"; else printf '%s' "$title"; fi)" "$text"; fi
+    # the item of a prepared terminal keeps its number and its place when its text changes
+    update '([.[$l][] | select($tm != "" and (.terminal | tostring) == $tm)][0]) as $o | ($o.id // .next_id) as $id | (if $o then . else .next_id += 1 end)
+            | ({id: $id, text: $t, at: $now}
                         + (if $lane != "" then {lane: $lane} else {} end)
                         + (if $repo != "" then {repo: $repo} else {} end)
                         + (if $ref != "" then {ref: $ref} else {} end)
@@ -343,18 +381,25 @@ add)
                         + (if $pn != "" then {pane: $pn} else {} end)
                         + (if $per != "" then {person: $per} else {} end)
                         + (if $lim != "" then {limit: ($lim | split(",") | map(select(. != "")))} else {} end)
-                        + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)]' \
+                        + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)) as $new
+            | if $o then .[$l] |= map(if .id == $id then $new else . end) else .[$l] += [$new] end' \
         --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
         --arg per "$person" --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list
     [ -n "$id" ] || [ -n "$lane" ] || [ -n "$terminal" ] || usage "session.sh del --list LIST (--id N | --lane L | --terminal N)"
+    [ -z "$terminal" ] || only_terminal
     [ -f "$file" ] || die "NO SESSION $session ($file)" 6
     case "$id" in '' | *[!0-9]*) [ -z "$id" ] || die "--id must be a number" 2 ;; esac
     hit="$(jq -r --arg l "$list" --arg id "$id" --arg lane "$lane" --arg tm "$terminal" \
         '[.[$l] // [] | .[] | select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) or ($tm != "" and (.terminal | tostring) == $tm))] | length' <<<"$(read_json "$file")")"
     [ "${hit:-0}" -gt 0 ] || die "NO ITEM in $list${id:+ with id $id}${lane:+ for lane $lane}${terminal:+ for terminal $terminal}" 6
+    if [ "$list" = needs ] && [ "${HERDR_GRAPH_TERMINAL_ITEM:-}" != 1 ]; then
+        pairs="$(read_json "$file" | jq -c --arg id "$id" --arg lane "$lane" \
+            '(.needs // [])[] | select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane)) | select(.pane != null or .terminal != null)')"
+        while IFS= read -r one; do [ -z "$one" ] || pair_end "$one"; done <<<"$pairs"
+    fi
     update '.[$l] |= map(select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) or ($tm != "" and (.terminal | tostring) == $tm) | not))' \
         --arg l "$list" --arg id "$id" --arg lane "$lane" --arg tm "$terminal"
     printf 'DELETED %s %s\n' "$list" "$hit" ;;

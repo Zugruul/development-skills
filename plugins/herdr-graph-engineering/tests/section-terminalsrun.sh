@@ -52,8 +52,8 @@ else
     euntil eev "terminal-failed 1"
     check "the end is an event for the orchestrator" "session/- terminal-failed 1" "$(ex notify list --session graph)"
     check "its message holds the number, never the text" "graph: session/- terminal-failed #1" "$(ex notify take --session graph)"
-    euntil enone
-    check_rc "the NEEDS YOU item is gone" 0 $?
+    fneed() { [ "$(eneeds | jq -r ".[0].title")" = "Failed: First (exit 4)" ]; }; euntil fneed
+    check_rc "the NEEDS YOU item stays with the pane, and says it" 0 $?
     euntil enoted "Terminal failed"
     check_eq "one notification tells the user, with the title and the exit code" 1 "$(enotes "Terminal failed: First (exit 4)")"
     check_absent "it holds no output" "out-line" "$(grep '^notification show Terminal' "$E_TMP/calls.log")"

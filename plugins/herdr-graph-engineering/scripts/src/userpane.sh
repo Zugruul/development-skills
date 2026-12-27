@@ -87,3 +87,40 @@ side_in_tab() {
     [ -n "$1" ] && [ -f "$f" ] || return 1
     jq -er --arg t "$1" '[.terminals[]? | select(.side == true and .tab == $t and (.state | IN("waiting", "running"))) | .title][0] // empty' "$f" 2>/dev/null
 }
+
+# --- an item of NEEDS YOU for a pane and that pane live and end together ---
+# pane_state PANE: what is there now. gone; agent: a client of an agent; shell: a shell at its prompt, so its program
+# ended; busy: a program has the terminal; unknown: Herdr or the system gives no answer. Only shell may be closed
+pane_state() {
+    local out pid name
+    if ! out="$(hx pane get "$1" 2>&1)"; then
+        case "$out" in *pane_not_found*) echo gone ;; *) echo unknown ;; esac
+        return 0
+    fi
+    ! jq -e '(.result.pane.agent // "") != ""' <<<"$out" >/dev/null 2>&1 || { echo agent; return 0; }
+    out="$(hx pane process-info --pane "$1" 2>/dev/null | jq -r '.result.process_info | "\(.shell_pid // "") \(.foreground_process_group_id // "")"' 2>/dev/null)"
+    pid="${out%% *}"
+    case "$pid" in '' | *[!0-9]*) echo unknown; return 0 ;; esac
+    [ "$out" = "$pid $pid" ] || { echo busy; return 0; }
+    # a program can have the place of the shell (exec), or be stopped behind it (Ctrl+Z)
+    out="$(ps -ww -o args= -p "$pid" 2>/dev/null)"
+    [ -n "$out" ] || { echo unknown; return 0; }
+    name="${out%% *}" name="${name##*/}" name="${name#-}"
+    case "$name" in bash | zsh | sh | dash | ksh | fish | nu | tcsh | csh) ;; *) echo busy; return 0 ;; esac
+    [[ "$out" =~ ^[^[:space:]]+([[:space:]]+-[^[:space:]]+)*[[:space:]]*$ ]] || { echo busy; return 0; }
+    ! ps -A -o ppid= -o stat= 2>/dev/null | awk -v p="$pid" '$1 == p && $2 ~ /^T/ {f = 1} END {exit !f}' || { echo busy; return 0; }
+    echo shell
+}
+# step_pane SESSION PANE: 0: terminal.sh or setup.sh opened this pane for a step of the user, and it is still open
+step_pane() {
+    local d f
+    d="$(state_root)"
+    ! jq -e --arg s "$1" --arg p "$2" 'any(.terminals[]?; .pane == $p and .session == $s and .side != true and ((.state | IN("waiting", "running")) or .pid != 0))' "$d/terminals.json" >/dev/null 2>&1 || return 0
+    for f in "$d"/setups/*/run.json; do
+        [ ! -f "$f" ] || ! jq -e --arg s "$1" --arg p "$2" '.pane == $p and .session == $s and (.state | IN("opening", "running"))' "$f" >/dev/null 2>&1 || return 0
+    done
+    return 1
+}
+# ONE_WAY: the right command, in one line, for each refusal of a pane that was made by hand
+# shellcheck disable=SC2034  # for session.sh and hook.sh
+ONE_WAY="a pane for a step of the user opens only with terminal.sh add (one command, also one that asks for its own YES) or setup.sh open (several steps, or a value that the user gives). Each makes the pane and its NEEDS YOU item, and ends both together (references/prepared-terminals.md)"

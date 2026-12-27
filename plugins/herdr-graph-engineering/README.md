@@ -202,11 +202,13 @@ Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES
 - **It takes the focus only when it runs.** Text that you type for the chat until then does not reach a shell.
 - **One at a time.** A second step waits until the first is finished. In a small window the pane is a tab.
 - **When you are away (AFK), nothing opens.** The step is a line of the digest. When AFK goes off, it stands under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
-- **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself. After a failure it stays open for you to read.
+- **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself, after 5 minutes at most. After a failure it stays open for you to read.
 - **No agent types there**, and none reads the pane while the step runs. Only the orchestrator of the session can make one. An action that a check refused cannot come back in this way.
 - **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled.
 - **The section TERMINALS** of the panel lists the steps that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its pane was closed). Enter or `f` shows the pane, `x` closes it (twice while it runs), and `s` lets a failed or lost step wait for you again.
-- **What is kept**: the command, its state and its exit code. No output and no typed text is stored or recorded. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay.
+- **The pane and its item under NEEDS YOU live and end together.** The item stays while the pane is open, and says `Your turn`, `Failed` or `Done`. When you close the pane, the item goes. `[x]` on the item closes a pane whose program ended. While a program runs or waits there, `[x]` is refused and says why. After a success both go by themselves.
+- **There is no other way.** The orchestrator cannot make such a pane by hand: a hook stops it, and the item for it is refused.
+- **What is kept**: the command, its state and its exit code. No typed text is stored or recorded, and no output either. The one exception is a step whose pane says `Keeps`: its last lines stay in a private file, with the secrets that are found masked, until the chat handled the result. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay.
 - **A running command is never stopped without your word**, also not when its lane closes.
 
 This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr pane.

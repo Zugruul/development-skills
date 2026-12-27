@@ -1031,10 +1031,11 @@ do_events() { # repo
 
 # A prepared terminal ended (terminal.sh): one event for its session, reason terminal-<result>, ref its
 # number, never any text of the terminal. Its pane belongs to no agent, so no hook could say it. It
-# stays (report) until it is acknowledged, or the terminal is staged again or closed (result close).
+# stays (report) until it is acknowledged, or the terminal is staged again or closed (result close). item-lost: the pane
+# of a NEEDS YOU item is gone, and the item with it: ref is the number of the item.
 terminal_event() { # session, repo, lane or "session", terminal id, revision, result or close
     if [ "$6" = close ]; then
-        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("terminal-")) and .value.ref == $id
+        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("terminal-")) and .value.reason != "terminal-item-lost" and .value.ref == $id
             then .value += {acked: true, ack_note: "the terminal was closed or staged again", due: false, notify_due: false, manual: false} else . end)' --arg id "$4"
         return 0
     fi

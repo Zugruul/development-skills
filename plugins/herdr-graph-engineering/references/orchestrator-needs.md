@@ -79,7 +79,9 @@ With no Node 20, a guided set-up does not open (exit code 4): [the plain way](gu
 
 ### The entry
 
-When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
+**An entry for a step of the user has a pane, and the two live and end together.** Only `terminal.sh add` and `setup.sh open` make such a pane, and they make and remove the entry too. Never make the pane or the entry by hand. A hook stops `herdr pane split` below your chat, and a command typed in a shell beside it. `session.sh add --list needs --pane` refuses each pane that these two did not open. `session.sh del` closes the pane when its program ended, and refuses (`NOT REMOVED`) while a program runs or waits there.
+
+For every other entry, when the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
 **Link an item to its lane.** When the item is about a lane (a release the user keeps, a check on a device), pass `--lane L --repo R`:
 
@@ -89,12 +91,12 @@ bash "../../scripts/session.sh" add --list needs --person limit --title "Release
 
 While the lane is not settled (an agent of it works, or a node or gate runs), the item is not under NEEDS YOU: the panel and `status.sh --text` show it under the lane as `waiting for the lane: <title>` (view.json `waiting_needs`). When the lane settles again (no working agent, no running node), it is back under NEEDS YOU, with no new write. An item without `--lane` stays under NEEDS YOU as before.
 
-**Point an item at its pane.** When the user must act in a pane (a startup dialog, a login), pass `--pane <pane id>`. A lane agent with an open permission prompt needs no item of yours: the engine shows one with `[focus]` by itself (view.json `blocks`):
+**An agent that waits in its own pane** (a permission prompt, a startup dialog, a sign-in of its client) is a different case: its pane is a tab of the lane, and it stays when the user is done. The engine shows it with `[focus]` by itself (view.json `blocks`), so it needs no item of yours. When you want to say more, add an item with `--lane L --repo R` and no `--pane`:
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --person access --title "Sign in to the client" --text "Sign in to the client of the impl agent" --pane w1:p2
+bash "../../scripts/session.sh" add --list needs --person access --title "Sign in to the client" --text "Sign in to the client of the impl agent, in its tab" --lane L --repo R
 ```
 
-The panel shows `[focus]` left of `[start]` on the item; `f` or a click switches Herdr to that pane (its workspace and tab). A gone pane says so and does nothing else. A lane question or live ask of an agent that is blocked on a prompt gets that agent's pane by itself. `[focus]` only focuses: never approve the prompt or type into that pane yourself.
+`f` or a click on `[focus]` switches Herdr to the pane (its workspace and tab). A gone pane says so and does nothing else. `[focus]` only focuses: never approve the prompt or type into that pane yourself.
 
 **After a live ask or follow-up to a lane**, `brief.sh send` prints `NOTE: needs #ID "<title>" now waits for this lane` for each item linked to that lane. Check those items: if the new work makes one wrong (the merge must wait for the follow-up), remove it (`session.sh del --list needs --id <n>`) and add it again when the lane is ready.

@@ -762,7 +762,7 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
-  /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
+  /** The pane of a step of the user that terminal.sh or setup.sh opened (session.sh refuses each other one): [focus] switches Herdr to it. */
   readonly pane?: string;
   /** The prepared terminal it is about (terminal.sh): the user acts in its pane below the chat, so Enter, s and f show that pane, and no orchestrator is asked. */
   readonly terminal?: number;

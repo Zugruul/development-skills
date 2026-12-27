@@ -126,6 +126,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `retry-limit` | Decide it (`--class retry-limit`): one more try by a fresh agent with a new approach (`lane.sh retry ... --text "<approach>"`); after that, end the lane with what works |
 | `ask-user #N`, `ask-need #N` | auto-ask (AFK off): put the item to the user at once, one dialog for the items that came together (`auto-ask.md`) |
 | `terminal-done #N`, `terminal-failed #N`, `terminal-declined #N`, `terminal-lost #N` | A prepared terminal ended: `terminal.sh result --id N`, check the effect, **report back to the user in the chat** in one or two lines, then acknowledge it: `prepared-terminals.md`, "What to do at the end" |
+| `terminal-item-lost #N` | The pane of NEEDS YOU item N is gone, and the item with it: `prepared-terminals.md`, "What to do at the end" |
 | `ask-plan #N` | A plan waits for the user (question N, recorded by `lane.sh plan`): tell the user at once, with or without auto-ask; the answer as "A plan that waits for the user" says |
 | `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |

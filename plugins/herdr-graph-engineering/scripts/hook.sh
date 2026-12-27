@@ -28,7 +28,8 @@
 #   send          (also in the orchestrator's pane) before a shell call that runs herdr agent prompt or the
 #                 like: the target's next message is not the user's (src/herdr.sh send_mark)
 #                 In the orchestrator's pane only: a foreground wait of 5 s or more is denied (exit 2,
-#                 wait_guard below). OpenCode's plugin adds --client opencode
+#                 wait_guard below). OpenCode's plugin adds --client opencode. A pane that it makes by hand
+#                 for a step of the user is denied too (exit 2, pane_guard below)
 #   stop and tool attach each PR URL of a RESULT line, or closed, also outside a run (link_prs)
 #
 # In the orchestrator's pane:
@@ -159,6 +160,62 @@ wait_guard() {
     act="$(HERDR_GRAPH_LOCK_WAIT=5 bash "$HERE/session.sh" chat-rules stopped --session "$1" --value "$client" 2>/dev/null)"
     wait_denial "$client" "$secs" "$what" >&2
     [ "$act" != RULES ] || chat_rules_text >&2
+    exit 2
+}
+
+# pane_guard: exits 2, with the right command on stderr, when this shell call of the orchestrator's chat makes a pane by
+# hand for a step of the user: a pane below its own chat; a pane beside it with a command typed there in the same call; or
+# a command typed in a shell beside the chat. Every other use of a pane goes on: the tabs of the lanes, the pane of an
+# agent, the graph panel, a side pane. A script that the call only names is not opened: session.sh then refuses the item
+pane_guard() {
+    local text line w i verb dir at own="" down="" typed=() t tab
+    case "$input" in *pane*) ;; *) return 0 ;; esac
+    text="$(jq -r '(.tool_input | objects) as $i | ($i.command // $i.cmd // "")
+        | if type != "array" then tostring elif (.[1] // "" | tostring | test("^-[a-z]*c$")) then .[2] // "" | tostring else [.[] | tostring] | @sh end' <<<"$input" 2>/dev/null)" || return 0
+    while IFS= read -r line; do
+        IFS=$'\037' read -r -a w <<<"$line"
+        i=0
+        while [ "$i" -lt "${#w[@]}" ]; do
+            case "${w[i]}" in --session | --machine | --remote | --remote-keybindings) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
+        done
+        [ "${w[i]:-}" = pane ] || continue
+        verb="${w[i + 1]:-}" dir="" at="" i=$((i + 2))
+        while [ "$i" -lt "${#w[@]}" ]; do
+            case "${w[i]}" in
+                --direction) dir="${w[i + 1]:-}"; i=$((i + 1)) ;;
+                --direction=*) dir="${w[i]#*=}" ;;
+                --pane) at="${w[i + 1]:-}"; i=$((i + 1)) ;;
+                --pane=*) at="${w[i]#*=}" ;;
+                --ratio | --cwd | --env | --right-click) i=$((i + 1)) ;;
+                -*) ;;
+                *) [ -n "$at" ] || at="${w[i]}" ;;
+            esac
+            i=$((i + 1))
+        done
+        case "$verb" in
+            split)
+                # with no pane it is the own one
+                case "$at" in '' | "$HERDR_PANE_ID" | \$HERDR_PANE_ID | \$\{HERDR_PANE_ID*) own=1; [ "$dir" != down ] || down=1 ;; esac ;;
+            run | send-text) typed+=("$at") ;;
+        esac
+    done < <(LC_ALL=C awk -v calls=1 -f "$HERE/src/waits.awk" <<<"$text" 2>/dev/null)
+    if [ -z "$down" ]; then
+        [ "${#typed[@]}" -gt 0 ] || return 0
+        if [ -z "$own" ]; then
+            # shellcheck source=src/userpane.sh
+            . "$HERE/src/userpane.sh"
+            tab="$(hx pane get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.pane.tab_id // ""' 2>/dev/null)"
+            [ -n "$tab" ] || return 0
+            for t in ${typed[@]+"${typed[@]}"}; do
+                case "$t" in '' | "$HERDR_PANE_ID" | *[!A-Za-z0-9:_-]*) continue ;; esac
+                [ "$(hx pane get "$t" 2>/dev/null | jq -r '.result.pane.tab_id // ""' 2>/dev/null)" = "$tab" ] && [ "$(pane_state "$t")" = shell ] && own=1
+            done
+            [ -n "$own" ] || return 0
+        fi
+    fi
+    # shellcheck source=src/userpane.sh
+    . "$HERE/src/userpane.sh"
+    printf 'STOPPED: %s. Now: bash %s add --title T --why W --does TEXT --cwd DIR --cmd C. A program that a person only watches: terminal.sh side. Another agent: a pane at the right, or a tab of its own\n' "$ONE_WAY" "$HERE/terminal.sh" >&2
     exit 2
 }
 
@@ -441,7 +498,10 @@ orchestrator_hook() {
 
 if [ "$event" = send ]; then
     # the wait check first: a denied call sends nothing
-    if [ -f "$panes/$key.orch" ]; then wait_guard "$(cat "$panes/$key.orch")" "${2:-}" "${3:-}"; fi
+    if [ -f "$panes/$key.orch" ]; then
+        wait_guard "$(cat "$panes/$key.orch")" "${2:-}" "${3:-}"
+        pane_guard
+    fi
     case "$input" in *herdr*) send_hook >/dev/null 2>&1 ;; esac
 elif [ -f "$panes/$key.orch" ]; then
     orchestrator_hook 2>/dev/null

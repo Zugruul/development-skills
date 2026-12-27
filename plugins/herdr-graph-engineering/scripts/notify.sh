@@ -60,9 +60,10 @@
 #                                      (monitor.sh finding) a monitor raised finding F (round N): one
 #                                      monitor-finding event for the lane's owner, open until the
 #                                      orchestrator routes or acks it or the monitor clears it (--close)
-#   notify.sh terminal --session S --id N --round REV [--repo R --lane L] (--reason done|failed|declined|lost | --close)
+#   notify.sh terminal --session S --id N --round REV [--repo R --lane L] (--reason done|failed|declined|lost|item-lost | --close)
 #                                      (terminal.sh) prepared terminal N ended: one terminal-<reason> event,
-#                                      open until acknowledged, staged again or closed (--close)
+#                                      open until acknowledged, staged again or closed (--close). item-lost: N is
+#                                      the number of a NEEDS YOU item whose pane is gone
 #   notify.sh setup --session S --id ID --round N [--repo R --lane L] (--reason done|stopped | --close)
 #                                      (setup.sh) a guided set-up ended: one setup-<reason> event, open until
 #                                      acknowledged, or until the set-up is opened again or closed (--close)
@@ -92,6 +93,9 @@
 #   terminal-done, terminal-failed, terminal-declined, terminal-lost
 #                     a prepared terminal ended (its number follows): terminal.sh result --id N, a report to the user, then
 #                     references/prepared-terminals.md, "What to do at the end"
+#   terminal-item-lost
+#                     the pane of a NEEDS YOU item is gone, so the item is removed (its number follows): check what the user
+#                     did there, tell them, and prepare the step again with terminal.sh add when it is still needed
 #   setup-done, setup-stopped
 #                     a guided set-up of the user ended (its id follows): setup.sh result --id ID, a report to the
 #                     user, then references/guided-setup.md, "At the end"
@@ -305,8 +309,8 @@ monitor-finding)
     case "$round" in "" | *[!0-9]*) [ "$close" -eq 1 ] || die "--round must be a number" 2; round=0 ;; esac
     if [ "$close" -eq 1 ]; then monitor_event "$repo" "$lane" "$id" "$round" close "$note"; else monitor_event "$repo" "$lane" "$id" "$round"; fi ;;
 terminal)
-    [ -n "$session" ] || usage "notify.sh terminal --session S --id N --round REV (--reason done|failed|declined|lost | --close)"
+    [ -n "$session" ] || usage "notify.sh terminal --session S --id N --round REV (--reason done|failed|declined|lost|item-lost | --close)"
     case "$id/$round" in /* | */ | *[!0-9/]*) die "--id and --round must be numbers" 2 ;; esac
-    if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | failed | declined | lost) ;; *) die "--reason must be done, failed, declined or lost" 2 ;; esac; fi
+    if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | failed | declined | lost | item-lost) ;; *) die "--reason must be done, failed, declined, lost or item-lost" 2 ;; esac; fi
     terminal_event "$session" "$repo" "${lane:-session}" "$id" "$round" "$reason" ;;
 esac
