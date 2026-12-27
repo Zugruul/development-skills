@@ -126,6 +126,8 @@
 #                                         the session or one repository (self-update.sh); a plain "off" turns
 #                                         every one off
 #   session.sh add --list standing|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
+#                                         standing also takes --limit CLASS[,CLASS] (or all): the user reserved these
+#                                         decisions in their own words; decide.sh add refuses them (src/person.sh)
 #                                         (--list queued is refused: queue a lane with lane.sh new --queued)
 #   session.sh migrate-queued [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] [--after COND]
 #                                         (--why, --words: as lane.sh new; pattern hotfix needs the user's words)
@@ -194,7 +196,7 @@ epoch_guard
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0 limit=""
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -220,6 +222,7 @@ while [ $# -gt 0 ]; do
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
+        --limit) need_value "$1" $#; limit="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --pane) need_value "$1" $#; pane="$2"; shift 2 ;;
         --terminal) need_value "$1" $#; terminal="$2"; shift 2 ;;
@@ -296,6 +299,8 @@ add)
     [ "$list" = needs ] || [ "${#nfiles[@]}" -eq 0 ] || die "--file is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
+    [ "$list" = standing ] || [ -z "$limit" ] || die "--limit is only for --list standing" 2
+    case "$limit" in *[!a-z,-]*) die "--limit takes decision classes, for example plan-approval,deploy (or all)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$pane" ] || die "--pane is only for --list needs" 2
     case "$pane" in -* | *[[:cntrl:]]* | *[[:space:]]*) die "--pane must be one pane id, as herdr names it (w1:p2)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$terminal" ] || die "--terminal is only for --list needs" 2
@@ -320,9 +325,10 @@ add)
                         + (if $ti != "" then {title: $ti} else {} end)
                         + (if $g == 1 then {group: true} else {} end)
                         + (if $pn != "" then {pane: $pn} else {} end)
+                        + (if $lim != "" then {limit: ($lim | split(",") | map(select(. != "")))} else {} end)
                         + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)]' \
         --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
-        --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
+        --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list
