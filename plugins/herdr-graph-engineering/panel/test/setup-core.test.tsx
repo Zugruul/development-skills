@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Setup, type Answer, type Ports, type Saved} from '../src/setup/setup.js';
 import type {Definition} from '../src/setup/definition.js';
+import {screen, textOf} from '../src/setup/screen.js';
 import {ID, ROOM, SECRET, definition, step} from './setup-fixture.js';
 
 interface Rig {
@@ -288,6 +289,30 @@ test('a restart goes on at the first open step; a step whose definition changed 
   assert.equal(states(changed), 'done saved open open');
 });
 
+test('a saved value that has not the form of a changed definition: Enter does not keep it', () => {
+  const r = rig();
+  paste(r, ID); key(r, 'enter', 'right'); paste(r, SECRET); key(r, 'enter');
+  const app = rig(definition((d) => { step(d, 1).field.pattern = '^[a-z]{4}$'; step(d, 1).field.form = 'It has 4 letters'; }), r.saved.at(-1));
+  assert.equal(app.s.at, 0);
+  key(app, 'enter');
+  assert.equal(app.s.stateOf(0), 'saved');
+  assert.match(app.s.note.text, /^The saved value does not have the form of this field\. It has 4 letters\./);
+  assert.ok(!app.s.note.text.includes(ID));
+  assert.equal(focus(app), 'field');
+  // a step that uses it does not get it
+  key(app, 'right', 'enter');
+  assert.equal(app.asked.length, 0);
+  assert.match(app.s.point(1)?.say ?? '', /Step 1 \(Application\) is not done yet/);
+  key(app, 'left'); paste(app, 'abcd'); key(app, 'enter');
+  assert.equal(app.s.stateOf(0), 'done');
+  // with a check of its own: the check does not run
+  const sign = rig(definition((d) => { step(d, 2).field.pattern = '^[0-9]{4}$'; }), r.saved.at(-1));
+  assert.equal(sign.s.at, 1);
+  key(sign, 'enter');
+  assert.equal(sign.asked.length, 0);
+  assert.equal(sign.s.stateOf(1), 'saved');
+});
+
 test('actions: open and copy; where it is not possible, the text shows', async () => {
   const r = rig(definition(), undefined, () => ({}));
   key(r, 'up', 'up', 'enter');
@@ -356,10 +381,54 @@ test('the env file: asked one time with the full path; the default is no', () =>
   assert.equal(r.envs.length, 0);
   assert.equal(r.s.page, 'end');
   assert.equal(r.s.result().env, undefined);
+  // a later start asks again: the person can say yes now
   const again = rig(withEnv(), r.saved.at(-1));
   assert.equal(again.s.at, 1);
   key(again, 'enter');
-  assert.equal(again.s.page, 'end');
+  assert.equal(again.s.page, 'env');
+});
+test('the env file: an answer counts only for its own file and its own names', () => {
+  const r = rig(withEnv());
+  paste(r, ID); key(r, 'enter', 'enter', 'enter', 'down', 'enter');
+  const same = rig(withEnv(), r.saved.at(-1));
+  key(same, 'enter');
+  assert.equal(same.s.page, 'end');
+  assert.equal(same.s.result().env?.path, '/project/.env.production');
+  for (const change of [(d: Definition): Definition => ({...d, env_file: '/project/.env.other'}), (d: Definition): Definition => ({...d, steps: d.steps.map((s) => (s.field ? {...s, field: {...s.field, env: 'EXAMPLE_OTHER'}} : s))})]) {
+    const other = rig(change(withEnv()), r.saved.at(-1));
+    assert.equal(other.s.result().env, undefined);
+    key(other, 'enter');
+    assert.equal(other.s.page, 'env');
+    key(other, 'enter');
+    assert.equal(other.s.envDone?.answer, 'no');
+    assert.equal(other.s.result().env, undefined);
+  }
+});
+test('the env file: written, but the answer could not be saved: the last page and the result still say it', () => {
+  let full = false;
+  const r = rig(withEnv(), undefined, (p) => ({save: (x) => (full ? 'the disk is full' : p.save(x))}));
+  paste(r, ID); key(r, 'enter', 'enter', 'enter');
+  full = true;
+  key(r, 'down', 'enter');
+  assert.equal(r.envs.length, 1);
+  assert.equal(r.s.page, 'end');
+  assert.deepEqual(r.s.result().env, {path: '/project/.env.production', names: ['EXAMPLE_APP_ID']});
+  assert.equal(r.s.envDone?.answer, 'yes');
+  assert.match(r.s.note.text, /answer could not be saved: the disk is full/);
+  assert.match(screen(r.s, 100, 30).map(textOf).join('\n'), /answer could not be saved/);
+});
+test('an answer to a question that cannot be saved is said', () => {
+  let full = false;
+  const r = rig(definition((d) => { d.steps = [{...step(d, 4), after: [], check: undefined}]; }), undefined, (p) => ({save: (x) => (full ? 'the disk is full' : p.save(x))}));
+  key(r, 'enter');
+  full = true;
+  key(r, 'up', 'up', 'enter');
+  assert.match(r.s.note.text, /answer could not be saved: the disk is full/);
+  assert.equal(r.s.answerOf('seen'), '');
+  full = false;
+  key(r, 'enter');
+  assert.equal(r.s.note.text, '');
+  assert.equal(r.s.answerOf('seen'), 'Yes');
 });
 test('the env file: yes adds each value; the result has the path and the names only', () => {
   const r = rig(withEnv());

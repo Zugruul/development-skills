@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {envAdd, envFault, envValue, placeFault, readSaved, saveWhole} from '../src/setup/files.js';
-import {copyText, runCheck} from '../src/setup/programs.js';
+import {copyText, openUrl, runCheck} from '../src/setup/programs.js';
 import {SECRET} from './setup-fixture.js';
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'setup-files-')));
@@ -170,4 +170,17 @@ test('the clipboard: the text by the standard input; nothing there: false', asyn
   assert.equal(readFileSync(join(T, 'clip.txt'), 'utf8'), 'Example Shop');
   assert.equal(readFileSync(join(T, 'clip.args'), 'utf8').trim(), '0');
   assert.equal(await copyText('x', env, ['no-such-clipboard']), false);
+});
+test('a check whose child left its group: the sentence comes at the time limit all the same', async () => {
+  const f = tool('c7', "#!/usr/bin/env node\nrequire('child_process').spawn('sleep', ['6'], {detached: true, stdio: ['ignore', 'inherit', 'ignore']});\nsetTimeout(() => {}, 6000);\n");
+  const t = Date.now();
+  const a = await runCheck({run: [f], give: 'stdin', seconds: 1, uses: [], busy: ''}, {}, {cwd: T, names: {}});
+  assert.match(a.say, /no answer in 1 second\./);
+  assert.ok(Date.now() - t < 4000);
+});
+test('an address that did not open: the reason of the script, also when it comes by the standard error', async () => {
+  const f = tool('open1', '#!/bin/bash\ncat >/dev/null\necho "a warning" >&2\necho "NOT OPENED: your setting forbids it" >&2\nexit 6\n');
+  assert.equal(await openUrl(f, 'example-chat', 'https://chat.example.test/'), 'your setting forbids it');
+  assert.equal(await openUrl(tool('open2', '#!/bin/bash\necho "line 7: a fault" >&2\nexit 1\n'), 'example-chat', 'https://chat.example.test/'), 'no browser was found');
+  assert.equal(await openUrl(tool('open3', '#!/bin/bash\necho "a warning" >&2\n'), 'example-chat', 'https://chat.example.test/'), '');
 });
