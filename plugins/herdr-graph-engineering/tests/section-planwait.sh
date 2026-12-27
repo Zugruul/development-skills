@@ -120,7 +120,8 @@ check "nor when its item is recorded again" "1" "$(opened)"
 pw session afk on --session graph >/dev/null
 out="$(pw lane plan --repo "$W_REPO" --lane ao --ref "$D/ao-plan-r3.md")"
 check "AFK on: nothing opens" "1" "$(opened)"
-check "it is one digest line" "DIGEST" "$out"
+check "it is a question that waits, and its HTML too" "NOT OPENED: AFK is on" "$out"
+check "with its number" "PLAN ao question" "$out"
 pw session afk off --session graph >/dev/null
 pw session setting auto-open-plans off --repo "$W_REPO" --session graph >/dev/null
 pw session setting auto-open-plans on --session graph >/dev/null

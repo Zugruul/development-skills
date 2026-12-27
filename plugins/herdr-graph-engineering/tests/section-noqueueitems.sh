@@ -24,8 +24,8 @@ for afk in off on; do
     check "the choice is in the brief, to be decided" "Pick the colour of the parser-$afk" "$(cat "$ND_D/briefs/bu-$afk-work-items.md" 2>/dev/null)"
     check "one lane, not split, is recorded" "one lane, not split" "$(ne decide list --json | jq -r --arg l "bu-$afk" '.[] | select(.class == "split" and .lane == $l) | .what')"
     check_eq "the suggestion is a digest line only with AFK on" "$([ "$afk" = on ] && echo 1 || echo 0)" "$(ne decide list --json | jq --arg l "bu-$afk" '[.[] | select(.class == "needs-person" and .person == "limit" and .lane == $l and (.what | contains("Split")))] | length')"
-    if [ "$afk" = off ]; then check "AFK off: only the licence is an item" '["access"]' "$(ne session show --json | jq -c '[.needs[].person]')"
-    else check "AFK on: it is a digest line that names it" "Accept the licence of the shop on" "$(ne decide list --json | jq -r '.[] | select(.person == "access") | .what')"; check_eq "AFK on: no new item" 1 "$(ne session show --json | jq '.needs | length')"; fi
+    check_eq "only the licence is an item" "Accept the licence of the shop $afk" "$(ne session show --json | jq -r --arg l "bu-$afk" '.needs[] | select(.lane == $l) | .prompts[] | capture("(?<t>Accept the licence of the shop [a-z]+)").t')"
+    check_eq "with its reason, and it stays after its lane" "access true" "$(ne session show --json | jq -r --arg l "bu-$afk" '.needs[] | select(.lane == $l) | .person + " " + (.stays | tostring)')"
 done
 echo "== noqueue: the type of the lane =="
 ne session afk off >/dev/null

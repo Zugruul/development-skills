@@ -1013,7 +1013,7 @@
       "required": ["name", "session", "status", "pane", "tab"],
       "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"},
         "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"},
-        "digest": {"description": "The digest lines of its session that name what needs the user (decide.sh, class needs-person) and that the user has not seen yet: the number on the AFK card. Not in older views: 0.", "type": "integer", "minimum": 0}}
+        "digest": {"description": "The digest lines of its session for the user (decide.sh, class needs-person: a kept folder, a suggested split, a line of an older release) that the user has not seen yet: the number on the AFK card. A NEEDS YOU item is not in it. Not in older views: 0.", "type": "integer", "minimum": 0}}
     },
     "decision": {
       "description": "One decide.sh record. tier: orchestrator for a decision of the orchestrator (1 or 2 in an older record); the other values are the engine's own records.",

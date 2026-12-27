@@ -34,6 +34,23 @@ check "it names the command" "lane.sh ask" "$out"
 ne session afk off >/dev/null
 check "back: the old line is still in the digest" "Buy the licence" "$(ne decide digest)"
 
+echo "== afk items: a setting never takes an open item away with its lane =="
+ne session del --list needs --lane l >/dev/null
+ne lane new --repo "$NE_REPO" --lane fin --pattern investigate --idea x --owner graph >/dev/null
+nenode fin investigate --status "done" --result pass
+yq -i '.state = "done" | .state_since = "2026-12-01T00:00:00Z"' "$NE_REPO/.git/herdr-graph/fin.yaml"
+ne session autoclose on --repo "$NE_REPO" --lane fin >/dev/null
+ne session add --list needs --person access --title "Turn the key" --text x --lane fin --repo "$NE_REPO/." >/dev/null
+out="$(ne engine close --repo "$NE_REPO" --lane fin --no-gh)"; rc=$?
+check_rc "with no word of the user the lane does not close" 6 "$rc"
+check "it names the item" 'its item #' "$out"
+check "and what to do" '(Turn the key) waits under NEEDS YOU; next: the user' "$out"
+ne lane rename --repo "$NE_REPO" --lane fin --to end >/dev/null
+check_eq "a renamed lane keeps its item" "end" "$(ne session show --json | jq -r '.needs[] | select(.title == "Turn the key") | .lane')"
+ne session autoclose on --repo "$NE_REPO" --lane end >/dev/null
+ne session del --list needs --id "$(ai_need "Turn the key")" >/dev/null
+check "the item is settled: the lane closes" "CLOSED end" "$(ne engine close --repo "$NE_REPO" --lane end --no-gh)"
+
 unset HERDR_GRAPH_IN_TICK
 unset -f need
 ne_end

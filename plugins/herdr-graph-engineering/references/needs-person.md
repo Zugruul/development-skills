@@ -11,7 +11,10 @@
 | `limit` | To break a limit that the user set in their own words. Quote them. A default of the plugin is no limit |
 
 - **AFK off:** ask it once, at once: `lane.sh ask` or `session.sh add --list needs`, with `--person REASON`.
-- **AFK on:** the same command writes one digest line in place of the item (`DIGEST <n>`). Then work around it.
+- **AFK on:** the same command makes the same item. It waits under NEEDS YOU with its number and its buttons. Open no dialog, and no event asks the user. Then work around it. When AFK goes off, ask each open item once.
+- **Never an item, with AFK on and off:** a decision. Without a reason the command refuses (`DECIDE IT`).
+
+The same item again keeps its number. An item goes when it is answered, or when its lane closes. An automatic close waits while the lane has an open need. What a lane leaves for the user after its end gets `--stays`.
 
 ## Decide in this order
 
@@ -24,7 +27,7 @@ A lane with a data mark: its second opinion runs only on an allowed profile (`da
 
 ## Work around it
 
-1. Take that step out of the lane. Its digest line names the exact action for the user.
+1. Write the exact action for the user in the item. The lane can go on without the step: `session.sh add --list needs --person REASON --lane L --repo R`, and take the step out of the lane. The lane cannot go on: `lane.sh ask --person REASON`. That lane then shows under NEEDS YOU and waits, and the other lanes go on.
 2. Do each other step: use a test value, a switch that is off, or the preview.
 3. End the lane with what is done. A lane that depends on it starts from the branch when it can.
 4. Never do the step in another way. After a refusal of a client, leave that action out.

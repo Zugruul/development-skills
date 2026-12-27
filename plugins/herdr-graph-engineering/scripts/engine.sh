@@ -4525,7 +4525,7 @@ lane_afk() { [ "$(afk_json "$(lane_session "" "$(jq -r '.owner // ""' <<<"$1")")
 
 # around LANE NODE REASON WHAT: AFK is on, and the item of NODE waits for the user under NEEDS YOU. In place of the line
 # that asks: the orchestrator works around it (references/needs-person.md). The same line at each tick, so one event
-around() { printf 'DO %s around %s: only the user can do it (%s): %s; it waits under NEEDS YOU: ask nobody, never try it in another way, and go on with the other lanes\n' "$1" "$2" "$3" "${4%%$'\n'*}"; }
+around() { printf 'DO %s around %s: only the user can do it (%s): %s; it waits under NEEDS YOU: open no dialog, never try it in another way, and go on with the other lanes\n' "$1" "$2" "$3" "${4%%$'\n'*}"; }
 
 # human_step REPO LANE NODE LANE-JSON PLAN REASON: a ready human node. No REASON (ready.sh PERSON line): the
 # orchestrator decides it now, with AFK on and off. With one: the question of this run of the node, once (the
@@ -4660,7 +4660,7 @@ start_step() {
         says="${what:+ (opened: $what)}"
         [ "${#held[@]}" -eq 0 ] || says="${what:+ (it opens when AFK goes off: $what)}"
         q="${ask:-Do what the window asks.}$says Never typed for you: answer done when it is done."
-        # the digest line of an older release for this step had another title
+        # the digest line that an older release wrote for this step had another title
         [ "${#held[@]}" -eq 0 ] || person_line_over access "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$r" "$node: ${ask:-$what}"
         lane_sh ask --repo "$r" --lane "$n" --person access --kind human ${held[@]+--by engine "${held[@]}"} --node "$node" --source "step:$node:$run" --title "$node" \
             --text "$q" --option "done" --option "not done" >/dev/null 2>&1 ||

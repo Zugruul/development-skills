@@ -2,7 +2,7 @@
 // the full next move card they are two lines of its right column, under the counter with [‹][›] and the item's
 // number (cardLines draws them, view.side); with nothing waiting, two lines at the right end. A one-line card
 // gets them on the same line; a pane too narrow gets them under the card, on one line, so no text is cut.
-// "AFK ON · 3": 3 digest lines need the user (Orchestrator.digest). They wait for nobody: the lanes go on.
+// "AFK ON · 3": 3 digest lines are for the user (Orchestrator.digest). What the user must do is a NEEDS YOU item, not one of them.
 // Cell module (panel/module-kinds.txt).
 
 import {buttonTone} from './button-state.js';

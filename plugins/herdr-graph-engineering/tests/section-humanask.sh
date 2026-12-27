@@ -114,16 +114,17 @@ HERDR_GRAPH_IN_TICK=1 hanode mx tests --status failed --result fail --exit 1
 check "the retry limit is decided too" "DO mx decide tests: the retry limit is reached" "$(hatick)"
 check "with no question" "0" "$(hal mx '(.questions // []) | length')"
 
-echo "== human ask: AFK on: the reserved step is one digest line =="
+echo "== human ask: AFK on: the reserved step is one question that waits =="
 halane af look
 ha session afk on >/dev/null
 hanode af first --status "done" --result pass
-hatick >/dev/null; hatick >/dev/null
-check "no question is recorded" "0" "$(hal af '(.questions // []) | length')"
-check "one digest line names it" "1 limit" "$(ha decide list --json | jq -r '[.[] | select(.lane == "af" and .class == "needs-person")] | "\(length) \(.[0].person)"')"
+out="$(hatick)"; hatick >/dev/null
+check "one question is recorded" "1 limit" "$(hal af '((.questions // []) | length | tostring) + " " + .questions[0].person')"
+check "no line asks the user" "DO af around look" "$out"
+check_eq "and no digest line" 0 "$(ha decide list --json | jq '[.[] | select(.lane == "af" and .class == "needs-person")] | length')"
 ha session afk off >/dev/null
-hatick >/dev/null
-check "AFK off: the waiting lane gets its question" "1" "$(hal af '(.questions // []) | length')"
+check "AFK off: the same question is asked" "DO af ask look" "$(hatick)"
+check_eq "AFK off: it is still one" 1 "$(hal af '(.questions // []) | length')"
 
 export XDG_STATE_HOME="$HA_STATE_OLD"
 rm -rf "${HA_TMP:?}"

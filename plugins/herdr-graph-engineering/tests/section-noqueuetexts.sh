@@ -22,9 +22,8 @@ ne session add --list needs --person access --title t --text "Sign in to the sho
 out="$(ne resume --repo "$NE_REPO")"
 check "decide, with AFK on" "DECIDE: a question is a decision you make now." "$out"
 check "the router decides the type" "LANE TYPE: the router table decides; hotfix" "$out"
-check "AFK on: for the digest" "FOR THE DIGEST" "$out"
-check "with its line" "(access) session: t" "$out"
-check_absent "AFK on: nothing waits for the user" "WAITING FOR THE USER" "$out"
+check "AFK on: what waits for the user, and nobody is asked" "WAITING FOR THE USER (AFK is on: ask nobody" "$out"
+check "with its item" "Sign in to the shop" "$out"
 ne session afk off >/dev/null
 out="$(ne resume --repo "$NE_REPO")"
 check "decide, with AFK off" "DECIDE: a question is a decision you make now." "$out"
@@ -36,7 +35,10 @@ ne session set --key pane --value w1:p1 >/dev/null
 ne session afk on >/dev/null
 HK="$(cat "$PLUGIN/scripts/hook.sh")"
 check "the AFK text: nobody is here" "AFK is on: nobody is here. Do what the message asks. Decide each question now" "$HK"
-check "no dialog, no item" "Open no dialog and add no NEEDS YOU item." "$HK"
+check "no dialog, and a decision is no item" "Open no dialog, and never make a decision an item." "$HK"
+check "what the user must do goes under NEEDS YOU" "Only what the user must do (access, money, secret, final or limit: references/needs-person.md) goes under NEEDS YOU" "$HK"
+check_absent "the rule that lost these items is gone" "add no NEEDS YOU item" "$HK"
+check_eq "no text says that an item is a digest line under AFK" "" "$(grep -rlE "one digest line (in place|names it|names the drafts)|digest line in place of the item|DIGEST <n>|as one digest line \(" "$PLUGIN/references" "$PLUGIN/skills" "$PLUGIN/docs" "$PLUGIN/README.md")"
 check_absent "the old text is gone" "a question waits under NEEDS YOU" "$HK"
 
 echo "== noqueue: a refused agent gets one message =="

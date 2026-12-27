@@ -57,7 +57,7 @@ as lane ask --person access --repo "$A_REPO" --lane q --node investigate --text 
 as session add --list needs --person access --text "another" >/dev/null
 as session afk on >/dev/null
 A_CLOCK=1001000 arec
-check "AFK on: the question only waits" "awaiting-user" "$(alist)"
+check_absent "AFK on: the question waits with no reminder" "awaiting-user" "$(alist)"
 check_absent "AFK on: no ask event" "ask-" "$(alist)"
 check "AFK on: the stop hook stays quiet" "[]" "[$(ahook stop '{"stop_hook_active":false}')]"
 as session afk off >/dev/null

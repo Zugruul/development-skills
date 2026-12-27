@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-noqueueitem.sh -- sourced by run-tests.sh; do not run standalone.
-# An item for the user (session.sh add --list needs, lane.sh ask) needs one of the 5 reasons; under AFK it is
-# one digest line (src/person.sh person_gate).
+# An item for the user (session.sh add --list needs, lane.sh ask) needs one of the 5 reasons, with AFK on and off
+# (src/person.sh person_gate).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 N_TMP="$(mktemp -d)"
@@ -61,12 +61,12 @@ check "a question with no reason is answered" "orchestrator" "$(yq -r '.question
 n session afk on >/dev/null
 d0="$(ndig)" q0="$(nopen work)"
 for x in access money secret final limit; do
-    check "AFK on: $x is a digest line" "DIGEST" "$(n session add --list needs --person "$x" --title "away $x" --text "do $x now")"
-    check "AFK on: a question for $x is a digest line" "DIGEST" "$(n lane ask --repo "$N_REPO" --lane work --kind agent --person "$x" --text "away ask $x")"
+    check "AFK on: $x is an item too" "ADDED needs" "$(n session add --list needs --person "$x" --title "away $x" --text "do $x now")"
+    check "AFK on: $x is a question too" "QUESTION" "$(n lane ask --repo "$N_REPO" --lane work --kind agent --person "$x" --text "away ask $x")"
 done
-check_eq "AFK on: one line for each" "$((d0 + 10))" "$(ndig)"
-check_eq "AFK on: no item" "$((n0 + 5))" "$(nneeds)"
-check_eq "AFK on: no question" "$q0" "$(nopen work)"
+check_eq "AFK on: 5 more items" "$((n0 + 10))" "$(nneeds)"
+check_eq "AFK on: 5 more questions" "$((q0 + 5))" "$(nopen work)"
+check_eq "AFK on: no digest line" "$d0" "$(ndig)"
 n session afk off >/dev/null
 
 rm -rf "${N_TMP:?}"

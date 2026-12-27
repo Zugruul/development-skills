@@ -464,7 +464,7 @@ afk_context() {
         printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog.'
         return 0
     fi
-    printf '%s\n' 'herdr-graph: AFK is on: nobody is here. Do what the message asks. Decide each question now: take the recommended option, record it (decide.sh add), go on. Open no dialog and add no NEEDS YOU item. What needs a person (references/needs-person.md) is worked around and is one digest line. Only /herdr-graph-engineering:afk off turns AFK off.'
+    printf '%s\n' 'herdr-graph: AFK is on: nobody is here. Do what the message asks. Decide each question now: take the recommended option, record it (decide.sh add), go on. Open no dialog, and never make a decision an item. Only what the user must do (access, money, secret, final or limit: references/needs-person.md) goes under NEEDS YOU, with --person REASON (lane.sh ask, session.sh add --list needs): it waits there for the user, and you work around it. Only /herdr-graph-engineering:afk off turns AFK off.'
 }
 
 orchestrator_hook() {

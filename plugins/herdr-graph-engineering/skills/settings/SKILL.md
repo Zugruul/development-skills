@@ -16,7 +16,7 @@ Every setting is **off by default**, except `auto-ask`, `wait-guard`, `auto-open
 
 | name | values | default | scopes | repository file | what the engine does |
 | --- | --- | --- | --- | --- | --- |
-| `afk` | on, off, status (until) | off | session | no | nobody is here: no dialog opens, and what needs a person is one digest line. The way of work stays the same (`../../references/needs-person.md`) |
+| `afk` | on, off, status (until) | off | session | no | nobody is here: no dialog opens, and what needs a person waits under NEEDS YOU. The way of work stays the same (`../../references/needs-person.md`) |
 | `auto-ask` | on, off, status | **on** (`HERDR_GRAPH_AUTO_ASK=off` turns the default off) | session | no | while AFK is off, each new NEEDS YOU item (a lane question never put to the user, a session need) is a watcher event (`ask-user #N`, `ask-need #N`) that says to put it to the user at once in one AskUserQuestion dialog; with AFK on, the AFK rules decide (`../../references/auto-ask.md`) |
 | `wait-guard` | on, off, status | **on** (`HERDR_GRAPH_WAIT_GUARD=off` turns the default off) | session | no | a hook (`hook.sh send`) stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground, and names the right way; it only denies; lane agents are not touched (`wait-guard` below) |
 | `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
@@ -79,7 +79,7 @@ After `on`, show the script's lines as they are: the repositories where auto-mer
 AFK on means: nobody is here. The way of work is the same as with AFK off (`../../references/needs-person.md`): decide, record, go on. Two things differ:
 
 - Open no dialog. A click in the graph panel is the one exception (below).
-- Work around what needs a person, and write it as one digest line (`--person REASON`). A lane never waits for the user, and nothing is queued for the return.
+- What needs a person is an item under NEEDS YOU, as with AFK off (`--person REASON`). It waits there, no event asks the user, and you work around it. A decision is never an item: nothing else is queued for the return.
 
 After a refusal of your client, never try the same act in another form: record the facts, and the next tick does what it may do.
 
@@ -89,7 +89,7 @@ A message that is really theirs (the watcher's `graph:` messages, agents' output
 
 1. Do what the message asks, and stay AFK. Never ask "still away?". You may show `bash "../../scripts/decide.sh" digest --session <session>` first, short.
 2. **A click in the graph panel** (a message that starts `Start NEEDS YOU item`, `Answer for lane` or `Clean up lane`) means the user is here for that one item. Open **one** question dialog for it, with a preview for each option, recommended first; an answer typed in the panel is already the answer, so ask only when it does not settle the item. Record the answer at once and act on it. `Close lane ` or `Mark lane ` carries the user's panel confirm: act on it at once (`engine.sh close --yes`, `dispose.sh --yes`), with no dialog.
-3. On `/herdr-graph-engineering:afk off`, or a message that starts `AFK off request v1` (`[turn off]` on the panel's AFK card): `session.sh afk off`, show the digest, `decide.sh seen`. Its part "Needs you" names what only the user can do.
+3. On `/herdr-graph-engineering:afk off`, or a message that starts `AFK off request v1` (`[turn off]` on the panel's AFK card): `session.sh afk off`, show the digest, `decide.sh seen`. Its part "Needs you" has notes for the user. Then ask each open NEEDS YOU item once: with `auto-ask` on, an event names each one.
 
 ## `auto-ask`: Auto-ask
 

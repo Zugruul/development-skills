@@ -4,7 +4,7 @@
 # shellcheck disable=SC2034
 # The engine queues nothing for the user, with AFK on and off: a human node, a failure, a stuck lane, a hold
 # whose until holds and a start that never comes are a DO ... decide line or are done. Only a node held by one
-# of the 5 reasons is asked (AFK off) or is a digest line (AFK on).
+# of the 5 reasons is an item for the user (AFK off: asked at once; AFK on: it waits under NEEDS YOU).
 
 NE_TMP="$(mktemp -d)"
 NE_REPO="$NE_TMP/repo"

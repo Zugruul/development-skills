@@ -12,7 +12,7 @@
 #                                --screen: the interactive screen itself, in this terminal, as a trial
 #   setup.sh open --file DEFINITION [--session S] [--repo R --lane L]
 #                                only from the pane of the orchestrator: OPENED ID (the pane has the focus), or
-#                                HELD ID (AFK is on: a digest line; no pane could open: an item under NEEDS YOU)
+#                                HELD ID (AFK is on, or no pane could open: an item under NEEDS YOU)
 #   setup.sh result --id ID [--json]        the state of each step and the sentences, never a value
 #   setup.sh list
 #   setup.sh close --id ID [--yes]          closes its pane; one that still runs only with --yes, on the user's word.

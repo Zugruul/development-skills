@@ -8,7 +8,7 @@ You cannot type your own client's slash commands (`/reload-plugins`, `/compact`)
 bash "../../scripts/session.sh" add --list needs --person access --title "Reload the plugins" --text "Reload the plugins so the new version runs" --prompt "/reload-plugins"
 ```
 
-Name the reason before you add a need (`--person`). No reason fits: decide it yourself. With AFK on the script writes a digest line in place of the item.
+Name the reason before you add a need (`--person`). No reason fits: decide it yourself. With AFK on the item is the same: it waits under NEEDS YOU, and you open no dialog for it.
 
 Say it TL;DR first: one line with what to do and why; the long reason goes in `--text` only if the user needs it to decide.
 
