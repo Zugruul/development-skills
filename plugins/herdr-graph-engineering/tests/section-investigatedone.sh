@@ -85,7 +85,7 @@ check "an add-to-lane item names its lane" "add-to-lane: Show open items on DONE
 check_absent "an agent item is no NEEDS YOU line" "herdr-app mod API" "$I_P"
 check_absent "nor an item already decided" "round 3" "$I_P"
 check "the decided item is skipped" "DID inv action item skipped: already answered or decided: Follow up round 3 findings" "$I_OUT"
-check "the others are one lane that starts" "fast now" "$(ix lane show --repo "$I_REPO" --lane inv-work --json | jq -r '"\(.pattern) \(.queue.after)"')"
+check "the others are one lane that starts, no fast one: not each item is [agent:fast]" "solo now" "$(ix lane show --repo "$I_REPO" --lane inv-work --json | jq -r '"\(.pattern) \(.queue.after)"')"
 I_BRIEF="$(yq -r '.queue.brief // ""' "$I_DIR/inv-work.yaml")"
 check "its brief names the report" "$I_REPORT" "$(cat "$I_BRIEF" 2>/dev/null)"
 check "a line with no marker is in it" "none of this line is an item" "$(cat "$I_BRIEF" 2>/dev/null)"

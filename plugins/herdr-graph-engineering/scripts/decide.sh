@@ -14,7 +14,8 @@
 #       src/person.sh person_class), a class that a standing answer reserves (session.sh add --list standing
 #       --limit), a question of a lane with a data mark, startup-answer with no --source, and, with every
 #       class, a human node held for a person (src/person.sh node_person); one whose yes posts on a pull
-#       request that the lane does not own is decided only with --class no-post.
+#       request that the lane does not own is decided only with --class no-post. A split of a lane (class split)
+#       needs --source "the user: <their words>"; "one lane, not split" does not.
 #   decide.sh add --class needs-person --person access|money|secret|final|limit --lane L --what T --why T
 #       one digest line for what only the user can do (session.sh and lane.sh ask write it under AFK):
 #       DIGEST <id>; the same open line again prints its id and adds nothing
@@ -146,6 +147,12 @@ add)
         needs_person() { die "NEEDS A PERSON ($1): $2; it is never decided, with AFK on or off: --person $1 (references/needs-person.md)" 6; }
         r="$(person_class "$class")"
         [ -z "$r" ] || needs_person "$r" "$class"
+        # one idea is one lane: only the user splits it; what is decided here is "one lane, not split"
+        if [ "$class" = split ]; then
+            case "$what" in "one lane"*) ;; *)
+                case "$source" in "the user: "?*) ;; *) needs_person limit "only the user splits a lane (--source \"the user: <their words>\"); without their yes record \"one lane, not split\" and go on in one lane" ;; esac ;;
+            esac
+        fi
         lfile="$(lane_file "$repo" "$lane" 2>/dev/null)" lj='{}'
         [ -z "$lfile" ] || [ ! -f "$lfile" ] || lj="$(read_json "$lfile")" || die "could not read $lfile"
         # what holds a human node (src/person.sh node_person) holds it for every class, not for the class word alone

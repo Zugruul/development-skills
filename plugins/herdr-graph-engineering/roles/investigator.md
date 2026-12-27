@@ -36,7 +36,7 @@ End the report with a `## Action items` section that the engine reads. Write one
 
 Give the work as one lane by default: one task, one lane. When the lane is DONE, the engine queues ALL items but the `[user:...]` ones as ONE lane that starts at once, never one lane per item. Its brief names this report and lists the items in order. A `[user:...]` item goes to the user. An item the user already answered, or that the idea of an open or closed lane covers, is left out.
 
-When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a `## Split suggestion` section after `## Action items`, one part per line: `- <part> | <why>`. It is only a suggestion: the default is one lane, and the orchestrator decides.
+When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a `## Split suggestion` section after `## Action items`, one part per line: `- <part> | <why>`. It is only a suggestion: the work goes on in one lane, and only the user splits it.
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 

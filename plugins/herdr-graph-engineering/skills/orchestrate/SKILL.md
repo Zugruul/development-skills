@@ -75,7 +75,7 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
 
 ## 2. An idea arrives
 
-**One idea is one lane** (several ideas: several lanes): name a split, never make one by yourself (router.md, "One idea, one lane").
+**One idea is one lane** (several ideas: several lanes): offer a split, never make one (router.md, "One idea, one lane").
 
 1. **Route it** with `../../references/router.md`: repository, pattern, lane name, gate command, branch, epic ("7. Epics"). Validate the pattern, also a changed one: `check-pattern.sh --name <pattern> --repo <repo>`. Its gate policy (`../../references/gate-policy.md`) sets the gate you propose and the brief's test rule.
 2. **Decide the lane type** with the router table (router.md, section 6), with AFK on and off, and record it: `decide.sh add --class lane-type`, then `lane.sh new ... --why "<reason>"`. `hotfix` only on the user's words. Say the type in your next line, so the user can steer it. When the router proposes a **browser check**, add it (running.md).

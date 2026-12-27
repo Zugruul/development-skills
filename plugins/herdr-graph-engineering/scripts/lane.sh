@@ -2089,7 +2089,7 @@ set)
     fi
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | start_why | start_late | actions | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | start_why | start_late | actions | findings_open | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
     # epic: the one epic of the lane, .inputs.epic (src/epics.sh), the field lane.sh new --input epic=E writes:
     # an id or a name; "" takes the lane out. The history line of the epics is written after the lane lock
     # is free. epic.sh undo (HERDR_GRAPH_EPIC_UNDO) puts the old value back as it was, known or not
@@ -2238,6 +2238,12 @@ set)
     fi
     # a workspace set by the engine ends the start of a queued lane; by anyone else it is refused meanwhile
     [ "$key" != workspace ] || [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
+    # findings_open: written by the engine: a findings file that got no lane at the review limit (engine.sh findings_left)
+    if [ "$key" = findings_open ]; then
+        [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key findings_open is set only by the engine" 6
+        update '.findings_open = [(.findings_open // [])[] | select(.ref != $v)] + [{ref: $v, at: $now}]' "findings with no lane: $value" --arg v "$value"
+        exit 0
+    fi
     # actions: written by the engine once it added a DONE lane's action items to NEEDS YOU (their count)
     [ "$key" != actions ] || case "$value" in '' | *[!0-9]*) die "actions must be a count" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac

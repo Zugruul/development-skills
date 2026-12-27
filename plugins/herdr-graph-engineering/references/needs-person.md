@@ -34,6 +34,7 @@ A lane with a data mark: its second opinion runs only on an allowed profile (`da
 - The merge checks: a gate, a review, a CI rule, a hold ("ask N") or a done criterion is never dropped, skipped or edited to get past it.
 - `auto-merge` and each other setting: only the user's command changes one. A finished lane without auto-merge is one digest line, "ready to merge".
 - `hotfix`, and `--words` of any command: only words from a message of the user, exactly. Never words that you wrote or changed.
+- One idea is one lane: only the user's yes splits it (`router.md`).
 - Protected data: `data-rules.md`.
 
-A limit that must hold in code: `session.sh add --list standing --text "<the user's words>" --limit CLASS[,CLASS] [--lane L] [--repo R]`. `decide.sh` then refuses these classes. `plan-approval` reserves the plans.
+A limit that must hold in code: `session.sh add --list standing --text "<the user's words>" --limit CLASS[,CLASS] [--lane L] [--repo R]`. `decide.sh` then refuses these classes. `plan-approval` reserves the plans, `start-queued` the start of a lane that the engine makes.

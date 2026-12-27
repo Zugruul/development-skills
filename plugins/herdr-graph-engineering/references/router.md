@@ -7,7 +7,7 @@ How the orchestrator turns one idea into one lane. Rules first; your own judgeme
 - One idea, one task or one report is **one** lane. Never split it into lanes by your own choice: not one lane per phase, per part or per action item.
 - The lane does the whole task. One branch with one pull request is the default. When the work is too big for one pull request, the same lane opens several pull requests in sequence, one by one.
 - A split is a **suggestion** to the user, never a decision. When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add one option to the lane type question (section 6): "Split into N lanes: <parts>", with the reason. Recommend it only when the parts are independent and each one lands alone; else "One lane" stays recommended.
-- One lane is the default. You may split when the parts are independent and each one lands alone; record it (`decide.sh add --class split`).
+- Make split lanes only after the user says yes, with AFK on and off (`limit`): `decide.sh add --class split --source "the user: <their words>"`. Without their yes, record "one lane, not split" (the same class) and go on in one lane; with AFK on the suggestion is one digest line.
 - New work for a task that a lane runs goes to that lane (`lane.sh note`, a follow-up prompt), not to a new lane.
 
 ## 1. Which repository
