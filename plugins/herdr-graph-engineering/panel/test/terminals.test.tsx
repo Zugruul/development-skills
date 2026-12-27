@@ -17,7 +17,7 @@ import {canRestage, parseTerminals} from '../src/model/terminals.js';
 import type {Lane, OrchestratorNeed, Terminal, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {effectTarget, INITIAL, interactiveAt, listScroll, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
 import {mockEffects, realEffects} from '../src/source/effects.js';
 import {LiveSource, sessionNeeds} from '../src/source/live-source.js';
@@ -116,6 +116,21 @@ test('the section comes before SERVERS, the filter finds a title or a lane, and 
   p.key('/');
   for (const c of 'fix-login') p.send({type: 'text', text: c} as Intent);
   assert.deepEqual(p.ctx().rows.flatMap((r) => (r.kind === 'terminal' ? [r.terminal.id] : [])), [4]);
+});
+
+test('- and + on a terminal fold nothing: not the lanes above, not SERVERS below; SERVERS folds alone', () => {
+  const snap = {...snapOf([DONE]), lanes: FIXTURE.lanes, servers: {servers: [], results: []}};
+  const p = panel(snap);
+  p.pick(6);
+  assert.equal(p.key('-'), null);
+  assert.equal(p.key('+'), null);
+  assert.equal(p.state.flipped.size, 0);
+  assert.equal(p.state.serversOpen, true);
+  const head = p.ctx().rows.find((r) => r.kind === 'servershead');
+  assert.ok(head);
+  p.send({type: 'click', line: p.ctx().layout.listTop + p.ctx().rows.indexOf(head) - listScroll(p.state, p.ctx()), col: 2});
+  assert.equal(p.state.serversOpen, false);
+  assert.deepEqual(p.ctx().rows.filter((r) => /^(terminal|server)/.test(r.kind)).map((r) => r.kind), ['terminalshead', 'terminal', 'servershead']);
 });
 
 test('a side pane: its row is as the others, but it is never restaged', () => {
