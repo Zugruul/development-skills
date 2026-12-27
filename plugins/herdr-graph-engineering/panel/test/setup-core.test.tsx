@@ -292,7 +292,7 @@ test('a restart goes on at the first open step; a step whose definition changed 
 test('a saved value that has not the form of a changed definition: Enter does not keep it', () => {
   const r = rig();
   paste(r, ID); key(r, 'enter', 'right'); paste(r, SECRET); key(r, 'enter');
-  const app = rig(definition((d) => { step(d, 1).field.pattern = '^[a-z]{4}$'; step(d, 1).field.form = 'It has 4 letters'; }), r.saved.at(-1));
+  const app = rig(definition((d) => { step(d, 1).field.pattern = '^[a-z]{4}$'; step(d, 1).field.form = 'It has 4 letters'; step(d, 1).field.example = 'wxyz'; }), r.saved.at(-1));
   assert.equal(app.s.at, 0);
   key(app, 'enter');
   assert.equal(app.s.stateOf(0), 'saved');
@@ -300,13 +300,13 @@ test('a saved value that has not the form of a changed definition: Enter does no
   assert.ok(!app.s.note.text.includes(ID));
   assert.equal(focus(app), 'field');
   // a step that uses it does not get it
-  key(app, 'right', 'enter');
+  key(app, 'right', 'up', 'enter');
   assert.equal(app.asked.length, 0);
   assert.match(app.s.point(1)?.say ?? '', /Step 1 \(Application\) is not done yet/);
   key(app, 'left'); paste(app, 'abcd'); key(app, 'enter');
   assert.equal(app.s.stateOf(0), 'done');
   // with a check of its own: the check does not run
-  const sign = rig(definition((d) => { step(d, 2).field.pattern = '^[0-9]{4}$'; }), r.saved.at(-1));
+  const sign = rig(definition((d) => { step(d, 2).field.pattern = '^[0-9]{4}$'; step(d, 2).field.example = '1234'; }), r.saved.at(-1));
   assert.equal(sign.s.at, 1);
   key(sign, 'enter');
   assert.equal(sign.asked.length, 0);
