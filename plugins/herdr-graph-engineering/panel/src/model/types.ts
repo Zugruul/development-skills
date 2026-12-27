@@ -801,6 +801,15 @@ export interface ServerLink {
   readonly check: boolean;
 }
 
+/** A port of a server that is not a web page: nothing opens it, a copy gives host:port; check: this one gives the state. */
+export interface ServerPortEntry {
+  readonly label: string;
+  readonly host: string;
+  readonly port: number;
+  readonly proto: 'udp' | 'tcp';
+  readonly check: boolean;
+}
+
 /** A line of a server's test list. cannot: why it cannot be tested here, else null; tick: the version it was tested on, and when. */
 export interface ServerItem {
   readonly id: number;
@@ -821,12 +830,16 @@ export interface Server {
   /** Its end time (ISO), or empty. */
   readonly until: string;
   readonly links: readonly ServerLink[];
+  /** Absent: it has none. */
+  readonly ports?: readonly ServerPortEntry[];
+  /** When it was started again (ISO): a result from before does not count. */
+  readonly started?: string;
   readonly items: readonly ServerItem[];
 }
 
-/** One check result of servers-state.json: of an address (url), by its port or by HTTP. denied: the host waits for servers.sh allow. */
+/** One check result of servers-state.json: of an address (url), by its port, by HTTP, or by the listening sockets of this computer (socket: url is udp://HOST:PORT or tcp://HOST:PORT). denied: the host waits for servers.sh allow. */
 export interface ServerResult {
-  readonly how: 'port' | 'http';
+  readonly how: 'port' | 'http' | 'socket';
   readonly url: string;
   readonly state: 'up' | 'down' | 'unknown';
   readonly why: string;

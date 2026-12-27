@@ -5,7 +5,7 @@
 
 import {cleanText} from './clean.js';
 import {ID_SEP} from './row-model.js';
-import type {Server, ServerItem, ServerLink, ServerResult} from './types.js';
+import type {Server, ServerItem, ServerLink, ServerPortEntry, ServerResult} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
@@ -22,6 +22,11 @@ export function webUrl(url: string): string | null {
   return url.replace(/[$'()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
 }
 
+const HOST = /^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$/;
+const HOST_AND_PORT = /^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}$/;
+/** What the clipboard gets: a web link, or the host:port of a server that is not a web page; null for another text. */
+export const copyable = (text: string): string | null => (HOST_AND_PORT.test(text) ? text : webUrl(text));
+
 /** The document of one of the two files; throws when it is not version 1. */
 function document(text: string, key: string): Record<string, unknown>[] {
   const data: unknown = JSON.parse(text);
@@ -37,6 +42,9 @@ export function parseServers(text: string): Server[] {
     if (!type || !id) return [];
     const links = list(s['links']).flatMap((l): ServerLink[] =>
       (typeof l['url'] === 'string' && webUrl(l['url']) !== null ? [{label: line(l['label']) || 'app', url: l['url'], check: l['check'] === true}] : []));
+    const ports = list(s['ports']).flatMap(({label, host, port, proto, check}): ServerPortEntry[] =>
+      (typeof host === 'string' && HOST.test(host) && typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535 && (proto === 'udp' || proto === 'tcp')
+        ? [{label: line(label) || 'port', host, port, proto, check: check === true}] : []));
     const items = list(s['items']).flatMap((i): ServerItem[] => {
       if (typeof i['id'] !== 'number') return [];
       const tick = i['tick'];
@@ -44,7 +52,8 @@ export function parseServers(text: string): Server[] {
         tick: isObject(tick) ? {version: stored(tick['version']), at: line(tick['at'])} : null}];
     });
     return [{type, id, project: stored(s['project']), repo: stored(s['repo']), worktree: stored(s['worktree']),
-      lane: line(s['lane']), version: stored(s['version']), until: line(s['until']), links, items}];
+      lane: line(s['lane']), version: stored(s['version']), until: line(s['until']), links, items,
+      ...(ports.length ? {ports} : {}), ...(stored(s['started']) ? {started: line(s['started'])} : {})}];
   });
 }
 
@@ -52,7 +61,7 @@ export function parseServers(text: string): Server[] {
 export function parseResults(text: string): ServerResult[] {
   return document(text, 'results').flatMap((r): ServerResult[] => {
     const {how, state} = r;
-    if ((how !== 'port' && how !== 'http') || (state !== 'up' && state !== 'down' && state !== 'unknown') || typeof r['url'] !== 'string') return [];
+    if ((how !== 'port' && how !== 'http' && how !== 'socket') || (state !== 'up' && state !== 'down' && state !== 'unknown') || typeof r['url'] !== 'string') return [];
     return [{how, url: r['url'], state, why: line(r['why']), at: line(r['at']), denied: r['denied'] === true}];
   });
 }
@@ -66,17 +75,26 @@ export interface ServerState {
 /** A result older than this is not the state any more. */
 const STALE_MS = 300_000;
 
-/** The link that gives the state: the one with the check, else the first. */
-export const gateLink = (s: Server): ServerLink | undefined => s.links.find((l) => l.check) ?? s.links[0];
+/** What the cursor of the detail stops at: the links, the ports, then the items. */
+export type ServerStop = {readonly kind: 'link'; readonly link: ServerLink} | {readonly kind: 'port'; readonly port: ServerPortEntry} | {readonly kind: 'item'; readonly item: ServerItem};
+const addresses = (s: Server): Exclude<ServerStop, {kind: 'item'}>[] => [...s.links.map((link) => ({kind: 'link' as const, link})), ...(s.ports ?? []).map((port) => ({kind: 'port' as const, port}))];
+export const serverStops = (s: Server): ServerStop[] => [...addresses(s), ...s.items.map((item) => ({kind: 'item' as const, item}))];
+
+/** What gives the state: the link or the port with the check, else the first link, else the first port. */
+export function serverGate(s: Server): Exclude<ServerStop, {kind: 'item'}> | undefined {
+  const all = addresses(s);
+  return all.find((a) => (a.kind === 'link' ? a.link : a.port).check) ?? all[0];
+}
+export const hostPort = (p: ServerPortEntry): string => `${p.host}:${p.port}`;
 
 /** The state shown at a time (ms). */
 export function serverState(s: Server, results: readonly ServerResult[], now: number): ServerState {
   if (s.until && Date.parse(s.until) <= now) return {state: 'ended', why: `ended ${s.until}`};
-  const link = gateLink(s);
-  if (!link) return {state: 'unknown', why: 'no link'};
-  const how = s.type === 'local' ? 'port' : 'http';
-  const r = results.find((x) => x.how === how && x.url === link.url);
-  if (!r) return {state: 'unknown', why: 'not checked yet'};
+  const gate = serverGate(s);
+  if (!gate) return {state: 'unknown', why: 'no link'};
+  const [how, url] = gate.kind === 'port' ? ['socket', `${gate.port.proto}://${hostPort(gate.port)}`] : [s.type === 'local' ? 'port' : 'http', gate.link.url];
+  const r = results.find((x) => x.how === how && x.url === url);
+  if (!r || (s.started && Date.parse(r.at) < Date.parse(s.started))) return {state: 'unknown', why: 'not checked yet'};
   if (r.denied) return {state: 'unknown', why: r.why};
   const age = now - Date.parse(r.at);
   if (!(age <= STALE_MS)) return {state: 'unknown', why: Number.isNaN(age) ? 'not checked yet' : `last check ${Math.floor(age / 60_000)} min ago`};
@@ -107,18 +125,20 @@ const HOST_PORT = /^http(s?):\/\/(\[[^\]]*\]|[^/:?#]+)(?::(\d+))?/i;
 
 export interface ServerPort {
   readonly port: number;
-  readonly url: string;
+  /** The link that a press opens; a port of a server that is not a web page has none. */
+  readonly url?: string;
+  readonly proto?: ServerPortEntry['proto'];
 }
-/** The ports of a local server, each one time with its first link. A link of another host gives none; a server that is not local has none. */
+/** The ports of a server: of a local one those of its links, each one time with its first link (a link of another host gives none), then those that are no web page, with their protocol. */
 export function serverPorts(s: Server): ServerPort[] {
   const out: ServerPort[] = [];
-  if (s.type !== 'local') return out;
-  for (const {url} of s.links) {
+  for (const {url} of s.type === 'local' ? s.links : []) {
     const [, tls, host, written] = HOST_PORT.exec(url) ?? [];
     if (!host || !LOCAL_HOST.test(host)) continue;
     const port = Number(written ?? (tls ? 443 : 80));
     if (port >= 1 && port <= 65535 && !out.some((p) => p.port === port)) out.push({port, url});
   }
+  for (const {port, proto} of s.ports ?? []) if (!out.some((p) => p.port === port && (p.proto ?? 'tcp') === proto)) out.push({port, proto});
   return out;
 }
 
@@ -126,10 +146,6 @@ const ROW_LEAD = 'V';
 /** The id of a server's row, and its identity: a local server by its repository, each other one by its project. */
 export const serverRowId = (s: Server): string => [`${ROW_LEAD}${s.type}`, s.id, s.type === 'local' ? s.repo : s.project].join(ID_SEP);
 export const isServerRowId = (id: string | null): id is string => id !== null && id.startsWith(ROW_LEAD);
-
-/** What the cursor of the detail stops at: the links, then the items. */
-export type ServerStop = {readonly kind: 'link'; readonly link: ServerLink} | {readonly kind: 'item'; readonly item: ServerItem};
-export const serverStops = (s: Server): ServerStop[] => [...s.links.map((link) => ({kind: 'link' as const, link})), ...s.items.map((item) => ({kind: 'item' as const, item}))];
 
 /** Whether the filter finds a server: by its name, its project or its lane. */
 export function serverMatches(s: Server, filter: string): boolean {

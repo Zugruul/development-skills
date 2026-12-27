@@ -351,7 +351,7 @@ test('the state of a server that is not a web page: up, down and unknown, in the
   assert.equal(serverState(GAME, [{...gameRes('up', ''), how: 'port'}], at).why, 'not checked yet', 'a result of a link is not one of a port');
   const both = {...GAME, links: [link('stats', 'http://localhost:4300')]};
   assert.equal(serverState(both, [gameRes('up', '')], at).why, 'not checked yet', 'the first link comes before the first port');
-  assert.equal(serverState({...both, ports: both.ports.map((p, i) => ({...p, check: i === 0}))}, [gameRes('up', '')], at).state, 'up', 'the one with the check gives the state');
+  assert.equal(serverState({...both, ports: (both.ports ?? []).map((p, i) => ({...p, check: i === 0}))}, [gameRes('up', '')], at).state, 'up', 'the one with the check gives the state');
   const shown = (state: ServerResult['state'], why: string): string => {
     const snap = snapOf([GAME], [gameRes(state, why)]);
     assert.match(rowText(snap, 'game', 60), new RegExp(`${{up: '●', down: '×', unknown: '\\?'}[state]} local - game {2}:4000 udp :4001 tcp +0/1`));

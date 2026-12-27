@@ -20,13 +20,14 @@ cat >"$SP_TMP/bin/netstat" <<'STUB'
 cat "$SP_TMP/mac.txt"
 STUB
 chmod +x "$SP_TMP/bin/netstat.exe" "$SP_TMP/bin/netstat"
+cp "$SP_TMP/bin/netstat" "$SP_TMP/mac.sh"
 export SP_TMP
 SP_SYSTEM="" SP_NET="" SP_DIR="$SP_TMP/plain"
 sp() { (cd "$SP_DIR" && env XDG_STATE_HOME="$SP_TMP/state" PATH="$SP_TMP/bin:$PATH" HERDR_GRAPH_SYSTEM="$SP_SYSTEM" HERDR_GRAPH_TEST_NET="$SP_NET" HERDR_GRAPH_SERVERS_CHECK=off NO_COLOR=1 bash "$PLUGIN/scripts/servers.sh" "$@" 2>&1); }
 spj() { jq -c "$1" "$SP_STATE/servers.json"; }
 sp_state() { sp list --json | jq -r --arg i "$1" '.servers[] | select(.id == $i) | "\(.state): \(.why)"'; }
 sp_reset() { rm -f "${SP_STATE:?}/servers.json" "${SP_STATE:?}/servers-state.json" "${SP_TMP:?}/win.log"; }
-sp_wait() { local i; for i in $(seq 100); do [ ! -s "$1" ] || return 0; sleep 0.1; done; return 1; }
+sp_wait() { for _ in $(seq 100); do [ ! -s "$1" ] || return 0; sleep 0.1; done; return 1; }
 
 echo "== servers ports: a server that is not a web page =="
 out="$(sp add --type local --id game --port game=4000/udp)"
@@ -93,15 +94,17 @@ R='00000000:00000000 00:00000000 00000000  1000        0 1 2'
 { echo "$H"; echo " 1: 0100007F:0FAA 00000000:0000 0A $R"; echo " 2: 0100007F:0FAB 0100007F:0050 01 $R"; } >"$SP_NET/tcp"
 # Windows, with the words of another language: the columns count, not the state
 printf '\nAktive Verbindungen\n\n  Proto  Lokale Adresse  Remoteadresse  Status\n  TCP    0.0.0.0:5001  0.0.0.0:0  ABH\303\226REN\n  TCP    127.0.0.1:5002  127.0.0.1:80  HERGESTELLT\n  TCP    [::1]:5005  [::]:0  ABH\303\226REN\n  UDP    0.0.0.0:5003  *:*\n  UDP    [::]:5004  *:*\n' >"$SP_TMP/win.txt"
-for p in 4000 4001 4002 4008 4009 4100; do sp add --type local --id "u$p" --port "$p/udp" >/dev/null; done
+for p in 4000 4001 4002 4009 4100; do sp add --type local --id "u$p" --port "$p/udp" >/dev/null; done
 for p in 4010 4011 5001 5002 5005; do sp add --type local --id "t$p" --port "localhost:$p/tcp" >/dev/null; done
+sp add --type local --id u4008 --port localhost:4008/udp >/dev/null
+sp add --type local --id v4008 --port 4008/udp >/dev/null
 for p in 5003 5004; do sp add --type local --id "u$p" --port "$p/udp" >/dev/null; done
 sp add --type local --id lan --port 192.168.1.5:4001/udp >/dev/null
 sp add --type local --id lan-other --port 192.168.1.6:4000/udp >/dev/null
 sp add --type staging --id far --port game.example.test:4000/udp >/dev/null
 SP_SYSTEM=wsl
 sp check >/dev/null
-for w in u4000=up u4001=unknown u4002=down u4008=up u4009=up u4100=down t4010=up t4011=down t5001=up t5002=down t5005=up u5003=up u5004=up lan=up lan-other=unknown far=unknown; do
+for w in u4000=up u4001=unknown u4002=down u4008=up v4008=unknown u4009=up u4100=down t4010=up t4011=down t5001=up t5002=down t5005=up u5003=up u5004=up lan=up lan-other=unknown far=unknown; do
     check "WSL: ${w%%=*} is ${w#*=}" "${w#*=}: " "$(sp_state "${w%%=*}")"
 done
 check "it names the side" "(Windows)" "$(sp_state u5003)"
@@ -126,7 +129,7 @@ sp check --now >/dev/null
 check "no socket list: unknown" "unknown: the sockets of Linux cannot be read" "$(sp_state u4000)"
 
 echo "== servers ports: macOS =="
-printf '#!/usr/bin/env bash\ncat "$SP_TMP/mac.txt"\n' >"$SP_TMP/bin/netstat"; chmod +x "$SP_TMP/bin/netstat"
+cp "$SP_TMP/mac.sh" "$SP_TMP/bin/netstat"
 sp_reset
 SP_SYSTEM=macos
 cat >"$SP_TMP/mac.txt" <<'TXT'
@@ -192,12 +195,12 @@ check "the server ended: its entry ended, with no command" "ended: " "$(sp_state
 check_eq "... it keeps its checks, and names no process" '[1,null]' "$(spj '.servers[0] | [(.items | length), .pid]')"
 perl -e 'alarm 60; sleep 60' & SP_PERL=$!
 sp add --type local --id game --pid "$SP_PERL" >/dev/null
-check "add --pid: the same server started again" "unknown: " "$(sp_state game)"
+check "add --pid: the same server started again, and the old result counts no more" "unknown: not checked yet" "$(sp_state game)"
 kill "$SP_PERL"; wait "$SP_PERL" 2>/dev/null
 out="$(sp check)"
 check "a check ends the entry of a process that is gone" "ENDED local - game" "$out"
 sp add --type local --id game >/dev/null
-check "a plain add of a local server that ended starts it again" "unknown: " "$(sp_state game)"
+check "a plain add of a local server that ended starts it again" "unknown: not checked yet" "$(sp_state game)"
 check_eq "end" "ENDED local - game" "$(sp end --id game)"
 check "end: the state" "ended: " "$(sp_state game)"
 sp end --id nobody >/dev/null
@@ -226,5 +229,5 @@ check "it is added when its socket is open" "SERVER ADDED local - game-lane  127
 check_eq "once" '[["game-lane","udp"]]' "$(spj '[.servers[] | [.lane, .ports[0].proto]]')"
 kill "$SP_PERL" 2>/dev/null; wait "$SP_PERL" 2>/dev/null
 # the watcher of run ends within 2 s of its program
-for _ in $(seq 50); do ps -A -o args= | grep -F "$SP_TMP" | grep -qv grep || break; sleep 0.1; done
+sleep 2.5
 rm -rf "${SP_TMP:?}"
