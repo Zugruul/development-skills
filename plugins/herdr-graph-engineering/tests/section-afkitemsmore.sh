@@ -56,6 +56,16 @@ nelane late step; netick late >/dev/null
 check_absent "a step that starts with AFK off: the old line of it goes" "late" "$(ne decide digest)"
 unset HERDR_GRAPH_OPENER
 
+echo "== afk items: what waits for the user reminds nobody =="
+# two DO lines that were delivered an hour ago; the lane has no file, so no tick drops them
+AM_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
+ai_events >/dev/null
+jq -c --arg r "$NE_REPO" --argjson t "$(($(date +%s) - 3600))" 'reduce ("around", "no-post") as $w (.; "\($r)|old|do|\($w) look" as $k
+    | .open[$k] = {key: $k, fp: $k, repo: $r, lane: "old", node: "look", reason: "do-\($w)", ref: "", run: "", rev: 0, do: true, report: true,
+        deliver: true, first_seen: $t, delivered_at: $t, reminders: 0, due: false, notify_due: false, manual: false})' "$AM_EV" >"$NE_TMP/ev" && mv "$NE_TMP/ev" "$AM_EV"
+ai_events >/dev/null
+check_eq "another line reminds, the waiting item does not" "do-around 0 do-no-post 2" "$(jq -r '[.open[] | select(.lane == "old") | "\(.reason) \(.reminders)"] | sort | join(" ")' "$AM_EV")"
+
 echo "== afk items: asked again with other options =="
 nelane again look
 ai_ask again --person limit --text "Go past the limit?" --option yes --option no >/dev/null
