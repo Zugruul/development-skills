@@ -38,6 +38,8 @@ ot_begin
 . "$HERE/src/copies.sh"
 # started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
 copy_handover resume.sh "$@"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # shellcheck source=src/chatrules.sh
@@ -294,7 +296,7 @@ done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"
 newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ="$RETRY_TEXT_JQ$LANE_TYPE_JQ"'
+LANE_JQ="$HISTORY_JQ$RETRY_TEXT_JQ$LANE_TYPE_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -374,7 +376,7 @@ def block:
     (.prs[] | "  pr: #\(.number) \(.state)\(if .isDraft then " draft" else "" end) \(.url)"),
     "  done: \([.done[] | donecheck] | join(", "))",
     ((.done_extra // [])[] | "  extra: [\(if .met == true then "x" else " " end)] \(.text | one)" + (if .after_merge == true then " (after the merge)" else "" end)),
-    ((.notes // [])[] | "  note: \(.at) \(.text | one)" + (if .node then " (\(.node))" else "" end) + (if .ref then " \(.ref)" else "" end));
+    ((.notes // [])[] | select("- note: \(.text)" | repeats_advice | not) | "  note: \(.at) \(.text | one)" + (if .node then " (\(.node))" else "" end) + (if .ref then " \(.ref)" else "" end));
 '
 running="$(jq -r '[.[] | .nodes[] | select(.status == "running" or .status == "blocked") | select(.agent != "" and .live != "") | .agent] | unique | length' <<<"$lanes")"
 

@@ -2426,7 +2426,7 @@ restore)
     lock "$repo"
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
-        ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
+        ([(.history // [])[] | capture("^\\S+ state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
         | ((.pattern // "") == "monitor") as $mon
         # a monitor lane comes back open and not paused (a pause before the close is cleared): it
         # watches again (MONITORING)
@@ -2566,7 +2566,7 @@ claim)
             | if (.nodes[$n].status // "") != "starting" or ($p != "" and ((.nodes[$n].claim.pid // 0) | tostring) != $p) then .
             elif (.nodes[$n].wait // "") == $why then
                 .nodes[$n] |= (.status = "waiting" | del(.claim))
-                | .history |= (if (.[-1] // "" | endswith(" \($n) starting")) then .[:-1] else . end)
+                | .history |= (if (.[-1] // "" | split(" ")[1:] == [$n, "starting"]) then .[:-1] else . end)
             else .nodes[$n] |= (.status = "waiting" | del(.claim) | .wait = $why)
                 | .history += ["\($now) \($n) start released: \($why)"] end')" || { unlock; die "could not update $file"; }
         printf '%s' "$out" | write_yaml "$file"

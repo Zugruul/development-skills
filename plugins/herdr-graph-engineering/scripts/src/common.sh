@@ -867,7 +867,7 @@ def settled: ((try (.state // "") catch "") | tostring) == "closed";'
 # closed_at: when a closed lane closed, the first field of the last history line "<time> lane closed"
 # (also with its " (close permission: ...)" note), else "". view.sh (the panel's CLOSED order) and
 # lane.sh clear-closed (oldest first) read this one rule.
-CLOSED_AT_JQ='def closed_at: ([(.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "");'
+CLOSED_AT_JQ='def closed_at: ([(.history // [])[] | strings | select(test("^\\S+ lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "");'
 # new_close_id: the identity of one close, written once by lane.sh close (and by lane.sh migrate for an
 # older closed lane): "<UTC time>-<16 hex digits>". Two closes never share one, also in one second.
 new_close_id() {

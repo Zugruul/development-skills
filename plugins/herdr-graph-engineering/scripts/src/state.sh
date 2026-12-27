@@ -14,6 +14,16 @@
 
 LANE_STATES="queued planning working reviewing landable merged done closed monitoring"
 
+# HISTORY_JQ: what a line of the lane history is. An event is found by the start of the line, as its writer
+# writes it, never by a word in it: a "note: ..." line is free text and can hold the words of any event.
+#   is_retry        lane.sh retry sent work back: "<time> <node> failed|asked for changes, retry <to> <k>[/<max>]"
+#   is_advice       a note of the retry clock (engine.sh stuck)
+#   repeats_advice  an advice note that holds the text of another one (an older release wrote one at each
+#                   tick): the readers that show the history or the notes leave it out; the file keeps it
+HISTORY_JQ='def is_retry: type == "string" and test("^\\S+ [^ :]+ (failed|asked for changes), retry \\S+ [0-9]+(/[0-9]+)?$");
+def is_advice: type == "string" and test("^\\S+ note: advice: retried [0-9]+ times ");
+def repeats_advice: type == "string" and test("^\\S+ note: advice: retried [0-9]+ times in [^:]*: note: advice: ");'
+
 # STATE_JQ defines, for a lane file as `.`:
 #   isplan($n)       a plan or planner node, and the reviews and approvals of only that plan
 #   isreview($n)     a review node
@@ -39,7 +49,7 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   shown            the state a reader shows
 #   gates_off($n)    node $n is a gate the engine skipped by the gates setting ("gates off"): it counts
 #                    as passed (done, result pass) for the nodes that need it, as merge.sh counts it
-STATE_JQ='
+STATE_JQ="$HISTORY_JQ"'
     def deps($n): .graph[$n].needs // [];
     def gates_off($n): (.graph[$n].gate // null) != null and .nodes[$n].status == "skipped"
         and (.nodes[$n].by // "") == "setting" and (.nodes[$n].words // "gates off") == "gates off";
@@ -97,7 +107,7 @@ STATE_JQ='
     # retry). A gate failure that retried the same target and a re-run after a moved head add none.
     # A post step reads it before the own line of its round: post_holds keeps the retry until the post.
     def changes_rounds($r): (.graph[$r].retry.to // "") as $t
-        | if $t == "" then 0 else [(.history // [])[] | strings | select(contains(" \($r) asked for changes, retry \($t) "))] | length end;
+        | if $t == "" then 0 else [(.history // [])[] | select(is_retry and contains(" \($r) asked for changes, retry \($t) "))] | length end;
     def review_round($r): changes_rounds($r) + 1;
     # each run of a review as its own round: its runs, at least one more than the retries of its retry
     # target. Only for the once-per-round AFK record of a post (engine.sh afk_post_decided), where a

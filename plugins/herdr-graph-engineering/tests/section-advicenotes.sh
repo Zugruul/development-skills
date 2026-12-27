@@ -12,14 +12,13 @@ nelane old rev
 alround old 1 >/dev/null
 alagain old; alold old
 AL_T="$(jq -rn 'now | floor | todate')"
-for ((i = 1, w = 0; i <= 21; i++)); do
-    [ "$w" != 0 ] || w="$AL_SAYS 1"
-    w="advice: retried $i times in 183 min: $w"
-    AT="$AL_T" W="$w" yq -i '.notes = ((.notes // []) + [{"at": strenv(AT), "text": strenv(W)}]) | .history += [strenv(AT) + " note: " + strenv(W)]' "$NF_D/old.yaml"
-    w="note: $w"
-done
+yq -o=json "$NF_D/old.yaml" | jq --arg at "$AL_T" --arg w "$AL_SAYS 1" '
+    reduce range(1; 22) as $i ({l: ., w: $w}; "advice: retried \($i) times in 183 min: \(.w)" as $t
+        | .l.notes += [{at: $at, text: $t}] | .l.history += ["\($at) note: \($t)"] | .w = "note: \($t)") | .l' >"$NE_TMP/old.json"
+yq -p=json -o=yaml '.' "$NE_TMP/old.json" >"$NF_D/old.yaml"
+netick old >/dev/null
 size="$(alsize old)"
-alticks old 3
+alticks old 2
 check_eq "no new note, and nothing is deleted" 21 "$(nel old '.notes | length')"
 check_eq "the lane file does not change" "$size" "$(alsize old)"
 al="$(ne status --json --repo "$NE_REPO" --no-gh | jq -c '.[] | select(.lane == "old")')"
@@ -57,6 +56,7 @@ al="$(ne status --json --repo "$NE_REPO" --no-gh | jq -c '.[] | select(.lane == 
 check_absent "the panel names no note as a cause" "last cause: note" "$(jq -r .stuck <<<"$al")"
 al="$(ne measure --repo "$NE_REPO" --json | jq -c '.[] | select(.lane == "man")')"
 check_eq "the statistics count no question and no failure in a note" "0 0" "$(jq -r '"\(.questions) \(.failed)"' <<<"$al")"
+# shellcheck source=plugins/herdr-graph-engineering/scripts/src/common.sh
 al="$(yq -o=json "$NF_D/man.yaml" | jq -r "$(. "$PLUGIN/scripts/src/common.sh" >/dev/null 2>&1; printf '%s' "$CLOSED_AT_JQ") closed_at")"
 check_eq "a note that ends with lane closed is no close" "" "$al"
 
