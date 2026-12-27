@@ -39,8 +39,16 @@ check "the result says where" "STOPPED AT step 2 (Sign-in)" "$(gx setup result -
 check "one event" "setup-stopped" "$(gx notify list --session graph)"
 
 echo "== the pane is closed in the middle =="
+# an old lock, whose number belongs to another program now, does not stop the set-up
+sleep 60 &
+G_OTHER=$!
+echo "$G_OTHER" >"$G_DIR/screen.lock"
 gx setup open --file "$G_DEF" >/dev/null
 gopen 30 100
+check_absent "an old lock: the set-up opens" "open in another pane" "$(gtext)"
+check_eq "an old lock: the new screen has it now" yes "$([ "$(cat "$G_DIR/screen.lock" 2>/dev/null)" != "$G_OTHER" ] && echo yes)"
+kill "$G_OTHER" 2>/dev/null
+wait "$G_OTHER" 2>/dev/null
 check "it goes on at the first open step" "Client Secret" "$(gtext)"
 gstopped() { [ "$(gj .state)" = stopped ]; }
 ghup
