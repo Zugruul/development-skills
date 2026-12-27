@@ -235,12 +235,16 @@ cmd_open() { # file repo lane
 }
 
 cmd_run() {
-    local rc state folder
+    local rc state folder lock
     if [ ! -t 0 ] || [ ! -t 1 ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then
         die "NOT RUN: setup.sh run works only in its own pane, where the user is" 6
     fi
     folder="$D/$(get id)"
     record "$(get id)" 'if .state == "opening" then . + {state: "running", pid: $p, ident: $i} else empty end' --argjson p "$$" --arg i "$(proc_ident "$$")" || die "NOT RUN: this set-up is $(get state)" 6
+    # a lock that a hard stop left: its number can belong to another program now. The lock of a screen that still runs stays
+    lock="$(cat "$folder/screen.lock" 2>/dev/null)"
+    case "$lock" in '' | *[!0-9]*) lock=0 ;; esac
+    case "$(ps -ww -o args= -p "$lock" 2>/dev/null)" in *"setup.mjs screen $folder "*) ;; *) rm -f "${folder:?}/screen.lock" ;; esac
     # the pane was closed: the screen saves and ends by itself, then the end is told
     trap : HUP TERM INT
     prog screen "$folder" "$(get folder)" "$HERE/setup.sh"
