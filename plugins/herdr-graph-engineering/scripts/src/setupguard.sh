@@ -18,21 +18,27 @@ setup_guard() {
         IFS= read -r line <"$f" 2>/dev/null || :
         case "$line" in *'"values_file"'*) own="$own$(jq -r '.values_file // empty' "$f" 2>/dev/null)"$'\n' ;; esac
     done
-    [ -n "$own" ] || case "$1" in *herdr* | *hx.sh* | *setup.sh* | *values.json*) ;; *) return 0 ;; esac
+    # cheap for all other calls: only a call that names these things, or a command or a search that can read all of a
+    # folder, goes on
+    [ -n "$own" ] || case "$1" in
+        *herdr* | *hx.sh* | *setup.sh* | *values.json*) ;;
+        *'"command"'* | *'"cmd"'* | *'"pattern"'*) case "$1" in *[*?]* | *rg* | *[Gg]rep* | *'ag '* | *find* | *rsync* | *tar* | *zip* | *cp*) ;; *) return 0 ;; esac ;;
+        *) return 0 ;;
+    esac
     # the folder of the call on the first line, then the places that it names ( no text that it only writes), then its command
     both="$(jq -r '(.tool_name // "" | tostring | ascii_downcase) as $n | (.cwd // "" | tostring | gsub("\n"; " ")) as $cwd | .tool_input
         | (if type == "object" then del(.content, .new_string, .old_string, .edits, .description, .prompt, .message) | (if $n == "grep" then del(.pattern) else . end) else . end) as $p
         | $cwd, (if $n == "grep" then "grep -r" else empty end), (if $p | type == "object" then $p.workdir // empty | "cd \(tostring)" else empty end),
-          ([$p | .. | strings] | join("\n") | if $n | test("^(apply_)?patch$") then split("\n") | map(select(startswith("*** "))) | join("\n") else . end),
-          "\u001e", (if type == "object" then (.command // .cmd // "") else "" end | if type == "array" then map(tostring) | join(" ") else tostring end)' <<<"$1" 2>/dev/null)" || return 0
+          ([$p | .. | strings] | join("\n") | if $n == "glob" then gsub("[*][*]+"; "*") else . end | if $n | test("^(apply_)?patch$") then split("\n") | map(select(startswith("*** "))) | join("\n") else . end),
+          "\u001e", (if $n == "grep" then "grep -r x \(.path // "." | tostring | @sh)" elif type == "object" then (if .workdir then "cd \(.workdir | tostring | @sh)\n" else "" end) as $w | .command // .cmd // "" | if type == "array" then map(tostring) | join(" ") else tostring end | if . == "" then . else $w + . end else "" end)' <<<"$1" 2>/dev/null)" || return 0
     paths="$(dr_strip_heredocs "${both%%$'\x1e'*}")"
-    if setup_values_named "$d" "$own" "$paths"; then
-        echo "that is the file or the folder of the values that the user gave in a guided set-up, and no agent reads it. The state of the steps: setup.sh result --id ID (or run.json, result.json and definition.json of the set-up, by their whole names). A program that needs a value reads the file itself."
+    text="$(dr_strip_heredocs "${both#*$'\x1e'}")"
+    text="${text#$'\n'}"
+    if setup_values_named "$d" "$own" "$paths" || { setup_searches "$text" && search_above "$d"$'\n'"$own" "${both%%$'\n'*}" "$(setup_folders "$d" "$text")"; }; then
+        echo "that is the file or the folder of the values that the user gave in a guided set-up, and no agent reads it. The state of the steps: setup.sh result --id ID (or run.json, result.json and definition.json of the set-up, by their whole names). A program that needs a value reads the file itself. A search, a copy or an archive from a folder above it reads it too: name the folder of your work."
         return 0
     fi
-    text="${both#*$'\x1e'}"
     [ -n "${text//[[:space:]]/}" ] || return 0
-    text="$(dr_strip_heredocs "$text")"
     # a line that goes on after a backslash is one line
     line=$'\\\n'
     text="${text//"$line"/ }"
@@ -89,16 +95,23 @@ setup_guard() {
     esac
 }
 
+# setup_folders SETUPS TEXT: TEXT with each way to write the folder of the state and the home folder written out
+setup_folders() {
+    local t="$2" x state="${1%/herdr-graph/setups}"
+    for x in '${XDG_STATE_HOME:-$HOME/.local/state}' '${XDG_STATE_HOME:-~/.local/state}' '${XDG_STATE_HOME}' '$XDG_STATE_HOME'; do t="${t//"$x"/$state}"; done
+    for x in '${HOME}' '$HOME'; do t="${t//"$x"/$HOME}"; done
+    printf '%s\n' "$t"
+}
+# setup_searches TEXT: TEXT can have a program that reads all of a folder
+setup_searches() { case "$1" in *rg* | *grep* | *'ag '* | *find* | *rsync* | *tar* | *zip* | *cp*) ;; *) return 1 ;; esac; }
+
 # setup_values_named SETUPS OWN TEXT: 0 when TEXT names a file of values: by its name, by a glob, by its folder in
-# SETUPS, or by a search through a folder above it. TEXT: the folder of the call, then its words. OWN: the other
+# SETUPS, or by a search through the folder of the state (from
+# above it: src/searchabove.sh). TEXT: the folder of the call, then its words. OWN: the other
 # places of values, one a line. Only run.json,
 # result.json and definition.json of a set-up, by their whole names, are free
 setup_values_named() {
-    local t="$3" x state="${1%/herdr-graph/setups}"
-    # the ways to write the two folders
-    for x in '${XDG_STATE_HOME:-$HOME/.local/state}' '${XDG_STATE_HOME:-~/.local/state}' '${XDG_STATE_HOME}' '$XDG_STATE_HOME'; do t="${t//"$x"/$state}"; done
-    for x in '${HOME}' '$HOME'; do t="${t//"$x"/$HOME}"; done
-    printf '%s\n' "$t" | tr -d "\"'\\\\" | SETUPS="$1" OWN="$2" HOMEDIR="$HOME" awk '
+    setup_folders "$1" "$3" | tr -d "\"'\\\\" | SETUPS="$1" OWN="$2" HOMEDIR="$HOME" awk '
         function clean(p) {
             gsub(/\/\/+/, "/", p)
             while (p ~ /\/\.(\/|$)/) sub(/\/\.(\/|$)/, "/", p)
@@ -106,12 +119,12 @@ setup_values_named() {
             if (length(p) > 1) sub(/\/$/, "", p)
             return p
         }
-        # the glob P as an expression; * and ? stop at a /
+        # the glob P as an expression; * and ? stop at a /, ** does not
         function glob(p,    i, c, r) {
-            gsub(/\[[^]]*\]/, "?", p)
+            gsub(/\[[^]]*\]/, "?", p); gsub(/\*\*+/, "\003", p)
             for (i = 1; i <= length(p); i++) {
                 c = substr(p, i, 1)
-                r = r (c == "*" ? "[^/]*" : c == "?" ? "[^/]" : c == "^" ? "\\^" : c ~ /[A-Za-z0-9_\/ -]/ ? c : "[" c "]")
+                r = r (c == "\003" ? ".*" : c == "*" ? "[^/]*" : c == "?" ? "[^/]" : c == "^" ? "\\^" : c ~ /[A-Za-z0-9_\/ -]/ ? c : "[" c "]")
             }
             return "^" r "$"
         }

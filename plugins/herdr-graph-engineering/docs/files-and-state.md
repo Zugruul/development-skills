@@ -86,6 +86,15 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 - The lock folders are `servers/` and `servers-check/`. A check never waits for a tick, and never writes over one.
 - To remove every server, delete `servers.json`.
 
+## The prepared terminals
+
+The steps that wait for you ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
+
+- It holds the texts that you read, the computer, the folder, the command, the state, the exit code and the times. Of a declined step it keeps a hash. It never holds output or typed text.
+- A side pane ([Side panes](../README.md#side-panes)) is an entry with `side: true`.
+- The lock folder is `terminals/`.
+- Close the terminals with `terminal.sh close` before you delete the file. A pane whose entry is gone starts nothing.
+
 ## The guided set-ups
 
 Each guided set-up ([guided-setup.md](../references/guided-setup.md)) has the folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/setups/<id>/` (mode 700).
@@ -93,9 +102,9 @@ Each guided set-up ([guided-setup.md](../references/guided-setup.md)) has the fo
 | File | Holds | Writer |
 | --- | --- | --- |
 | `definition.json` | The definition that is open | `setup.sh` |
-| `run.json` | The session, the lane, the pane, the state and the round | `setup.sh` |
-| `values.json` | The values that you gave (mode 600), and the state of each step. No agent reads it | The screen |
-| `result.json` | The state of each step and the sentences, never a value | The screen |
+| `run.json` | The session, the lane, the pane, the state and the round. `how`: the end of a command that the screen did not show yet | `setup.sh` |
+| `values.json` | The values that you gave (mode 600), the state of each step, and which command steps ended well. No agent reads it | The screen |
+| `result.json` | The state of each step and the sentences, never a value. `run`: the command step that is open | The screen |
 
 To forget the values of a set-up, delete its folder.
 

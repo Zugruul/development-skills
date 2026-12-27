@@ -20,10 +20,14 @@ export interface Saved {
   readonly values: Record<string, string>;
   readonly points: Record<string, Point>;
   readonly answers: Record<string, 'yes' | 'no' | 'skip'>;
+  /** The command steps that ended well, each with what ran: its check can run again without the command. */
+  readonly ran?: Record<string, string>;
   readonly env?: {readonly answer: 'yes' | 'no'; readonly path: string; readonly names: readonly string[]; readonly say: string};
 }
 /** What a check says. step: the name or the number of the step to correct. */
 export interface Answer { readonly ok: boolean; readonly say: string; readonly step?: string | number }
+/** How the command of a step ended, in the words of terminal.sh; code: null when there is none. */
+export interface Ended { readonly step: number; readonly state: string; readonly code: number | null }
 export interface Ports {
   /** Writes all of it, or nothing: '' or why not (never a value). */
   readonly save: (s: Saved) => string;
@@ -34,6 +38,9 @@ export interface Ports {
   /** Why the env file may not be used, or ''. */
   readonly envFault: (path: string) => string;
   readonly envAdd: (path: string, pairs: readonly (readonly [string, string])[]) => {readonly ok: boolean; readonly say: string};
+  /** The command of this step goes to the plain program in this pane: this program ends, and a new one gets `ran`.
+   *  A trial gives the end at once. */
+  readonly hand: (step: number) => Ended | null;
   readonly end: (how: 'done' | 'stopped') => void;
   /** Where the values are, for the last page. */
   readonly valuesFile: string;
@@ -46,6 +53,8 @@ export interface Result {
   readonly id: string;
   readonly title: string;
   readonly state: 'running' | 'done' | 'stopped';
+  /** The command step that the plain program shows now. */
+  readonly run?: number;
   readonly at: {readonly step: number; readonly name: string};
   readonly steps: readonly {readonly step: number; readonly name: string; readonly state: State; readonly say: string}[];
   readonly questions: readonly {readonly step: number; readonly text: string; readonly answer: string}[];
@@ -80,6 +89,8 @@ export class Setup {
   private typed = '';
   private focusId: string | null = null;
   private over: 'done' | 'stopped' | null = null;
+  /** The command step that was handed over: nothing counts after it. */
+  private handed: number | null = null;
   /** Goes up with each changed value: an answer for older values does not count. */
   private round = 0;
   private readonly listeners = new Set<() => void>();
@@ -106,7 +117,7 @@ export class Setup {
     const p = this.point(i);
     if (p) return p.ok ? 'done' : 'correct';
     const f = this.def.steps[i]?.field;
-    return f && this.saved.values[f.id] !== undefined ? 'saved' : 'open';
+    return (f && this.saved.values[f.id] !== undefined) || this.hasRun(i) ? 'saved' : 'open';
   }
   /** The number of characters of the saved value of a step; 0: none. */
   savedSize(i: number): number { return count(this.saved.values[this.def.steps[i]?.field?.id ?? ''] ?? ''); }
@@ -150,7 +161,8 @@ export class Setup {
     const fix = this.fixOf(this.at);
     if (fix !== null) out.push({id: 'fix', label: `Go to step ${fix + 1}: ${this.def.steps[fix]?.name ?? ''}`, tone: 'bad'});
     const again = p?.ok ? 'again' : '';
-    out.push({id: 'check', label: s.check ? (s.field ? (again ? 'Save and check again' : 'Save and check') : `Check${again ? ' again' : ''}`) : s.field ? 'Save' : 'This is done'});
+    if (s.command) out.push({id: 'run', label: `Open the command${this.hasRun(this.at) || p ? ' again' : ''}`});
+    if (!s.command || (s.check && this.hasRun(this.at))) out.push({id: 'check', label: s.check ? (s.field ? (again ? 'Save and check again' : 'Save and check') : `Check${again ? ' again' : ''}`) : s.field ? 'Save' : 'This is done'});
     if (p?.ok) out.push({id: 'next', label: `Next: ${this.def.steps[this.at + 1]?.name ?? 'Finish'}`, tone: 'good'});
     return out;
   }
@@ -158,7 +170,7 @@ export class Setup {
   focused(): Item | undefined {
     const items = this.items();
     const by = (id: string | null): Item | undefined => items.find((x) => x.id === id);
-    return by(this.focusId) ?? by('next') ?? by('fix') ?? by('field') ?? items[0];
+    return by(this.focusId) ?? by('next') ?? by('fix') ?? by('field') ?? by('run') ?? items[0];
   }
 
   /** What the orchestrator reads: states and sentences, never a value. */
@@ -167,7 +179,7 @@ export class Setup {
     // the place to go on: the step on the screen, or the first open one when that step is done
     const at = this.step && this.stateOf(this.at) !== 'done' ? this.at : this.open()[0] ?? this.def.steps.length;
     return {
-      v: 1, id: this.def.id, title: this.def.title, state: this.over ?? (this.page === 'end' ? 'done' : 'running'),
+      v: 1, id: this.def.id, title: this.def.title, state: this.over ?? (this.page === 'end' ? 'done' : 'running'), ...(this.handed ? {run: this.handed} : {}),
       at: {step: at + 1, name: this.def.steps[at]?.name ?? 'Finish'},
       steps: this.def.steps.map((s, i) => ({step: i + 1, name: s.name, state: this.stateOf(i), say: this.quiet(this.point(i)?.say ?? '')})),
       questions: this.def.steps.flatMap((s, i) => s.ask.map((q) => ({step: i + 1, text: q.text, answer: this.answerOf(q.id) || 'Not said'}))),
@@ -177,7 +189,7 @@ export class Setup {
 
   // --- what the person does -------------------------------------------------------------------
   feed(e: InputEvent): void {
-    if (this.over) return;
+    if (this.over || this.handed) return;
     if (e.type === 'key') this.key(e.key);
     else this.write(e.text, e.type === 'paste', e.type === 'paste' && e.more);
     this.changed();
@@ -196,6 +208,28 @@ export class Setup {
 
   /** The program ends for another reason: the pane was closed. */
   stop(): void { this.finish(this.page === 'end' ? 'done' : 'stopped'); }
+
+  /** The plain program of a command step ended: its step shows how, and its check runs. */
+  ran(e: Ended): void {
+    const i = e.step - 1;
+    const s = this.def.steps[i];
+    if (!s?.command) return;
+    this.page = 'steps';
+    this.at = i;
+    this.focusId = null;
+    this.handed = null;
+    this.note = NOTHING;
+    if (e.state === 'done') {
+      const again = this.behind(new Set([s.name]), () => false);
+      const no = this.store({...this.without(again), ran: {...this.saved.ran, [s.name]: this.sign(s)}});
+      if (no) this.note = {text: `The result could not be saved: ${no}`, tone: 'bad'};
+      else if (s.check) this.submit(s);
+      else this.set(i, {ok: true, say: `The command ended well (exit code ${e.code ?? 0}).`});
+    } else if (e.state === 'failed') this.set(i, {ok: false, say: `The command failed (exit code ${e.code ?? '?'}). When its cause is gone, open it again. Or stop here, and tell the chat.`});
+    else if (e.state === 'declined' || e.state === 'waiting') this.note = {text: 'You did not start the command. Nothing ran.', tone: 'plain'};
+    else this.set(i, {ok: false, say: 'The command gave no exit code. It can have run in part. Tell the chat before you open it again.'});
+    this.changed();
+  }
 
   private put(text: string): void { this.typed = text; this.refused = false; }
 
@@ -238,6 +272,7 @@ export class Setup {
       this.focusId = id;
       return;
     }
+    if (id === 'run' && s) return this.openCommand(s);
     if (id === 'fix') return this.go(this.fixOf(this.at) ?? this.at);
     if (id === 'next') return this.go(this.at + 1);
     if (id === 'close') return this.finish('done');
@@ -252,6 +287,19 @@ export class Setup {
       return;
     }
     if (s) this.submit(s);
+  }
+
+  private openCommand(s: Step): void {
+    this.note = NOTHING;
+    if (this.busy !== null) { this.note = {text: `The check of step ${this.busy + 1} still runs. Wait for its answer.`, tone: 'plain'}; return; }
+    const before = this.missing(s);
+    if (before !== null) return this.notYet(before);
+    this.handed = this.at + 1;
+    const now = this.ports.hand(this.at + 1);
+    if (now) this.ran(now);
+  }
+  private notYet(before: number): void {
+    this.set(this.at, {ok: false, say: `Step ${before + 1} (${this.def.steps[before]?.name}) is not done yet.`, step: before + 1});
   }
 
   private action(i: number, k: number): void {
@@ -294,7 +342,7 @@ export class Setup {
     }
     this.focusId = null;
     const before = this.missing(s);
-    if (before !== null) return this.set(at, {ok: false, say: `Step ${before + 1} (${this.def.steps[before]?.name}) is not done yet.`, step: before + 1});
+    if (before !== null) return this.notYet(before);
     if (!s.check) return this.set(at, {ok: true, say: f ? (f.pattern ? 'The value has the right form, and it is saved.' : 'The value is saved.') : 'You said that this is done.'});
     this.busy = at;
     this.changed();
@@ -336,7 +384,8 @@ export class Setup {
   }
 
   // --- the rules --------------------------------------------------------------------------------
-  private sign(s: Step): string { return JSON.stringify([s.field?.id, s.field?.pattern, s.check?.run, s.check?.uses, s.after]); }
+  private sign(s: Step): string { return JSON.stringify([s.field?.id, s.field?.pattern, s.check?.run, s.check?.uses, s.after, ...(s.command ? [s.command] : [])]); }
+  private hasRun(i: number): boolean { const s = this.def.steps[i]; return s?.command !== undefined && this.saved.ran?.[s.name] === this.sign(s); }
   private stepOf(field: string): number { return this.def.steps.findIndex((s) => s.field?.id === field); }
   private fill(text: string, how: (x: string) => string): string { return text.replace(PLACEHOLDER, (_, x: string) => (this.has(x) ? how(this.saved.values[x] ?? '') : '…')); }
   /** There is a saved value, and it has the form that its field has now. */
@@ -378,19 +427,26 @@ export class Setup {
     return need.length ? Math.min(...need) : null;
   }
 
-  /** A new value: its own step and each step that uses it, or comes after such a step, is open again. */
-  private withValue(at: number, field: string, x: string): Saved {
-    const again = new Set([this.def.steps[at]?.name ?? '']);
-    this.def.steps.forEach((s, i) => {
-      if (i !== at && (s.check?.uses.includes(field) || textsOf(s).some((t) => fieldsIn(t).includes(field)) || s.after.some((a) => again.has(a)))) again.add(s.name);
-    });
+  /** The steps that are open again with those of `again`: each one that uses the change, or comes after such a step. */
+  private behind(again: Set<string>, uses: (s: Step) => boolean): Set<string> {
+    for (const s of this.def.steps) if (uses(s) || s.after.some((a) => again.has(a))) again.add(s.name);
+    return again;
+  }
+  /** What is saved, with these steps open again. A command that ran is to run again. */
+  private without(again: Set<string>): Saved {
     const gone = new Set(this.def.steps.filter((s) => again.has(s.name)).flatMap((s) => s.ask.map((q) => q.id)));
-    const {env: _env, ...rest} = this.saved;
     return {
-      ...rest, values: {...this.saved.values, [field]: x},
+      ...this.saved,
+      ...(this.saved.ran ? {ran: Object.fromEntries(Object.entries(this.saved.ran).filter(([name]) => !again.has(name)))} : {}),
       points: Object.fromEntries(Object.entries(this.saved.points).filter(([name]) => !again.has(name))),
       answers: Object.fromEntries(Object.entries(this.saved.answers).filter(([q]) => !gone.has(q))),
     };
+  }
+
+  private withValue(at: number, field: string, x: string): Saved {
+    const again = this.behind(new Set([this.def.steps[at]?.name ?? '']), (s) => (s.check?.uses.includes(field) ?? false) || textsOf(s).some((t) => fieldsIn(t).includes(field)));
+    const {env: _env, ...rest} = this.without(again);
+    return {...rest, values: {...this.saved.values, [field]: x}};
   }
 
   /** Why a value is refused, and what it looks like; never the value. */

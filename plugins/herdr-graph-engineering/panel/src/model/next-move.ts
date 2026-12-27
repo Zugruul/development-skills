@@ -7,7 +7,8 @@ import {cardDismissed, cardId, failingPrs, laneAsks, laneFailed, laneNext, prFai
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {PANE_LINK} from './markdown.js';
 import {answerable, openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
-import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, WAITING_MARK, type Dismiss, type Row} from './row-model.js';
+import {defaultFolded, ID_SEP, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, WAITING_MARK, type Dismiss, type Row} from './row-model.js';
+import {terminalRowId} from './terminals.js';
 import {handTarget, markedLabel, needsTarget, sendTarget, startTarget, waits, type Button} from './targets.js';
 import {buttonOff} from './button-state.js';
 import {fileButtonList} from './file-refs.js';
@@ -249,7 +250,7 @@ export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   if (m.ref.kind === 'need' && m.need) {
     const n = m.need;
     return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
-      ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
+      ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}), ...(n.terminal !== undefined ? {terminal: n.terminal} : {}),
       ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
   }
   return null;
@@ -354,7 +355,7 @@ export function keyActsOnMove(key: CardKey, row: Row | undefined, m: Move, prUrl
     case 's': return onTitle || (ofLane && handOver(m) !== null && m.lane?.section !== 'ingestion'); // there s starts the next item
     case 'O': return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
     // on another row of the lane f takes the lane's own agent, not always the one of this item
-    case 'f': return m.kind === 'block' ? onTitle : ofLane;
+    case 'f': return m.kind === 'block' || m.need?.terminal !== undefined ? onTitle : ofLane;
     // a panel alert's title: w shows [why], s sends [fix] (state/update.ts startOf)
     case 'w': return onTitle && m.kind === 'alert';
     case 'x': return ofLane && row.kind !== 'title' && row.kind !== 'note' && closesWithX(m);
@@ -536,7 +537,10 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
       const queued = !inp.pending.has(send) && waits(inp.outcomes.get(send));
       return [queued ? {text: WAITING_MARK, act: 'start', bold: true} : keyed('s', 'send', 'start', [send], true), ...files, dismiss()];
     }
-    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
+    // a prepared terminal: [focus] opens or shows its pane; no orchestrator can do it
+    case 'need': if (m.need?.terminal !== undefined) return [keyed('f', 'focus', 'focus', [`${terminalRowId({id: m.need.terminal})}${ID_SEP}show`], true), ...files, dismiss()];
+    // falls through
+    case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
     // a panel alert: [why] shows its facts, [fix] asks an orchestrator (once: then [fix asked] until the alert ends), [dismiss]
     case 'alert': {
       const fk = m.need ? alertFixKey(m.need) : '';

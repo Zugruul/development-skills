@@ -5,7 +5,7 @@ import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
 import {refKey, type RequestRef} from './requests.js';
 import type {ServerState} from './servers.js';
-import type {AlertRef, Lane, RepoFacts, Section, Server} from './types.js';
+import type {AlertRef, Lane, RepoFacts, Section, Server, Terminal, TerminalState} from './types.js';
 import type {Intent} from '../state/intent.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
@@ -53,7 +53,7 @@ export type Row =
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
   /** open: a ui-design hub decision's page (a ui request, model/requests.ts): the title shows [open], not [start], and [open] or Enter opens it. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string; /** The pane of its [focus]: the need's --pane, or the lane agent blocked on a prompt. */ readonly pane?: string}
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string; /** The pane of its [focus]: the need's --pane, or the lane agent blocked on a prompt. */ readonly pane?: string; /** The prepared terminal of its [focus]: terminal.sh show opens or finds its pane. */ readonly terminal?: number}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
    * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts needsChoiceLines: [open plan], then the options). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
@@ -79,6 +79,10 @@ export type Row =
   /** The column titles under the MONITORING or INGESTION header (model/monitor-cells.ts monitorHead,
    * model/ingest-cells.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
+  /** The TERMINALS header, before SERVERS: how many prepared terminals have each state. */
+  | {readonly kind: 'terminalshead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<TerminalState, number>>}
+  /** One prepared terminal with its state, [close] and [restage]. */
+  | {readonly kind: 'terminal'; readonly id: string; readonly terminal: Terminal}
   /** The SERVERS header, before NOTES: how many servers have each state; fold: its rows drawn, or only this line. */
   | {readonly kind: 'servershead'; readonly id: string; readonly count: number; readonly states: Readonly<Record<ServerState['state'], number>>; readonly fold: SectionFold}
   /** SERVERS with no server: how to add one. */
@@ -120,7 +124,7 @@ export function isFoldedNeeds(r: Row | undefined): boolean {
 
 /** Whether a row is a place the cursor can stop on (the folded NEEDS YOU and SERVERS headers too: Space unfolds them). */
 export function isSelectable(r: Row): boolean {
-  return isFoldedNeeds(r) || (r.kind === 'servershead' && r.fold === 'folded') || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return isFoldedNeeds(r) || (r.kind === 'servershead' && r.fold === 'folded') || r.kind === 'title' || r.kind === 'note' || r.kind === 'server' || r.kind === 'terminal' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */

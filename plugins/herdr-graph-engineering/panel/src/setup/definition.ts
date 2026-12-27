@@ -29,12 +29,31 @@ export interface Check {
   readonly busy: string;
 }
 export interface Question { readonly id: string; readonly text: string }
+/** One command that only the user starts. scripts/terminal.sh shows it, checks it and runs it; its words are the options
+ *  of `terminal.sh add`, so that script alone says which value is good. */
+export interface Command {
+  readonly cmd?: string;
+  /** A bash file, whose whole text shows. */
+  readonly script?: string;
+  readonly does: string;
+  /** The folder; without it: the folder of the definition. */
+  readonly cwd?: string;
+  /** The ssh name of another computer. */
+  readonly on?: string;
+  /** The word that starts it, for what cannot be undone. */
+  readonly confirm?: string;
+  /** What the user types there, in words. */
+  readonly types?: string;
+  /** Files that the command uses: a change of one is shown. */
+  readonly watch?: readonly string[];
+}
 export interface Step {
   readonly name: string;
   readonly why: string;
   readonly do: readonly Instruction[];
   readonly field?: Field;
   readonly check?: Check;
+  readonly command?: Command;
   /** The names of earlier steps that must be done first, although no value of them is used. */
   readonly after: readonly string[];
   readonly ask: readonly Question[];
@@ -124,11 +143,7 @@ export function readDefinition(raw: unknown): {ok: true; def: Definition} | {ok:
     if (!isObject(s)) { bad(at, `step ${n} must be an object`); return; }
     const rawName = typeof s['name'] === 'string' ? oneLine(s['name']) : '';
     const who = `step ${n}${rawName ? ` (${rawName})` : ''}`;
-    if ('command' in s || s['kind'] === 'command') {
-      bad('command' in s ? `${at}.command` : at, `${who} is a command step. This screen owns the keyboard and never takes a password of this computer, so it cannot run it. Take the step out, and give the user the command in the chat, to run in a terminal of their own before or after this set-up`);
-      return;
-    }
-    known(s, ['name', 'why', 'do', 'field', 'check', 'after', 'ask'], at, `${who}: `);
+    known(s, ['name', 'why', 'do', 'field', 'command', 'check', 'after', 'ask'], at, `${who}: `);
     const name = text(s, 'name', at, `${who}: `, 30, true);
     if (name && steps.some((x) => x.name === name)) bad(`${at}.name`, `${who}: two steps have the name "${name}"`);
     const why = text(s, 'why', at, `${who}: `, 300, false);
@@ -210,6 +225,36 @@ export function readDefinition(raw: unknown): {ok: true; def: Definition} | {ok:
       todo.push({text: t, actions});
     });
 
+    let command: Command | undefined;
+    if (s['command'] !== undefined) {
+      const c = s['command'];
+      const cat = `${at}.command`;
+      const w = `${who}, command: `;
+      if (s['field'] !== undefined) bad(`${at}.field`, `${who}: a command step has no "field". Take the value in a step of its own`);
+      if (!isObject(c)) bad(cat, `${who}: "command" must be an object with "cmd" or "script", and "does"`);
+      else {
+        known(c, ['cmd', 'script', 'does', 'cwd', 'on', 'confirm', 'types', 'watch'], cat, w);
+        const t = (key: string, max: number, needed = false): string => {
+          const x = text(c, key, cat, w, max, needed);
+          if (fieldsIn(x).some((y) => fields.has(y) || later.has(y))) bad(`${cat}.${key}`, `${w}a value never goes into a command: each program of this computer can see it there`);
+          return x;
+        };
+        const cmd = t('cmd', 4000);
+        const script = t('script', 4000);
+        if (cmd && script) bad(`${cat}.script`, `${w}"cmd" or "script", not both`);
+        if (!cmd && !script) bad(cat, `${w}"cmd" or "script" is missing`);
+        const on = t('on', 200);
+        if (on && !/^[A-Za-z0-9._@][A-Za-z0-9._@-]*$/.test(on)) bad(`${cat}.on`, `${w}"on" must be one ssh name`);
+        const confirm = t('confirm', 40);
+        if (confirm && !/^(?![qQ])[A-Za-z0-9_-]+$/.test(confirm)) bad(`${cat}.confirm`, `${w}"confirm" must be one word of letters, digits, - and _, that does not start with q`);
+        const watch = list(c, 'watch', cat, w).filter((x, k): x is string => { if (typeof x === 'string' && x) return true; bad(`${cat}.watch[${k}]`, `${w}"watch" must have only paths of files`); return false; });
+        const cwd = t('cwd', 4000);
+        const types = t('types', 120);
+        const does = t('does', 300, true);
+        command = {...(cmd ? {cmd} : {}), ...(script ? {script} : {}), does, ...(cwd ? {cwd} : {}), ...(on ? {on} : {}), ...(confirm ? {confirm} : {}), ...(types ? {types} : {}), ...(watch.length ? {watch} : {})};
+      }
+    }
+
     let check: Check | undefined;
     if (s['check'] !== undefined) {
       const c = s['check'];
@@ -222,7 +267,7 @@ export function readDefinition(raw: unknown): {ok: true; def: Definition} | {ok:
         if (!Array.isArray(run) || !run.length || run.some((x) => typeof x !== 'string' || x.includes('\u0000')) || run[0] === '') bad('run' in c ? `${cat}.run` : cat, `${w}"run" must be a list of words: the program, then its arguments. No shell reads it`);
         else {
           if (run.some((x) => fieldsIn(x as string).length)) bad(`${cat}.run`, `${w}a check gets the values by its standard input or its environment, never as arguments`);
-          if (run.some((x) => PASSWORD_PROGRAM.test(x as string))) bad(`${cat}.run`, `${w}it can ask for a password of this computer, and this screen never takes one. Give the user that command in the chat, to run in a terminal of their own`);
+          if (run.some((x) => PASSWORD_PROGRAM.test(x as string))) bad(`${cat}.run`, `${w}it can ask for a password of this computer, and a check has no terminal. Make a step with "command" of it`);
         }
         const uses = list(c, 'uses', cat, w).filter((x, k): x is string => {
           if (typeof x === 'string' && fields.has(x)) return true;
@@ -257,8 +302,8 @@ export function readDefinition(raw: unknown): {ok: true; def: Definition} | {ok:
       return [{id: qid, text: text(x, 'text', qat, w, 120, true)}];
     });
     if (new Set(ask.map((q) => q.id)).size < ask.length) bad(`${at}.ask`, `${who}: two questions have one id`);
-    if (!todo.length && !field && !check) bad(at, `${who} has nothing to do: it needs "do", "field" or "check"`);
-    steps.push({name, why, do: todo, ...(field ? {field} : {}), ...(check ? {check} : {}), after, ask});
+    if (!todo.length && !field && !check && s['command'] === undefined) bad(at, `${who} has nothing to do: it needs "do", "field", "command" or "check"`);
+    steps.push({name, why, do: todo, ...(field ? {field} : {}), ...(command ? {command} : {}), ...(check ? {check} : {}), after, ask});
   });
 
   if (envFile && !steps.some((s) => s.field)) bad('.env_file', '"env_file" needs at least one field');

@@ -52,7 +52,8 @@ When a finding no longer holds, clear it: `bash {scripts}/monitor.sh finding cle
 Wait the interval from the brief (5 minutes when it says none). Never wait with a foreground sleep loop.
 - Claude Code: the Monitor tool, or a background command (`sleep 300` with `run_in_background`). You are woken when it ends.
 - Codex: a shell command with its own timeout (`sleep 300`) in one tool call per check; never a loop that holds the turn for hours.
-- OpenCode and agy: the same as Codex.
+- OpenCode: the same as Codex.
+- agy: run `sleep 300` and let it go on as a task. You are woken when it ends.
 Between checks your agent may show `done`: the engine knows a monitor lane is watching and does not treat it as stuck.
 
 ## Report now

@@ -103,6 +103,8 @@ copy_handover data-rules.sh ${1+"$@"}
 . "$HERE/src/afk.sh"
 # shellcheck source=src/setupguard.sh
 . "$HERE/src/setupguard.sh"
+# shellcheck source=src/searchabove.sh
+. "$HERE/src/searchabove.sh"
 
 USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W] | sanitize --check | fetch-write --lane L --id ID [--format json|md] [--repo DIR] | handoff --lane L --id ID [--repo DIR]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
@@ -2203,6 +2205,55 @@ def none_of(f): any(f; .) | not;
 | select(($tables | length) > 0 and [hits($all; $text)] == [[]])
 | "harmless"'
 
+# The pane of a prepared terminal (terminal.sh) belongs to the user: no agent types there, closes or moves it (nor
+# closes the tab that it has when there is no room below the chat), and none reads it while its command runs, when the user can be at a password prompt. The program in it and the
+# commands of the panel (exec, show, --panel) are not for an agent either. This is no data rule, but this hook is
+# the one that sees each shell call in every client. It reads the words of the call as they are written: a call
+# that hides them on purpose is not caught.
+dr_terminal_guard() { # the tool input
+    local f text open hit
+    case "$1" in *herdr* | *hx.sh* | *terminal.sh*) ;; *) return 0 ;; esac
+    f="$(state_root)/terminals.json"
+    text="$(jq -r '.tool_input | if type == "object" then (.command // .cmd // "") else "" end | if type == "array" then map(tostring) | join(" ") else tostring end' <<<"$1" 2>/dev/null)" || return 0
+    text="$(dr_strip_heredocs "$text")"
+    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | (if .side == true then "waiting" else .state end) as $s | ((.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"), (.tab // "" | select(. != "") | "tab \(.)")' "$f" 2>/dev/null)"
+    # one part of the call a line (split at |, ;, & and brackets), with no quotes and backslashes
+    hit="$(printf '%s\n' "$text" | tr -d "\"'\\" | tr '|;&()`{}' '[\n*]' | awk -v open="$open" '
+        BEGIN { n = split(open, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], p, " "); if (p[1] == "tab") { tabs[p[2]] = 1; tab = 1 } else if (p[2] != "") { state[p[2]] = p[1]; any = 1; if (p[1] == "running") run = 1 } } }
+        {
+            for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)terminal\.sh$/ && (i == 1 || $(i - 1) ~ /^(bash|sh|exec|env|command)$/ || $(i - 1) ~ /=/)) {
+                if ($(i + 1) ~ /^(exec|show)$/) { print "panel"; exit }
+                for (j = i + 1; j <= NF; j++) if ($j == "--panel") { print "panel"; exit }
+            }
+            if (!any) next
+            if (tab) for (i = 1; i < NF; i++) if ($i == "tab" && $(i + 1) == "close") for (j = i + 2; j <= NF; j++) {
+                if ($j in tabs) { print "types"; exit }
+                if ($j ~ /^\$/) { print "variable"; exit }
+            }
+            for (i = 1; i < NF; i++) if ($i ~ /^(pane|agent|terminal)$/) {
+                v = $(i + 1)
+                types = v ~ /^(send-keys|send-text|run|close|move|swap|input|rename|release-agent|prompt|start|attach|session)$/
+                reads = v ~ /^(read|wait-output|wait)$/
+                if (!types && !(reads && run)) continue
+                first = 0
+                for (j = i + 2; j <= NF; j++) {
+                    w = $j
+                    if (w ~ /^--(pane|target|to)=/) sub(/^[^=]*=/, "", w)
+                    else if (w ~ /^-/) continue
+                    else if ($(j - 1) !~ /^--(pane|target|to)$/) { if (first) continue; first = 1 }
+                    if (w in state && (types || state[w] == "running")) { print types ? "types" : "reads"; exit }
+                    if (w ~ /^\$/) { print "variable"; exit }
+                }
+            }
+        }')"
+    case "$hit" in
+        panel) dr_deny "terminal.sh exec, show and --panel are for the user and the graph panel, never for an agent." ;;
+        types) dr_deny "that pane is the user's (terminal.sh list). Only the user types there. To take the step back, or to end a side pane: terminal.sh close --id N." ;;
+        reads) dr_deny "the user can be at a password prompt in that pane, so nothing reads it while the command runs. Its end comes as an event; then terminal.sh result --id N." ;;
+        variable) dr_deny "a pane waits for the user (terminal.sh list), and the target of this Herdr call is a variable. Write the name of the pane, the tab or the agent in the call." ;;
+    esac
+}
+
 # input client -> 0 when the short check proves the call harmless. Its time limit is short, so that the
 # complete check after it still ends before the hook limit.
 dr_guard_harmless() {
@@ -2229,6 +2280,7 @@ cmd_guard() {
     done
     DR_GUARD_T0=$SECONDS
     in="$(cat)"
+    dr_terminal_guard "$in"
     # the pane of a guided set-up is the user's (src/setupguard.sh)
     msg="$(setup_guard "$in")"
     [ -z "$msg" ] || { printf 'DENIED: %s\n' "$msg" >&2; exit 2; }

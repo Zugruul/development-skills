@@ -8,7 +8,7 @@ import type {Definition} from '../src/setup/definition.js';
 import {ID, SECRET, definition, step} from './setup-fixture.js';
 
 const make = (def: Definition = definition(), answers: (Answer | Promise<Answer>)[] = [], saved?: Saved, more: Partial<Ports> = {}): Setup =>
-  new Setup(def, {save: () => '', check: () => answers.shift() ?? {ok: true, say: 'Good.'}, open: async () => 'no browser here', copy: async () => false, envFault: () => '', envAdd: () => ({ok: true, say: ''}), end: () => {}, valuesFile: '/state/values.json', ...more}, saved);
+  new Setup(def, {save: () => '', hand: () => null, check: () => answers.shift() ?? {ok: true, say: 'Good.'}, open: async () => 'no browser here', copy: async () => false, envFault: () => '', envAdd: () => ({ok: true, say: ''}), end: () => {}, valuesFile: '/state/values.json', ...more}, saved);
 const draw = (s: Setup, cols = 100, rows = 40): string[] => screen(s, cols, rows).map(textOf);
 const paste = (s: Setup, text: string): void => s.feed({type: 'paste', text, more: false});
 const enter = (s: Setup): void => s.feed({type: 'key', key: 'enter'});

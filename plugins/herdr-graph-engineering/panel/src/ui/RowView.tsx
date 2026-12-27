@@ -13,6 +13,7 @@ import {osc8, PrLink} from './PrLink.js';
 import {linkUrl} from './LinesView.js';
 import {ClosedButtons, SectionHeader} from './SectionHeader.js';
 import {ServerLine, ServersHead} from './ServerView.js';
+import {TerminalLine, TerminalsHead} from './TerminalView.js';
 import {ADD_ONE} from '../model/servers-cells.js';
 import {theme} from './theme.js';
 
@@ -63,6 +64,8 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
+    case 'terminalshead': return <TerminalsHead row={row} width={width} />;
+    case 'terminal': return <TerminalLine row={row} selected={selected} width={width} armed={noteArmed} />;
     case 'servershead': return <ServersHead row={row} width={width} selected={selected} />;
     case 'serversnone': return <Text color={theme.grey} wrap="truncate-end">  {ADD_ONE}</Text>;
     case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} hoverLink={hoverLink} />;
@@ -103,7 +106,7 @@ function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: 
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
   const button = row.dismiss.kind === 'none' ? ' '.repeat(DISMISS_MARK.length) : dismissButton(mark);
   // [focus] left of [start]: the item points at a pane the user must act in
-  const focus = row.pane ? FOCUS_MARK : '';
+  const focus = row.pane || row.terminal !== undefined ? FOCUS_MARK : '';
   const buttons = (focus ? focus.length + 1 : 0) + start.length + 1 + button.length;
   const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;

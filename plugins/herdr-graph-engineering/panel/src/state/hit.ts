@@ -21,6 +21,8 @@ import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type
 import type {Line, Seg} from '../model/lines.js';
 import {serverConfirmCols, serverRowLine, type ServerDrawn} from '../model/servers-cells.js';
 import {serverDelete} from './servers.js';
+import {terminalClose, terminalRestage} from './terminals.js';
+import {terminalLine} from '../model/terminals-cells.js';
 import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
 import type {TabData} from '../model/data-tab.js';
@@ -29,7 +31,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -354,6 +356,11 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
   if (target.kind === 'server' && noteButtonAt(state, line, col, ctx) === target.id) return serverDelete(state, target);
+  // the [close] and [restage] of a terminal act at once; [close] of a running one asks [confirm close?]
+  if (target.kind === 'terminal') {
+    const b = terminalLine(target, true, listWidth, state.noteArmed === target.id).buttons.find((x) => col >= x.from && col < x.to);
+    if (b) return b.act === 'close' ? terminalClose({...next, noteArmed: state.noteArmed}, target) : terminalRestage(next, target);
+  }
   // a port of a local server is a link: one plain click opens it, also on an unselected row
   const port = target.kind === 'server' ? portAt(state, line, col, ctx) : null;
   if (port) return [next, {type: 'openUrl', url: port, web: true}];
@@ -366,7 +373,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
     // [focus], left of [start]: switch to the item's pane
-    if (target.pane && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focusPaneOf(target.pane)];
+    const focus = focusOf(target);
+    if (focus && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focus];
   }
   if (target.kind === 'lane') {
     const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
@@ -384,6 +392,11 @@ function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
+  // a terminal: its [confirm close?]
+  if (target?.kind === 'terminal') {
+    const b = state.noteArmed === target.id ? terminalLine(target, true, listWidth, true).buttons.find((x) => x.act === 'close') : undefined;
+    return b && col >= b.from && col < b.to ? target.id : null;
+  }
   // a server's row has its button only while it asks
   if (target?.kind === 'server') {
     const cols = serverConfirmCols(listWidth);

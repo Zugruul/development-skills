@@ -61,7 +61,8 @@ for r in ui-taste ui-options-designer; do
     check "$r: names OpenCode's name for it" '`ui-options`' "$t"
     check "$r: waits on the hub" "ui-hub.sh wait" "$t"
     check "$r: in the background in Claude Code" "run_in_background" "$t"
-    check "$r: in the foreground in Codex, OpenCode and agy" "Codex, OpenCode and agy" "$t"
+    check "$r: no background command in Codex and OpenCode" 'Codex and OpenCode: no finished background command starts a new turn' "$t"
+    check "$r: a task in agy" 'agy: run it, and let it go on as a task. Its end wakes you.' "$t"
 done
 rr="$(cat "$PLUGIN/roles/ui-researcher.md" 2>/dev/null)"
 check "researcher: read access" "access: read" "$rr"

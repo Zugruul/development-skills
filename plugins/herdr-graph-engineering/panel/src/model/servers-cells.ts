@@ -19,7 +19,7 @@ export const SERVER_LIST_HINT = 'Enter shows the detail · o opens the first lin
 
 const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
 /** `left`, then `right` at the end of the row; the left part must fit before it. */
-const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
+export const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
 
 /** The counts of the header, in this order. */
 const COUNTS: readonly ServerStateName[] = ['up', 'down', 'unknown', 'ended'];

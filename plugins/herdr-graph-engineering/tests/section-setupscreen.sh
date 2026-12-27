@@ -12,7 +12,14 @@ if [ -z "$G_TTY" ] || ! node -e 'process.exit(+process.versions.node.split(".")[
 else
 echo "== the screen: the first half =="
 gx setup open --file "$G_DEF" >/dev/null
-gopen 40 100
+# what the program had when the focus came: the record says that it runs, so no shell reads the keys
+printf '#!/usr/bin/env bash\ncase "$1 $2" in "pane focus" | "tab focus") jq -r .state "%s/run.json" >>"%s/focus-saw" ;; esac\nexec "%s/stub-herdr/herdr" "$@"\n' "$G_DIR" "$G_TMP" "$FIX" >"$G_TMP/bin/herdr"
+chmod +x "$G_TMP/bin/herdr"
+G_TEXT='text for the chat\r' gopen 40 100
+check_eq "the program takes the focus, one time" "pane focus --pane w1:p1 --direction down" "$(grep " focus " "$G_TMP/calls.log")"
+check_eq "it has the pane by then: no shell reads a key" running "$(cat "$G_TMP/focus-saw")"
+check "a text that was typed for the chat until then is no value" "Nothing pasted yet" "$(gtext | tail -30)"
+rm -f "${G_TMP:?}/bin/herdr"
 check "it shows each step" "3 Room" "$(gtext)"
 check "it shows the keys" "Ctrl+U empty the field" "$(gtext)"
 # the choice starts at the field

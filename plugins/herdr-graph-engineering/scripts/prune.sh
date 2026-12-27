@@ -33,6 +33,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/userpane.sh
+. "$HERE/src/userpane.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -116,7 +118,8 @@ while IFS=$'\t' read -r n name node verdict ast tab; do
         { printf 'NOT PRUNED %s %s: %s\n' "$lane" "$name" "$(head -1 <<<"$out")"; continue; }
     # its tab, when the lane owns it and no other agent of the lane is left in it
     te="$(read_json "$file" | jq -r --arg t "$tab" '[(.owned // [])[] | select(.kind == "tab" and .status == "owned" and $t != "" and (.tab // .name // "") == $t) | .n][0] // empty')"
-    if [ -n "$te" ] && ! hx agent list 2>/dev/null | jq -e --arg t "$tab" 'any(.result.agents[]?; (.tab_id // "") == $t)' >/dev/null; then
+    # a side pane beside it still runs (terminal.sh side): its tab stays, and goes with the lane
+    if [ -n "$te" ] && ! side_in_tab "$tab" >/dev/null && ! hx agent list 2>/dev/null | jq -e --arg t "$tab" 'any(.result.agents[]?; (.tab_id // "") == $t)' >/dev/null; then
         if tout="$(hx tab get "$tab" 2>&1)"; then
             hx tab close "$tab" >/dev/null 2>&1 &&
                 bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind tab --entry "$te" --released "tab closed (pruned $name)" >/dev/null

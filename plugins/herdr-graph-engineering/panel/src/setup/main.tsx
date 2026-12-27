@@ -1,9 +1,10 @@
 // Entry of the guided set-up: node dist/setup.mjs MODE. scripts/setup.sh is the only caller.
 //   check                       the definition on standard input: OK, or one line a fault: PLACE TAB SENTENCE (exit 1)
 //   trial COLUMNS ROWS [STEP[:TO]]   the definition on standard input: the text screens of a trial
-//   screen FOLDER CWD SCRIPT [trial]   the interactive screen: FOLDER has definition.json, and gets the values and
+//   screen FOLDER CWD SCRIPT [trial | STEP:STATE:CODE]   the interactive screen: FOLDER has definition.json, and gets the values and
 //                               result.json; CWD: where the checks run; SCRIPT: setup.sh, which opens the addresses
-// Exit codes of screen: 0 it ended (result.json says how), 3 it could not start (why on standard output), 70 a fault.
+//                               STEP:STATE:CODE: how the command of that step ended (terminal.sh)
+// Exit codes of screen: 0 it ended (result.json says how), 20 the command step "run" of result.json is to open now, 3 it could not start (why on standard output), 70 a fault.
 
 import '../platform/install-node.js'; // first
 import {render} from 'ink';
@@ -20,6 +21,8 @@ import {standIns, trial} from './trial.js';
 const [mode, ...args] = process.argv.slice(2);
 /** Keys count only after this long without one: the focus can come here while the user types in the chat. */
 const QUIET_MS = 700;
+/** The exit code that gives this pane to the plain program of a command step. */
+const HAND_OVER = 20;
 
 function definition(text: string): Definition {
   let raw: unknown;
@@ -49,13 +52,14 @@ if (mode === 'check') {
   writeFileSync(1, `${r.lines.join('\n')}\n`);
   process.exitCode = r.ok ? 0 : 1;
 } else if (mode === 'screen') {
-  await run(args[0] ?? '', args[1] ?? '', args[2] ?? '', args[3] === 'trial');
+  await run(args[0] ?? '', args[1] ?? '', args[2] ?? '', args[3] ?? '');
 } else {
   writeFileSync(2, 'setup.mjs: scripts/setup.sh starts this program\n');
   process.exitCode = 2;
 }
 
-async function run(folder: string, cwd: string, script: string, isTrial: boolean): Promise<void> {
+async function run(folder: string, cwd: string, script: string, how: string): Promise<void> {
+  const isTrial = how === 'trial';
   const cannot = (why: string): never => { writeFileSync(1, `${why}\n`); process.exit(3); };
   if (!process.stdin.isTTY || !process.stdout.isTTY) cannot('This screen needs a real terminal.');
   const def = definition(readFileSync(join(folder, 'definition.json'), 'utf8'));
@@ -71,19 +75,23 @@ async function run(folder: string, cwd: string, script: string, isTrial: boolean
   const results = join(folder, 'result.json');
   const names = Object.fromEntries(def.steps.flatMap((s) => (s.field ? [[s.field.id, s.field.env ?? `SETUP_${s.field.id.toUpperCase()}`]] : [])));
   const write = (): void => { if (!isTrial) saveWhole(results, setup.result()); };
-  let leave: () => void = () => {};
-  const ended = new Promise<void>((r) => { leave = r; });
-  const ports: Ports = isTrial ? standIns(def, () => {}, () => leave()) : {
+  let leave: (code: number) => void = () => {};
+  const ended = new Promise<number>((r) => { leave = r; });
+  const ports: Ports = isTrial ? standIns(def, () => {}, () => leave(0)) : {
     save: (s) => { const no = saveWhole(valuesFile, s); if (!no) queueMicrotask(write); return no; },
     check: (c, values) => runCheck(c, values, {cwd, names}),
     open: (url) => openUrl(script, def.id, url),
     copy: (text) => copyText(text),
     envFault,
     envAdd: (path, pairs) => envAdd(path, def.title, pairs, new Date()),
-    end: () => leave(),
+    hand: () => { leave(HAND_OVER); return null; },
+    end: () => leave(0),
     valuesFile,
   };
   const setup = new Setup(isTrial ? {...def, note: 'TRIAL: nothing opens and nothing is saved'} : def, ports, 'saved' in read ? read.saved : undefined);
+
+  const e = /^(\d{1,2}):([a-z]+):(\d{1,3})?$/.exec(how);
+  if (e) setup.ran({step: Number(e[1]), state: e[2] ?? '', code: e[3] ? Number(e[3]) : null});
 
   const out = process.stdout;
   let open = false;
@@ -132,10 +140,10 @@ async function run(folder: string, cwd: string, script: string, isTrial: boolean
     reader.feed(chunk, performance.now());
     if (reader.waits) wait = setTimeout(() => reader.flush(), PART_MS);
   });
-  await ended;
+  const code = await ended;
   app.unmount();
   write();
-  close(0);
+  close(code);
 }
 
 /** The lock holds the number of its program; one whose program is gone is taken over. */

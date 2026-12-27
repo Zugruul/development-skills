@@ -2,6 +2,8 @@
 
 <!-- Read by the orchestrator when the orchestrate skill points here, or on an ask-user or ask-need event. Paths are written ../../scripts/ as in the skills. -->
 
+The item of a prepared terminal is never such an event: open no dialog for it ([prepared-terminals](prepared-terminals.md)).
+
 `auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It acts only while AFK is off. With AFK on, the AFK rules decide (the `settings` skill, `afk`): first resolve the item yourself when it is simple and non-destructive (that skill's tier 1 tables), and record it; only what you cannot resolve waits under NEEDS YOU, with a Herdr notification, and no dialog. A click in the graph panel (`[start]` or an answer) is the one exception: the user is there for that item, so it gets one dialog with previews, as below, and AFK stays on. With auto-ask off, nothing here applies: an unasked question only waits under NEEDS YOU, as before.
 
 ## The events

@@ -10,7 +10,7 @@ import {ID, ROOM, SECRET, definition} from './setup-fixture.js';
 const tick = (): Promise<void> => new Promise((r) => { setTimeout(r, 60); });
 
 test('a check that answers at once is drawn (its state goes on and off in one turn)', async () => {
-  const s = new Setup(definition(), {save: () => '', check: () => ({ok: false, say: 'Answer at once.'}), open: async () => '', copy: async () => true, envFault: () => '', envAdd: () => ({ok: true, say: ''}), end: () => {}, valuesFile: ''});
+  const s = new Setup(definition(), {save: () => '', check: () => ({ok: false, say: 'Answer at once.'}), hand: () => null, open: async () => '', copy: async () => true, envFault: () => '', envAdd: () => ({ok: true, say: ''}), end: () => {}, valuesFile: ''});
   const app = render(<App setup={s} size={{columns: 100, rows: 40}} />);
   await tick();
   s.feed({type: 'paste', text: ID, more: false}); s.feed({type: 'key', key: 'enter'}); s.feed({type: 'key', key: 'right'});

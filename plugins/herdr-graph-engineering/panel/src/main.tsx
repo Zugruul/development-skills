@@ -138,6 +138,7 @@ const source: ViewSource = mock
       uiStatePath: uiStatePath(),
       serversPath: join(state, 'servers.json'),
       serversStatePath: join(state, 'servers-state.json'),
+      terminalsPath: join(state, 'terminals.json'),
       sessionToJson: (text) => yamlToJson(text),
       pollMs: Number(flag('--poll-ms') ?? FILE_SOURCE_DEFAULTS.pollMs),
       debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,
