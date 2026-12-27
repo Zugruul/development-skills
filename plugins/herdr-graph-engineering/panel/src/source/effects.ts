@@ -12,7 +12,7 @@ import {focusTarget} from '../model/targets.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
-import {serverName, webUrl} from '../model/servers.js';
+import {copyable, serverName, webUrl} from '../model/servers.js';
 import type {FoldSection} from '../model/row-model.js';
 import type {Lane, Server} from '../model/types.js';
 import type {AnswerRef} from '../model/requests.js';
@@ -563,8 +563,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return code === 0 ? ok(`"${effect.title}" waits for you again`) : bad(`could not stage "${effect.title}" again (exit ${code})${tail(cleanText(out))}`);
         }
         case 'copyText': {
-          const text = webUrl(effect.text);
-          if (text === null) return bad('not copied: not a web link');
+          const text = copyable(effect.text);
+          if (text === null) return bad('not copied: not a web link and not host:port');
           if (await toClipboard(text, opt.clipboards ?? CLIPBOARDS, env)) return ok(`copied ${effect.what}: ${text}`);
           // OSC 52 asks the terminal; it gives no answer, so the link shows too
           (opt.terminal ?? ((s: string) => { process.stdout.write(s); }))(`\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07`);

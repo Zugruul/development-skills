@@ -17,7 +17,8 @@ check "a server that the chat starts is registered in the same step" "In the sam
 check "with servers.sh add" 'run `servers.sh add --type local' "$(cat "$C_RULES" 2>&1)"
 check "also when a command starts it inside" "a command that starts a server inside it" "$(cat "$C_RULES" 2>&1)"
 check "removed when the program ends" 'When the program ends, run `servers.sh del`' "$(cat "$C_RULES" 2>&1)"
-check "a server that is not a web page too" 'not a web page: no `--link`, its port and protocol in the id' "$(cat "$C_RULES" 2>&1)"
+check "a server that is not a web page too" 'not a web page: `--port 7777/udp` in place of `--link`' "$(cat "$C_RULES" 2>&1)"
+check "one command does both" '`servers.sh run --id <name> --port 7777/udp -- <command>` does both' "$(cat "$C_RULES" 2>&1)"
 check_rc "short: at most 1500 characters" 0 "$([ "$(wc -c <"$C_RULES")" -le 1500 ] && echo 0 || echo 1)"
 check "the orchestrate skill names the file" "references/chat-rules.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 

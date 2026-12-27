@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.161.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): the SERVERS section of the panel opens and closes as NEEDS YOU does (#1129) (`5e155f4e`)
+
 ### v0.160.1 — 2026-12-26
 
 - fix(herdr-graph-engineering): the orchestrator registers each server that it starts (#1128) (`471bbbf1`)

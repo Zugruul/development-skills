@@ -701,6 +701,18 @@
             "properties": {"label": {"type": "string"}, "url": {"type": "string"}, "check": {"description": "This link gives the state; at most one link has it.", "const": true}}
           }
         },
+        "ports": {
+          "description": "The ports of a server that is not a web page; a front end never opens one. Absent on an entry with none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "host", "port", "proto"],
+            "properties": {"label": {"type": "string"}, "host": {"type": "string"}, "port": {"type": "integer"}, "proto": {"enum": ["udp", "tcp"]}, "check": {"description": "This port gives the state; at most one link or port has it.", "const": true}}
+          }
+        },
+        "pid": {"description": "The process of the server, when the registration named it: the entry ends when it is gone. Only servers.sh reads it.", "type": "integer"},
+        "pid_ident": {"description": "What tells that process from a later one with the same pid.", "type": "string"},
+        "started": {"description": "When it was started again, or got its process (RFC 3339, UTC): only a check result with the same or a later started counts.", "type": "string"},
         "items": {
           "type": "array",
           "items": {
@@ -728,11 +740,12 @@
             "type": "object",
             "required": ["how", "url", "state", "why", "at"],
             "properties": {
-              "how": {"enum": ["port", "http"]},
+              "how": {"description": "port: a connection to the port of a link; http: a GET; socket: the listening sockets of this computer were read, url is udp://HOST:PORT or tcp://HOST:PORT and is no address to open.", "enum": ["port", "http", "socket"]},
               "url": {"type": "string"},
               "state": {"enum": ["up", "down", "unknown"]},
               "why": {"type": "string"},
               "at": {"type": "string"},
+              "started": {"description": "The started of the server that this result is for; absent when it has none.", "type": "string"},
               "denied": {"description": "The host waits for servers.sh allow.", "type": "boolean"}
             }
           }

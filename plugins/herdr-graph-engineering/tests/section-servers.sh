@@ -234,12 +234,13 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-o
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
 for r in implementer fast-implementer hotfix-implementer atomic-implementer; do
-    check "role $r: a server that is not a web page is registered too" "not a web page: no \`--link\`, its port and protocol in the id" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: run registers a server and ends its entry" "servers.sh run" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: a server that is not a web page is registered too" "not a web page: \`--port 7777/udp\` in place of \`--link\`" "$(cat "$PLUGIN/roles/$r.md")"
 done
 check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrate skill: the chat registers the servers that it starts" "register your servers" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
-check "the servers skill: a server that is not a web page is registered too" "not a web page: no \`--link\`, its port and protocol in the id" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
+check "the servers skill: a server that is not a web page is registered too" "not a web page: \`--port 7777/udp\` in place of \`--link\`" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
 # shellcheck disable=SC2016  # the backticks are Markdown
 for f in skills/servers/SKILL.md README.md; do
     for t in local production preview staging development ephemeral; do check "$f: an example of the type $t" "\`$t\` | \`http" "$(grep -E '^\| `[a-z]+` \|' "$PLUGIN/$f" | sed 's/ | [^|]* | `http/ | `http/')"; done

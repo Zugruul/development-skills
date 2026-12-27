@@ -4,7 +4,7 @@
 import {fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {foldSign, type Row} from './row-model.js';
-import {itemMark, serverName, serverPorts, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
+import {hostPort, itemMark, serverName, serverPorts, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
 import type {Server} from './types.js';
 
 export type ServerRow = Extract<Row, {kind: 'server'}>;
@@ -41,11 +41,11 @@ const countText = (row: {readonly done: number; readonly total: number}): string
 /** The columns of the [confirm deletion?] of a row that waits for it: at the right end. */
 export const serverConfirmCols = (w: number): {readonly from: number; readonly to: number} => ({from: Math.max(0, w - SERVER_CONFIRM.length), to: w});
 
-/** "  :4300 :4301 +2" in at most `room` columns, each port a link; nothing when not one port fits. */
+/** "  :4300 :4000 udp +2" in at most `room` columns, each port of a link a link, the others plain text; nothing when not one port fits. */
 function portSegs(s: Server, room: number): Line {
   const ports = serverPorts(s);
   for (let n = ports.length; n > 0; n--) {
-    const line: Line = [...ports.slice(0, n).flatMap((p, i): Seg[] => [seg(i ? ' ' : '  '), {...seg(`:${p.port}`, 'blue'), open: p.url}]),
+    const line: Line = [...ports.slice(0, n).flatMap((p, i): Seg[] => [seg(i ? ' ' : '  '), p.url === undefined ? seg(`:${p.port} ${p.proto}`, 'grey') : {...seg(`:${p.port}`, 'blue'), open: p.url}]),
       ...(n < ports.length ? [seg(` +${ports.length - n}`, 'grey')] : [])];
     if (width(line) <= room) return line;
   }
@@ -96,6 +96,7 @@ const COPY = '[copy]';
 /** The detail of one server. */
 export function serverDetail(o: ServerDrawOptions): ServerDrawn {
   const {server: s, state, width: w} = o;
+  const ports = s.ports ?? [];
   const lines: Line[] = [];
   const first: number[] = [];
   const last: number[] = [];
@@ -104,10 +105,10 @@ export function serverDetail(o: ServerDrawOptions): ServerDrawn {
   const right: Line = [seg(word, STATE_COLOR[state.state]), ...(count ? [seg(` ${count}`, 'grey')] : [])];
   lines.push(ends([seg(fit(serverName(s), Math.max(1, w - width(right) - 1)), 'fg', true)], right, w));
   lines.push(...fitSegs([seg([serverProject(s), s.lane ? `lane ${s.lane}` : 'no lane', s.version ? `version ${serverVersion(s)}` : 'no version'].filter(Boolean).join(' · '), 'grey')], w));
-  if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length ? [seg(' · r checks again', 'dim')] : [])], w));
-  lines.push([], [seg('LINKS', 'cyan', true)]);
-  if (!s.links.length) lines.push([seg('  no link', 'dim')]);
-  const labels = Math.min(Math.max(0, ...s.links.map((l) => l.label.length)), Math.max(4, Math.floor(w / 4)));
+  if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length + ports.length ? [seg(' · r checks again', 'dim')] : [])], w));
+  if (s.links.length || !ports.length) lines.push([], [seg('LINKS', 'cyan', true)]);
+  if (!s.links.length && !ports.length) lines.push([seg('  no link', 'dim')]);
+  const labels = Math.min(Math.max(0, ...[...s.links, ...ports].map((l) => l.label.length)), Math.max(4, Math.floor(w / 4)));
   s.links.forEach((l, at) => {
     const on = at === o.cursor;
     const lead = `${on ? '›' : ' '}${fit(l.label, labels).padEnd(labels)} `;
@@ -118,11 +119,24 @@ export function serverDetail(o: ServerDrawOptions): ServerDrawn {
     lines.push(mark([{...seg(lead, on ? 'fg' : 'grey'), server: {act: 'select', at}}, {...seg(url, 'blue'), open: l.url, server: {act: 'open', at}}, seg(' '.repeat(room - url.length + 1)),
       {...seg(OPEN, 'blue'), server: {act: 'open', at}}, seg(' '), {...seg(COPY, 'blue'), server: {act: 'copy', at}}], on));
   });
+  if (ports.length) lines.push([], [seg('PORTS', 'cyan', true)]);
+  ports.forEach((p, n) => {
+    const at = s.links.length + n;
+    const on = at === o.cursor;
+    const select = {act: 'select', at} as const;
+    const lead = `${on ? '›' : ' '}${fit(p.label, labels).padEnd(labels)} `;
+    const room = Math.max(1, w - lead.length - COPY.length - 1);
+    const text = fit(`${hostPort(p)} ${p.proto}`, room);
+    first.push(lines.length);
+    last.push(lines.length);
+    // no [open]: it is no web page
+    lines.push(mark([{...seg(lead, on ? 'fg' : 'grey'), server: select}, {...seg(text, 'fg'), server: select}, seg(' '.repeat(room - text.length + 1)), {...seg(COPY, 'blue'), server: {act: 'copy', at}}], on));
+  });
   const done = o.total ? `${o.done} of ${o.total} done` : '';
   lines.push([], ends([seg('TO TEST', 'cyan', true)], [seg(done, 'grey')], w));
   if (!s.items.length) lines.push([seg('  nothing to test yet', 'dim')]);
   s.items.forEach((i, n) => {
-    const at = s.links.length + n;
+    const at = s.links.length + ports.length + n;
     const on = at === o.cursor;
     const m = itemMark(s, i);
     const select = {act: 'select', at} as const;

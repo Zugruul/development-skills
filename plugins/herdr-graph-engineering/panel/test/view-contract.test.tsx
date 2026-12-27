@@ -90,6 +90,7 @@ const NOT_MAPPED: Record<string, string> = {
   OrchestratorNeed: 'from the session files, not from a view file',
   UserNote: 'from the session files, not from a view file',
   ServerLink: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
+  ServerPortEntry: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
   ServerItem: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
   Server: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
   ServerResult: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
