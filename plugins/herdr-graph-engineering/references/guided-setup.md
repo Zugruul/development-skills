@@ -94,7 +94,7 @@ A small program of yours that asks the site.
 
 Give `env_file` only when the user wants the values in a file of the project. Each field then needs an `env`.
 
-- At the end the screen shows the whole path and the names, and asks one time. The default is no. Only the user answers.
+- At the end the screen shows the whole path and the names, and asks one time. The default is no. Only the user answers. After a no, a new start asks again.
 - It adds the values at the end of the file, below a line with the title and the date. It never reads the file and never changes a line that is there.
 - In a repository, Git must ignore the file. `check` refuses a file that Git tracks or does not ignore.
 - You get only the path and the names of the variables. Do not read the file.

@@ -118,7 +118,7 @@ function stepRows(s: Setup, cols: number): Row[] {
     return [
       {line: [{t: 'The set-up is done.', bold: true, color: 'green'}]}, GAP,
       ...paragraph('The values are in this file. Only you can read it:', cols), ...paragraph(`  ${s.valuesFile}`, cols, {bold: true}),
-      ...(env?.answer === 'yes' ? [GAP, ...paragraph('They are also at the end of this file, so that you can open it and see them:', cols), ...paragraph(`  ${env.path}`, cols, {bold: true}), ...(env.say ? paragraph(env.say, cols, {color: 'yellow'}) : [])] : []),
+      ...(env?.answer === 'yes' ? [GAP, ...paragraph('They are also at the end of this file, so that you can open it and see them:', cols), ...paragraph(`  ${env.path}`, cols, {bold: true}), ...(env.say ? paragraph(env.say, cols, {color: 'yellow'}) : [])] : []), ...status,
       GAP, ...paragraph('The chat goes on from here. It gets the state of each step, and no value.', cols), GAP,
       ...items.map((it) => button(it, focus, cols)),
     ];

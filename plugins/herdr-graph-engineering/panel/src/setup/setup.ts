@@ -112,7 +112,11 @@ export class Setup {
   savedSize(i: number): number { return count(this.saved.values[this.def.steps[i]?.field?.id ?? ''] ?? ''); }
   answerOf(id: string): string { const a = this.saved.answers[id]; return a ? ANSWERS[a] : ''; }
   open(): number[] { return this.def.steps.flatMap((_, i) => (this.stateOf(i) === 'done' ? [] : [i])); }
-  get envDone(): Saved['env'] { return this.saved.env; }
+  /** The answer about the env file; one about another file, or about other names, does not count. */
+  get envDone(): Saved['env'] {
+    const e = this.saved.env;
+    return e && e.path === this.def.env_file && (e.answer === 'no' || e.names.join() === this.envNames().join()) ? e : undefined;
+  }
   get valuesFile(): string { return this.ports.valuesFile; }
   envNames(): string[] { return this.def.steps.flatMap((s) => (s.field?.env ? [s.field.env] : [])); }
 
@@ -159,7 +163,7 @@ export class Setup {
 
   /** What the orchestrator reads: states and sentences, never a value. */
   result(): Result {
-    const env = this.saved.env;
+    const env = this.envDone;
     // the place to go on: the step on the screen, or the first open one when that step is done
     const at = this.step && this.stateOf(this.at) !== 'done' ? this.at : this.open()[0] ?? this.def.steps.length;
     return {
@@ -229,7 +233,8 @@ export class Setup {
       const q = id.slice(4);
       const now = this.saved.answers[q];
       const answer = now ? NEXT[now] : 'yes';
-      this.store({...this.saved, answers: {...this.saved.answers, [q]: answer}});
+      const no = this.store({...this.saved, answers: {...this.saved.answers, [q]: answer}});
+      this.note = no ? {text: `The answer could not be saved: ${no}`, tone: 'bad'} : NOTHING;
       this.focusId = id;
       return;
     }
@@ -242,7 +247,8 @@ export class Setup {
       this.focusId = null;
       this.note = NOTHING;
       const path = this.def.env_file;
-      if (path && !this.saved.env) { this.page = 'env'; this.envFault = this.ports.envFault(path); } else this.page = 'end';
+      // after a no, a new start asks again
+      if (path && this.envDone?.answer !== 'yes') { this.page = 'env'; this.envFault = this.ports.envFault(path); } else this.page = 'end';
       return;
     }
     if (s) this.submit(s);
@@ -312,7 +318,13 @@ export class Setup {
       if (!got.ok) { this.envFault = got.say; this.focusId = null; return; }
       say = got.say;
     }
-    this.store({...this.saved, env: {answer, path, names: answer === 'yes' ? this.envNames() : [], say}});
+    const env = {answer, path, names: answer === 'yes' ? this.envNames() : [], say};
+    const no = this.store({...this.saved, env});
+    if (no) {
+      // the values are in the file all the same: this start still says so
+      this.saved = {...this.saved, env};
+      this.note = {text: `Your answer could not be saved: ${no}.${answer === 'yes' ? ' The values are in the file. A new start asks again: then say no.' : ''}`, tone: 'bad'};
+    }
     this.page = 'end';
     this.focusId = null;
   }
