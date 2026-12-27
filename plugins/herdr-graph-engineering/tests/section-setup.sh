@@ -188,7 +188,7 @@ before="$(grep -c 'pane split' "$G_TMP/calls.log")"
 out="$(gx setup open --file "$G_DEF")"
 check "AFK: held" "HELD example-chat: AFK is on" "$out"
 check_eq "AFK: no pane" "$before" "$(grep -c 'pane split' "$G_TMP/calls.log")"
-check "AFK: an item under NEEDS YOU" "Your turn: Example Chat set-up" "$(gx session show --session graph --json | jq -c .needs)"
+check "AFK: a digest line, no item" "Your turn: Example Chat set-up 0" "$(gx decide list --session graph --json | jq -r "[.[] | select(.class == \"needs-person\")][-1].what") $(gx session show --session graph --json | jq ".needs // [] | length")"
 gx session afk off >/dev/null
 gx setup open --file "$G_DEF" >/dev/null
 check_eq "AFK: the item goes when it opens" 0 "$(gx session show --session graph --json | jq '.needs // [] | length')"

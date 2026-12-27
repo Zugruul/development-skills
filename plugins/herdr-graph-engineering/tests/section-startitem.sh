@@ -102,7 +102,7 @@ si_quiet lane ask --person access --repo "$SI_A" --lane mix --kind advice --text
     yq -i '.questions = [{"id": 1, "kind": "advice", "text": "Advice", "answer": null}]' "$SI_DA/mix.yaml"
 si lane ask --person access --repo "$SI_A" --lane mix --kind human --text "A real question?" >/dev/null
 si engine tick --repo "$SI_A" --lane mix --no-gh >/dev/null 2>&1
-check "a quiet and a real question: only the real one waits" "[false,true]" "$(siv "$SI_A" mix '[.questions[].waits]')"
+check "a note and a real question: the note is withdrawn, the real one waits" "[true]" "$(siv "$SI_A" mix '[.questions[].waits]')"
 check "and the lane is in NEEDS YOU" '"needs"' "$(siv "$SI_A" mix .section)"
 si lane new --repo "$SI_A" --lane mixb --pattern solo --idea x --gate true --branch feat/mixb >/dev/null
 yq -i '.questions = [{"id": 1, "kind": "advice", "text": "Advice", "answer": null}]' "$SI_DA/mixb.yaml"
