@@ -646,8 +646,8 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
     for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
       const r = ctx.rows[i];
       if (r?.kind === 'servershead') return sectionFold(state, 'servers', open, ctx);
-      // a note is in no group that folds: never the one above NOTES
-      if (r?.kind === 'noteshead') break;
+      // a note and a terminal are in no group that folds: never the one above them
+      if (r?.kind === 'noteshead' || r?.kind === 'terminalshead') break;
       if (r?.kind === 'header') target = r.section;
     }
   }

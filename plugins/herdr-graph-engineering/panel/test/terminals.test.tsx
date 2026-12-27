@@ -120,7 +120,7 @@ test('the section comes before SERVERS, the filter finds a title or a lane, and 
 
 test('- and + on a terminal fold nothing: not the lanes above, not SERVERS below; SERVERS folds alone', () => {
   const snap = {...snapOf([DONE]), lanes: FIXTURE.lanes, servers: {servers: [], results: []}};
-  const p = panel(snap);
+  const p = panel(snap, 60, 200);
   p.pick(6);
   assert.equal(p.key('-'), null);
   assert.equal(p.key('+'), null);
