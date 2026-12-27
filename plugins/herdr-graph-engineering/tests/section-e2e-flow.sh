@@ -14,8 +14,8 @@ echo "== e2e flow: preview =="
 e2e_lane f-pv preview >/dev/null
 check "preview: the plan starts first" "STARTED f-pv plan" "$(e2e_tick f-pv)"
 t="$(e2e_drive f-pv)"
-check "preview: the approval is asked of the user" "DO f-pv ask approve: Approve the plan and the HTML preview?" "$t"
-check "preview: the implementation starts only after the user's yes" "the user says yes to approve"$'\n'"step 4: impl ends pass" "$(grep -A1 'says yes' <<<"$t")"
+check "preview: the approval is a decision" "DO f-pv decide approve: Approve the plan and the HTML preview?" "$t"
+check "preview: the implementation starts only after the yes" "the user says yes to approve"$'\n'"step 4: impl ends pass" "$(grep -A1 'says yes' <<<"$t")"
 e2e_happy f-pv "$t" squash
 
 echo "== e2e flow: pair with a url: the browser node runs after the review =="
