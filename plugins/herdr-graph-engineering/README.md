@@ -72,7 +72,7 @@ Data rules (PHI, PII, BAA): an agent node of a marked lane starts only on an all
 
 The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.
 
-Chat rules: the orchestrator's chat answers you first and does not wait in the foreground ([`references/chat-rules.md`](references/chat-rules.md)). A hook stops a shell command of that chat that waits 5 s or more, for example `sleep 45` or `gh run watch`. It never touches lane agents or other sessions.
+Chat rules: the orchestrator's chat answers you first, does not wait in the foreground, and registers each server that it starts for you ([`references/chat-rules.md`](references/chat-rules.md)). A hook stops a shell command of that chat that waits 5 s or more, for example `sleep 45` or `gh run watch`. It never touches lane agents or other sessions.
 
 - Claude Code: a `PreToolUse` hook. A session that runs gets the rules with its next message. A session from before this feature also needs `/reload-plugins` for the hook.
 - Codex: the same hook, after you trust the hooks. Start a new chat after the update.
