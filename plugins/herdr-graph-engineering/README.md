@@ -195,10 +195,11 @@ Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.
 
 ## Prepared terminals
 
-Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES before a change that cannot be undone. An agent cannot do them. For such a step, and **only when it is strictly necessary**, the orchestrator opens a pane directly below the chat. You read it, start it, and type there.
+Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES before a change that cannot be undone. An agent cannot do them. For such a step, and **only when it is strictly necessary**, the orchestrator opens a pane directly below the chat. You read it, start it, and type there. For several steps, or a value of another site, it opens a [guided set-up](#guided-set-up). Which one: the table [Which screen](references/orchestrator-needs.md#which-screen).
 
 - **The pane says all that you need**: why, what will happen, on which computer, in which folder, what you type, and the full command.
 - **Nothing runs before you start it.** Enter starts a normal step. A step that cannot be undone starts only when you type its exact word, for example YES. `q` declines, and the orchestrator does not ask for that step again. A pasted text starts nothing. A file that changed is shown again.
+- **It takes the focus only when it runs.** Text that you type for the chat until then does not reach a shell.
 - **One at a time.** A second step waits until the first is finished. In a small window the pane is a tab.
 - **When you are away (AFK), nothing opens.** The step waits under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
 - **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself. After a failure it stays open for you to read.
@@ -253,6 +254,7 @@ Some work only you can do: make an application on another site, copy an ID and a
 - `↑` `↓` choose, `Enter` does it, `←` `→` go to another step at any time. You can do a step again.
 - It opens an address in your browser and copies a text to your clipboard.
 - You paste a value on any line. A secret never shows: the screen says how many characters came in.
+- A step can be a command, for example with `sudo`. The screen opens it in the same place as a [prepared terminal](#prepared-terminals): you read it, and only you start it. Then the set-up comes back, checks the result and goes on.
 - A check asks the site if the value is good. When another step is wrong, it takes you there.
 - `Ctrl+C` stops. All that you gave is saved, and the next start goes on from there.
 - At the end it can add the values to an env file of your project that Git ignores. It asks first.

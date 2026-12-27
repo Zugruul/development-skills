@@ -101,9 +101,9 @@ Each guided set-up ([guided-setup.md](../references/guided-setup.md)) has the fo
 | File | Holds | Writer |
 | --- | --- | --- |
 | `definition.json` | The definition that is open | `setup.sh` |
-| `run.json` | The session, the lane, the pane, the state and the round | `setup.sh` |
-| `values.json` | The values that you gave (mode 600), and the state of each step. No agent reads it | The screen |
-| `result.json` | The state of each step and the sentences, never a value | The screen |
+| `run.json` | The session, the lane, the pane, the state and the round. `how`: the end of a command that the screen did not show yet | `setup.sh` |
+| `values.json` | The values that you gave (mode 600), the state of each step, and which command steps ended well. No agent reads it | The screen |
+| `result.json` | The state of each step and the sentences, never a value. `run`: the command step that is open | The screen |
 
 To forget the values of a set-up, delete its folder.
 

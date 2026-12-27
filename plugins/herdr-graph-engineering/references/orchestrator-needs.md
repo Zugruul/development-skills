@@ -12,7 +12,23 @@ Say it TL;DR first: one line with what to do and why; the long reason goes in `-
 
 It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (one line) that say what to do; the `--text` stays below it as the detail (TL;DR first). Give one `--prompt` for each text the user has to enter, in order, exactly as your client takes it (one line each, never starting with `-`). Enter (or a second click) on a prompt line clears your input box and puts that text there; the user presses Enter. It works only while this session's `pane` is recorded (`session.sh set --key pane`) and you are idle or done. A lane's question stays on its lane (`lane.sh ask`), not here.
 
-**A step that only the user can do in a terminal** (a password, a secret, a sign-in, their own YES before a change that cannot be undone): never write "run this command". Make a prepared terminal, which opens below your chat: [prepared-terminals](prepared-terminals.md). It writes and removes its own entry here. Never for what you or an agent may do, and never for an action that a check or the user refused.
+**A step that only the user can do** (a password, a secret, a sign-in, their own YES before a change that cannot be undone): never write "run this command", and never let the user paste a secret in the chat. One of two screens opens below your chat. This table is the only place that says which one:
+
+### Which screen
+
+| What the user does | Screen |
+| --- | --- |
+| One command: `sudo`, here or on another computer | **The plain pane**: [prepared-terminals](prepared-terminals.md) |
+| One command that changes live data: the user reads the whole script and types YES | The plain pane, with `--confirm YES` |
+| A token, a secret or a key that must go into a file, also only one | **The guided set-up**: [guided-setup](guided-setup.md) |
+| Work on the pages of another site, or a sign-in in the browser, that a check can prove | The guided set-up |
+| Two or more steps that belong together, or steps that the user can want to do again | The guided set-up |
+| Such steps, and one of them is a command | The guided set-up, with a `command` step. The plain pane shows that step, and then the set-up goes on |
+| One click or one decision, with no value and no check | No screen: an entry here, or a question |
+
+With no Node 20, a guided set-up does not open (exit code 4): [the plain way](guided-setup.md#the-plain-way). Both screens write and remove their own entry here. Only one is open at a time. Never use one for what you or an agent may do, and never for an action that a check or the user refused.
+
+### The entry
 
 When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
@@ -35,5 +51,3 @@ bash "../../scripts/session.sh" add --list needs --title "Sign in to the client"
 The panel shows `[focus]` left of `[start]` on the item; `f` or a click switches Herdr to that pane (its workspace and tab). A gone pane says so and does nothing else. A lane question or live ask of an agent that is blocked on a prompt gets that agent's pane by itself. `[focus]` only focuses: never approve the prompt or type into that pane yourself.
 
 **After a live ask or follow-up to a lane**, `brief.sh send` prints `NOTE: needs #ID "<title>" now waits for this lane` for each item linked to that lane. Check those items: if the new work makes one wrong (the merge must wait for the follow-up), remove it (`session.sh del --list needs --id <n>`) and add it again when the lane is ready.
-
-**Several steps, or several values.** For work on the pages of another site, or for more than one token, ID or secret, open a guided set-up: a screen below the chat with all steps, a field for each value and a check ([guided-setup.md](guided-setup.md)). The user never pastes a secret in the chat.

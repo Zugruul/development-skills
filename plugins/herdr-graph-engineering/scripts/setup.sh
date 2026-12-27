@@ -100,7 +100,7 @@ read_def() {
     at="$(cd "$(dirname "$1")" && pwd)"
     for c in $(command_steps); do
         step_args "$c" "$at"
-        out="$(cd "$at" && bash "$HERE/terminal.sh" add --check "${ARGS[@]}" </dev/null 2>&1)" || {
+        out="$(cd "$at" && bash "$HERE/terminal.sh" add --check ${ARGS[@]+"${ARGS[@]}"} </dev/null 2>&1)" || {
             line="$(yq -p yaml ".steps[$c].command | line" "$1" 2>/dev/null)"
             case "$line" in '' | 0 | *[!0-9]*) line="" ;; esac
             die "NOT GOOD: $1"$'\n'"  ${line:+line $line: }step $((c + 1)) ($(jq -r --argjson k "$c" '.steps[$k].name' <<<"$DEF")), command: $out"
@@ -232,7 +232,7 @@ cmd_open() { # file repo lane
     rm -f "${D:?}/$id/result.json"
     for k in $(command_steps); do
         step_args "$k" "$folder"
-        out="$(cd "$folder" && bash "$HERE/terminal.sh" add --setup "$id" --step $((k + 1)) --repo "$2" --lane "$3" "${ARGS[@]}" </dev/null 2>&1)" || {
+        out="$(cd "$folder" && bash "$HERE/terminal.sh" add --setup "$id" --step $((k + 1)) --repo "$2" --lane "$3" ${ARGS[@]+"${ARGS[@]}"} </dev/null 2>&1)" || {
             record "$id" '. + {state: "stopped", ended_at: ($now | todateiso8601)}'
             die "NOT OPENED: step $((k + 1)), command: $out" 6
         }
