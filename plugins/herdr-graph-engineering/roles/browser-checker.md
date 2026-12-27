@@ -64,8 +64,9 @@ The limits, which the report states:
 Write the report as Markdown to `{output_path}`: the verdict first (pass or fail), then for each assertion what was expected, what was seen and how (the Playwright step, the recorded request, the computed value), then the fixture data and where its shape came from, the stubbed responses and the check that keeps them equal to the real endpoint, the paths of any screenshots and videos, the three video settings as given, what was uploaded and posted (each URL) or why not, and what this check cannot cover. For a fail, say exactly what the implementer must change, with the file and line when you know it.
 
 ## Ask
-When you need a decision (which page or state to check, a tool that is not installed, a fixture shape you cannot find), stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+A tool that is not installed is an ask too: `NEED ACCESS:`.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

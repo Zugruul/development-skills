@@ -27,11 +27,11 @@ Write the report as Markdown to `{output_path}`, in the order of `{scripts}/../r
 
 Then render its HTML view: `bash {scripts}/plan-view.sh render-file --file {output_path}`. Never write that HTML by hand. The orchestrator opens it for the user.
 
-End the report with a `## Action items` section that the engine reads, in the format of the investigator role: one item per line, `- [<who>] <kind> | <title> | <why> | <target lane or ->`. `[user]` for a step only the user can do or decide. No action: the one line `- none`. When the lane is DONE, the engine adds the user items to NEEDS YOU as one entry for this lane, and queues all `[agent]` items as one lane. A split goes under `## Split suggestion` (the investigator role's format): only the user decides.
+End the report with a `## Action items` section that the engine reads, in the format of the investigator role: one item per line, `- [<who>] <kind> | <title> | <why> | <target lane or ->`. `[user:<reason>]` only for a step that needs a person (`access`, `money`, `secret`, `final`, `limit`). No action: the one line `- none`. When the lane is DONE, the engine queues all other items as one lane. A split goes under `## Split suggestion` (the investigator role's format).
 
 ## Ask
-When you need access you do not have, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED DECISION:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
