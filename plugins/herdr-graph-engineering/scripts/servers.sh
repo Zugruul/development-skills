@@ -18,9 +18,21 @@
 #
 # Usage:
 #   servers.sh add --type T --id I [--repo DIR] [--worktree DIR] [--project P] [--lane L] [--version V]
-#                  [--until TIME] [--link [LABEL=]URL]... [--check LABEL]
+#                  [--until TIME] [--link [LABEL=]URL]... [--port [LABEL=][HOST:]PORT/udp|tcp]... [--check LABEL] [--pid PID]
 #       adds the server, or changes only the given fields of a known one. The same command again changes
 #       nothing. A link with no label is "app". TIME: 2026-01-31T18:00:00Z, +90m, +8h or +2d
+#       --port: a server that is not a web page, such as a game server or a database: --port 4000/udp. No label
+#       is "port", no HOST is 127.0.0.1. It shows as ":4000 udp", and nothing opens it in a browser
+#       --pid: the process of the server. When it is gone, the entry ends. With no --lane, a local server gets
+#       the open lane whose branch the current worktree has
+#   servers.sh run --id I [--type T] [the options of add] -- COMMAND [ARGUMENT]...
+#       the one call for a program that starts a server: it registers the server (type local), then becomes
+#       COMMAND (exec: same process, terminal, signals and exit code). When COMMAND ends, in each way, its entry
+#       ends within about 2 s. Its own lines go to standard error. A list that cannot be written gives NOT
+#       REGISTERED, and COMMAND starts all the same; wrong options (exit 2) start nothing
+#   servers.sh end [--type T] --id I [--repo DIR]     the server ended (type local): the entry shows "ended" and
+#                                leaves the list a day later. The next add or run of it starts it again
+#   servers.sh port del --type T --id I --label L
 #   servers.sh link add --type T --id I [--label L] --url URL [--check]    --check: this link gives the state
 #   servers.sh link del --type T --id I --label L
 #   servers.sh item add --type T --id I --text TEXT [--cannot REASON]      what a person tests there; REASON:
@@ -29,9 +41,9 @@
 #   servers.sh item del|tick|untick --type T --id I --item N [--version V] V: refused when the server has another
 #   servers.sh del --type T --id I
 #   servers.sh list [--json]     a local server shows its ports (:4300), each one time: those of its links on this
-#                                computer or on a private address
+#                                computer or on a private address, then its other ports (:4000 udp)
 #   servers.sh apply < FILE      many servers: {"servers": [{type, id, project, repo, worktree, lane, version,
-#                                until, links: [{label, url, check}], items: [{text, cannot}]}]}. All or none.
+#                                until, links: [{label, url, check}], ports: [{label, host, port, proto, check}], items: [{text, cannot}]}]}. All or none.
 #                                Ticks and item ids in it are ignored
 # A local server is known by its type, id and repository; each other one by its type, id and project. The
 # repository is --repo, else that of the current folder. --repo and --project also choose between two servers.
@@ -43,15 +55,18 @@
 #   servers.sh lane-closed --repo R --lane L        (lane.sh) removes the local servers of that lane
 #   servers.sh lane-renamed --repo R --lane L --to NEW
 #   servers.sh lane-report --repo R --lane L < TEXT (report.sh) adds each server of this computer that the text
-#                                names with its port (http://localhost:4300), when that port is open and no server
+#                                names with its port (http://localhost:4300, 127.0.0.1:4000/udp), when that port is open and no server
 #                                of the list has it. It looks at the first 5 ports of the text only, and stores the
 #                                address with no path
-# The state is that of one link: the one with the check, else the first. A local server: up when its port is
-# open, down when it is refused. Others, one HTTP GET: up for 2xx and a redirect to the same host, down for 5xx
+# The state is that of one link or port: the one with the check, else the first link, else the first port. A link of
+# a local server: up when its port is open, down when it is refused. A --port: up when a program listens on it, down
+# when none does. No packet is sent: the listening sockets of this computer are read (src/sockets.sh), on WSL those
+# of Linux and Windows. When a side cannot be read, or HOST is not this computer: unknown.
+# A server with a --pid that runs is never down: unknown until its port is open. Others, one HTTP GET: up for 2xx and a redirect to the same host, down for 5xx
 # and a refused connection. All else is unknown. A result older than 5 min counts as unknown.
-# A server leaves the list with del, a day after its --until, and a local one also when its lane closes or its
+# A server leaves the list with del, a day after its --until or its end, and a local one also when its lane closes or its
 # worktree folder is gone. A server that is down stays.
-# Only an http or https URL is stored, and no text that looks like a credential.
+# A link is only an http or https URL, and no text that looks like a credential.
 # Exit codes: 0 ok, 1 error, 2 usage or refused input, 6 refused (no such server, two servers, a late tick).
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
@@ -62,17 +77,47 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/servers.sh
 . "$HERE/src/servers.sh"
 # shellcheck source=src/proc.sh
-[ "$(type -t run_limit)" = function ] || . "$HERE/src/proc.sh"
+declare -F run_limit >/dev/null || . "$HERE/src/proc.sh"
+# shellcheck source=src/sockets.sh
+. "$HERE/src/sockets.sh"
 epoch_guard
 require_tools jq git
+
+# run: becomes COMMAND, so it is before the umask and all that is not of COMMAND
+if [ "${1:-}" = run ]; then
+    shift
+    RUN_ARGS=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do RUN_ARGS+=("$1"); shift; done
+    [ $# -gt 1 ] || usage "servers.sh run --id I [--type T] [--port PORT/udp] [the options of add] -- COMMAND [ARGUMENT]..."
+    shift
+    command -v -- "$1" >/dev/null || die "NOT STARTED: no program $1" 2
+    bash "$HERE/servers.sh" add --type local ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} --pid $$ >&2 </dev/null
+    case $? in
+        0)  # the watcher: a check soon after the start, when the port opens, and one when the process is gone (sweep)
+            (
+                trap '' INT HUP
+                check_now() { bash "$HERE/servers.sh" check; }
+                n=0
+                while kill -0 $$; do
+                    sleep 1
+                    n=$((n + 1))
+                    case "$n" in 2 | 5 | 10 | 30) check_now ;; esac
+                done
+                check_now
+            ) </dev/null >/dev/null 2>&1 & ;;
+        2) exit 2 ;;
+        *) echo "NOT REGISTERED: the program starts, and the servers of the graph panel do not show it" >&2 ;;
+    esac
+    exec -- "$@"
+fi
 umask 077
 
-USAGE="servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow [options] (see the header of servers.sh)"
+USAGE="servers.sh add|run|end|port del|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow [options] (see the header of servers.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-case "$cmd" in link | item) [ $# -gt 0 ] || usage "$USAGE"; cmd="$cmd-$1"; shift ;; esac
-case "$cmd" in add | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed | lane-report) ;; *) usage "$USAGE" ;; esac
+case "$cmd" in link | item | port) [ $# -gt 0 ] || usage "$USAGE"; cmd="$cmd-$1"; shift ;; esac
+case "$cmd" in add | end | port-del | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed | lane-report) ;; *) usage "$USAGE" ;; esac
 
 D="$(servers_dir)"
 FILE="$D/servers.json" STATE_FILE="$D/servers-state.json" ALLOW_FILE="$D/servers-allow"
@@ -95,6 +140,13 @@ while [ $# -gt 0 ]; do
             [ "$cmd" = add ] || usage "$USAGE"
             CHANGE="$(jq -c --arg v "$2" '.links += [$v | if test("^[A-Za-z][A-Za-z0-9+.-]*://") or (contains("=") | not) then {label: "app", url: .} else {label: sub("=.*"; ""; "s"), url: sub("^[^=]*="; "")} end]' <<<"$CHANGE")"
             shift 2 ;;
+        --port) need_value "$1" $#
+            [ "$cmd" = add ] || usage "$USAGE"
+            CHANGE="$(jq -c --arg v "$2" '.ports += [{spec: $v}]' <<<"$CHANGE")"; shift 2 ;;
+        --pid) need_value "$1" $#
+            [ "$cmd" = add ] || usage "$USAGE"
+            pid_is "$2" || die "--pid: no process $2 runs" 2
+            CHANGE="$(jq -c --argjson p "$((10#$2))" --arg i "$(proc_ident "$2")" '. + {pid: $p, pid_ident: $i}' <<<"$CHANGE")"; shift 2 ;;
         --check)
             check=1
             if [ "$cmd" = add ]; then need_value "$1" $#; put check_label "$2"; shift; fi
@@ -123,14 +175,27 @@ repo_of() {
     [ -z "$e" ] || (cd "$e" 2>/dev/null && pwd -P)
 }
 # CWD: the repository and the linked worktree of the current folder ("" in the primary checkout)
-CWD='{"repo":"","worktree":""}'
+CWD='{"repo":"","worktree":"","lane":""}'
 here() {
-    local r w
+    local r w l=""
     r="$(repo_of "$PWD")"
     [ -n "$r" ] || return 0
     w="$(git rev-parse --show-toplevel 2>/dev/null)" && w="$(cd "$w" 2>/dev/null && pwd -P)"
     [ "$w" != "$r" ] || w=""
-    CWD="$(jq -cn --arg r "$r" --arg w "$w" '{repo: $r, worktree: $w}')"
+    [ -z "$w" ] || l="$(lane_here "$r")"
+    CWD="$(jq -cn --arg r "$r" --arg w "$w" --arg l "$l" '{repo: $r, worktree: $w, lane: $l}')"
+}
+# lane_here REPO: the open lane whose branch the current worktree has, when it is one lane; else nothing
+lane_here() {
+    local b d f found=""
+    b="$(git symbolic-ref -q --short HEAD 2>/dev/null)" && d="$(lane_dir "$1" 2>/dev/null)" || return 0
+    for f in "$d"/*.yaml; do
+        [ -f "$f" ] || continue
+        grep -qxF -e "branch: $b" -e "branch: \"$b\"" -- "$f" || continue
+        [ -z "$found" ] || return 0
+        found="${f##*/}"
+    done
+    printf '%s\n' "${found%.yaml}"
 }
 # known_repo PATH: a server is stored with this repository, so it names that server, also when the folder is gone
 known_repo() { jq -e --arg r "$1" 'any(.servers[]; .repo == $r)' "$FILE" >/dev/null 2>&1; }
@@ -225,8 +290,20 @@ start_check() {
         *) (bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &) ;;
     esac
 }
+# sweep_pids: ends the servers whose process is gone
+sweep_pids() {
+    local p i gone='[]'
+    while IFS=$'\t' read -r p i; do
+        pid_is "$p" "$i" || gone="$(jq -c --argjson p "$p" --arg i "$i" '. + [[$p, $i]]' <<<"$gone")"
+    done < <(jq -r '.servers[] | select(.pid != null) | [.pid, .pid_ident] | @tsv' <<<"$DOC")
+    [ "$gone" != '[]' ] || return 0
+    change 'def gone: .pid != null and ([.pid, .pid_ident] as $p | any($gone[]; . == $p));
+        {said: [.servers[] | select(gone) | "ENDED \(name)"], doc: (.servers |= map(if gone then end_now else . end))}' --input gone "$gone"
+    read_doc
+}
 # sweep: removes the servers that ended a day ago and the local ones whose worktree folder is gone
 sweep() {
+    sweep_pids
     local gone="[]" w prog='def goes: ended_for(86400) or (.type == "local" and .worktree != "" and (.worktree as $w | $gone | index($w)) != null);'
     while IFS= read -r w; do
         [ -d "$w" ] || gone="$(jq -c --arg w "$w" '. + [$w]' <<<"$gone")"
@@ -270,6 +347,7 @@ look() {
     n="$(jq '.due | length' <<<"$OUT")"
     rm -f "${TMP:?}"/r.*
     while IFS=$'\t' read -r how url h port denied; do
+        [ "$how" != socket ] || continue
         i=$((i + 1)) ASK_N=$i
         if [ "$denied" = true ]; then
             jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" --arg h "$h" '{how: $how, url: $url, state: "unknown", why: "\($h) is not permitted: servers.sh allow \($h)", at: ($now | todateiso8601), denied: true}' >"$TMP/r.$i"
@@ -280,8 +358,11 @@ look() {
     done < <(jq -r '.due[] | [.how, .url, .host, .port, (.denied | tostring)] | @tsv' <<<"$OUT")
     wait
     [ "$n" -gt 0 ] || return 0
+    # the sockets are read once for all of them
+    ! jq -e 'any(.due[]; .how == "socket")' <<<"$OUT" >/dev/null || jq -c '[.due[] | select(.how == "socket")]' <<<"$OUT" | socket_states >"$TMP/r.sockets"
     # the old results, the addresses in use, then each new result
-    new="$({ results; jq -c .all <<<"$OUT"; cat "$TMP"/r.* 2>/dev/null; } | jq -cs '.[0] as $old | .[1] as $all | .[2:] as $new
+    new="$({ results; jq -c .all <<<"$OUT"; cat "$TMP"/r.* 2>/dev/null; } | jq -cs --argjson now "$CLOCK" "$SERVERS_JQ"' .[0] as $old | .[1] as $all
+        | (.[2:] | map(. as $r | for_server([$all[] | select(.how == $r.how and .url == $r.url)][0]))) as $new
         | ($old | map(select(. as $o | any($new[]; .how == $o.how and .url == $o.url) | not))) + $new
         | {v: 1, results: map(select(. as $r | any($all[]; .how == $r.how and .url == $r.url)))}')" || die "the check results could not be read"
     write_file "$STATE_FILE" "$new"
@@ -317,6 +398,9 @@ add)
     no_secret "$CHANGE"
     run_jq "$CHANGE" normal; CHANGE="$OUT"
     here
+    # a server that is started again: the end of its last process comes first
+    read_doc
+    sweep_pids
     change 'register($c; $cwd)'
     start_check ;;
 apply)
@@ -325,7 +409,7 @@ apply)
     in="$(jq -cse 'if length == 1 then .[0] else error end | if type == "array" then . else .servers end | select(type == "array")' <<<"$in" 2>/dev/null)" ||
         die 'the input must be JSON: {"servers": [{"type": "...", "id": "..."}]}' 2
     no_secret "$in" "$(jq -c '.[]' <<<"$in")"
-    run_jq "$in" 'map(del(.check_label)? // . | normal)'; list="$OUT"
+    run_jq "$in" 'map(del(.check_label, .pid, .pid_ident)? // . | normal)'; list="$OUT"
     here
     # a folder of an entry is named by its primary checkout, as --repo is, when it is here
     while IFS= read -r r; do
@@ -353,6 +437,14 @@ link-del)
     [ "$label_set" -eq 1 ] || die "--label names the link" 2
     named; here
     change "$(at '($l | clean(40)) as $l | if any(.links[]; .label == $l) then .links |= map(select(.label != $l)) else refuse(6; "NO LINK: \(name) has no link \($l)") end' '{said: "LINK DELETED from \($c | name)"}')" --arg l "$label" ;;
+port-del)
+    [ "$label_set" -eq 1 ] || die "--label names the port" 2
+    named; here
+    change "$(at '($l | clean(40)) as $l | if any((.ports // [])[]; .label == $l) then .ports |= map(select(.label != $l)) else refuse(6; "NO PORT: \(name) has no port \($l)") end' '{said: "PORT DELETED from \($c | name)"}')" --arg l "$label" ;;
+end)
+    [ "$(jq -r '.type // ""' <<<"$CHANGE")" != "" ] || put type local
+    named; here
+    change "$(at 'end_now' '{said: "ENDED \($c | name)"}')" ;;
 item-add)
     if [ "$cannot_set" -eq 1 ]; then new="$(jq -cn --arg t "$text" --arg r "$cannot" '{text: $t, cannot: $r}')"; else new="$(jq -cn --arg t "$text" '{text: $t}')"; fi
     no_secret "$(jq -c --argjson i "$new" '. + {items: [$i]}' <<<"$CHANGE")"
@@ -394,8 +486,9 @@ list)
     if [ "$as_json" -eq 1 ]; then jq . <<<"$OUT"; exit 0; fi
     jq -r "$SERVERS_JQ"' if .servers == [] then "SERVERS 0 (add one: servers.sh add --type T --id I --link URL)" else "SERVERS \(.servers | length)", (.servers[]
         | .version as $v
-        | "\(name)\(ports | if . == [] then "" else "  " + (map(":\(.)") | join(" ")) end)  \(.state)  \(.done)/\(.total)  \([(.project | select(. != "")), (if .lane == "" then "no lane" else "lane \(.lane)" end), (.version | select(. != "") | "version \(.)")] | join(" · "))\(if .state == "up" then "" else "  (\(.why))" end)",
+        | "\(name)\(port_texts | if . == [] then "" else "  " + join(" ") end)  \(.state)  \(.done)/\(.total)  \([(.project | select(. != "")), (if .lane == "" then "no lane" else "lane \(.lane)" end), (.version | select(. != "") | "version \(.)")] | join(" · "))\(if .state == "up" then "" else "  (\(.why))" end)",
           (.links[] | "  \(.label)  \(.url)"),
+          ((.ports // [])[] | "  \(.label)  \(.host):\(.port) \(.proto)"),
           (.items[] | if .cannot != null then "  [-] \(.id) \(.text) (cannot be tested here: \(.cannot))"
               elif .tick == null then "  [ ] \(.id) \(.text)"
               elif .tick.version == $v then "  [x] \(.id) \(.text)"
@@ -415,26 +508,48 @@ check) check_all "$now_" ;;
 lane-report)
     lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
     [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"
+    text="$(head -c "$MAX")"
     # each port one time, in the order of the text. A server listens on 0.0.0.0, but a person opens 127.0.0.1
-    found="$(head -c "$MAX" | LC_ALL=C grep -aoiE 'https?://(localhost|127(\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1\]):[0-9]+' | tr '[:upper:]' '[:lower:]' |
+    found="$(printf '%s\n' "$text" | LC_ALL=C grep -aoiE 'https?://(localhost|127(\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1\]):[0-9]+' | tr '[:upper:]' '[:lower:]' |
         sed 's/0\.0\.0\.0/127.0.0.1/' | awk -F: '$NF >= 1 && $NF <= 65535 && !seen[$NF + 0]++' | head -5)"
-    [ -n "$found" ] || exit 0
+    # a server that is not a web page: 127.0.0.1:4000/udp or udp://127.0.0.1:4000, as HOST:PORT/PROTO
+    others="$(printf '%s\n' "$text" | LC_ALL=C grep -aoiE '(udp|tcp)://(localhost|127(\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1\]):[0-9]{1,5}|(localhost|127(\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1\]):[0-9]{1,5}/(udp|tcp)' | tr '[:upper:]' '[:lower:]' |
+        sed -E 's,^(udp|tcp)://(.*)$,\2/\1,; s/^0\.0\.0\.0/127.0.0.1/' | awk '{ k = $0; sub(/^.*:/, "", k); if (!seen[k]++) print }' | head -5)"
+    [ -n "$found$others" ] || exit 0
     here
     [ "$(jq -r .worktree <<<"$CWD")" = "" ] || ! v="$(git rev-parse --short HEAD 2>/dev/null)" || put version "$v"
     no_secret "$CHANGE"
     base="$CHANGE" added=0
+    # report_id PORT: OUT, the id of a server of the lane that is not in the list. The lane's name is the id of its
+    # first server, as the roles say; another one has its port in the id
+    report_id() {
+        run_jq "$DOC" 'if any(.servers[]; .type == "local" and .repo == $b.repo and .id == $b.lane) then "\($b.lane)-\($p)" else $b.lane end' --argjson b "$base" --argjson p "$1"
+    }
     while IFS= read -r url; do
+        [ -n "$url" ] || continue
         p="$((10#${url##*:}))" h="${url#*://}"
         read_doc
-        run_jq "$DOC" 'any(.servers[]; local_ports | index([$p]) != null)' --argjson p "$p"
+        run_jq "$DOC" 'any(.servers[]; has_port("tcp"; $p))' --argjson p "$p"
         [ "$OUT" = false ] || continue
         [ "$(ask port "$url" "${h%:*}" "$p" </dev/null | jq -r .state)" = up ] || continue
-        # the lane's name is the id of its first server, as the roles say; another one has its port in the id
-        run_jq "$DOC" '(if any(.servers[]; .type == "local" and .repo == $b.repo and .id == $b.lane) then "\($b.lane)-\($p)" else $b.lane end) as $id
-            | $b + {type: "local", id: $id, links: [{label: "app", url: $u}]} | normal' --argjson b "$base" --argjson p "$p" --arg u "$url"
+        report_id "$p"
+        run_jq "$base" '. + {type: "local", id: $id, links: [{label: "app", url: $u}]} | normal' --argjson id "$OUT" --arg u "$url"
         CHANGE="$OUT" added=1
         change 'register($c; $cwd) | .said = "SERVER ADDED \($c | name)  \($c.links[0].url)  (the report names it, and it was not in the list; when nobody tests it: servers.sh del --type local --id \($c.id))"'
     done <<<"$found"
+    while IFS= read -r o; do
+        [ -n "$o" ] || continue
+        read_doc
+        run_jq "$base" '. + {type: "local", id: "x", ports: [{spec: $o}]} | normal | .ports[0] + address' --arg o "$o"
+        a="$OUT"
+        run_jq "$DOC" 'any(.servers[]; has_port($a.proto; $a.port))' --argjson a "$a"
+        [ "$OUT" = false ] || continue
+        [ "$(jq -c '[.]' <<<"$a" | socket_states | jq -r .state)" = up ] || continue
+        report_id "$(jq .port <<<"$a")"
+        run_jq "$base" '. + {type: "local", id: $id, ports: [{spec: $o}]} | normal' --argjson id "$OUT" --arg o "$o"
+        CHANGE="$OUT" added=1
+        change 'register($c; $cwd) | .said = "SERVER ADDED \($c | name)  \($c.ports[0] | "\(.host):\(.port) \(.proto)")  (the report names it, and it was not in the list; when nobody tests it: servers.sh del --type local --id \($c.id))"'
+    done <<<"$others"
     [ "$added" -eq 0 ] || start_check ;;
 lane-closed | lane-renamed)
     lane="$(jq -r '.lane // ""' <<<"$CHANGE")"

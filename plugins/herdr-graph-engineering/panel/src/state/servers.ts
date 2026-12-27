@@ -1,10 +1,10 @@
 // The keys and the clicks of a server of the SERVERS section: Enter or Tab opens its detail; in the detail
 // the arrows step its links and its items, Space ticks, o opens, y copies; x deletes the server in two steps.
-// In the list, o opens the first link; Space and y keep their present use. Data module (panel/module-kinds.txt).
+// A port of a server that is not a web page is copied (host:port), never opened. In the list, o opens the first link; Space and y keep their present use. Data module (panel/module-kinds.txt).
 
 import type {Row} from '../model/row-model.js';
 import {keepStop} from '../model/scroll.js';
-import {gateLink, itemMark, serverName, serverStops, webUrl} from '../model/servers.js';
+import {hostPort, itemMark, serverGate, serverName, serverStops, webUrl} from '../model/servers.js';
 import type {Intent} from './intent.js';
 import {scrolled, type Context, type Effect, type PanelState} from './update.js';
 
@@ -42,10 +42,15 @@ function tick(state: PanelState, row: ServerRow, at: number): Next {
   return [{...state, message: ''}, {type: 'serverTick', server: row.server, item: item.id, text: item.text, on: mark !== 'done'}];
 }
 
-/** The link at the cursor; on an item, the link that gives the state. */
+/** The link or the port at the cursor; on an item, what gives the state. A port is never opened. */
 function linkAct(state: PanelState, row: ServerRow, at: number, act: 'open' | 'copy'): Next {
   const stop = serverStops(row.server)[at];
-  const link = stop?.kind === 'link' ? stop.link : gateLink(row.server);
+  const on = stop && stop.kind !== 'item' ? stop : serverGate(row.server);
+  if (on?.kind === 'port') {
+    const text = hostPort(on.port);
+    return act === 'copy' ? [{...state, message: ''}, {type: 'copyText', text, what: on.port.label}] : [{...state, message: `${text} ${on.port.proto} is not a web page: y in its detail copies the address`}, null];
+  }
+  const link = on?.link;
   if (!link || webUrl(link.url) === null) return [{...state, message: 'no link here'}, null];
   return [{...state, message: ''}, act === 'open' ? {type: 'openUrl', url: link.url, web: true} : {type: 'copyText', text: link.url, what: link.label}];
 }
@@ -71,7 +76,7 @@ export function serverUpdate(state: PanelState, intent: Intent, row: ServerRow, 
     case 'page': case 'wheel': return [{...state, detailScroll: scrolled(state.detailScroll, intent, ctx.detail) ?? state.detailScroll}, null];
     // Space toggles; ← → do nothing here
     case 'fold': return intent.open === null ? tick(state, row, at) : [state, null];
-    case 'activate': return serverStops(row.server)[at]?.kind === 'link' ? linkAct(state, row, at, 'open') : tick(state, row, at);
+    case 'activate': return (serverStops(row.server)[at]?.kind ?? 'item') === 'item' ? tick(state, row, at) : linkAct(state, row, at, 'open');
     case 'openPr': return linkAct(state, row, at, 'open');
     case 'submit': return linkAct(state, row, at, 'copy');
     case 'back': case 'tab': return [{...state, mode: 'list', zoom: false, message: ''}, null];

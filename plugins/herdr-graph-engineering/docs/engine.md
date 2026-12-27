@@ -292,7 +292,7 @@ Codex asks you to review and trust plugin hooks. Until you trust them, only the 
 
 ## Chat rules and the wait hook
 
-The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll, register each server that it starts for you. The first line is their number (`RULES 2`). Raise the number with each change of the text.
+The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll, register each server that it starts for you. The first line is their number (`RULES 3`). Raise the number with each change of the text.
 
 **Each orchestrator session gets a version one time.** The session file records the number and the time. The rules come:
 
@@ -317,7 +317,7 @@ The chat of the orchestrator must answer you at once. [`references/chat-rules.md
 - A wait that `src/waits.awk` learns also needs a word in `src/wait-words`, else the hook never reads the command. A test compares the two.
 - It is no complete wall. It does not see a wait in another language (`python -c`), an alias, a command name that the shell builds, or a command that runs in a container (`docker exec`, `kubectl exec`).
 
-**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 2: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
+**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 3: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
 
 **An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
 

@@ -31,7 +31,10 @@ A server is a place where the user can test a change: a type (the name of its en
 
 | The user wants | Run `bash "../../scripts/servers.sh"` with |
 | --- | --- |
-| Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]...` |
+| Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]... [--port [<label>=][<host>:]<port>/udp]...` |
+| Start a server and register it in one step | `run --id <id> [--port <port>/udp] [the options of add] -- <command>` |
+| Say that a server ended | `end --id <id> [--repo <r>]` |
+| Remove a port | `port del --type <type> --id <id> --label <label>` |
 | Add or change one link; remove one | `link add --type <type> --id <id> --label <label> --url <url> [--check]`; `link del ... --label <label>` |
 | Add a check to the test list | `item add --type <type> --id <id> --text "<what to test>"` (`--cannot "<why>"` when it cannot be tested there) |
 | Change or remove a check | `item set ... --item <n> [--text ...] [--cannot ... or --can]`; `item del ... --item <n>` |
@@ -42,7 +45,9 @@ A server is a place where the user can test a change: a type (the name of its en
 
 - The same `add` again changes nothing. A new version keeps the links, the checks and the ticks: an old tick then shows "tested on the version before".
 - A local id is unique in its repository: another `add` with the same id changes that server. For a server of a lane, use the lane's name as the id, and `<lane>-<name>` for a second one.
-- A server that is not a web page: no `--link`, its port and protocol in the id (`game-udp-7777`). Its state is `unknown`.
+- A server that is not a web page: `--port 7777/udp` in place of `--link` (`udp` or `tcp`; `game=127.0.0.1:7777/udp` with a label and a host). Its state comes from the open sockets of this computer: no packet goes to it.
+- `run` starts the program as itself: same terminal, signals and exit code. Its entry shows `ended` when the program ends, in each way, and leaves the list a day later. For a program that you start in the background yourself, `add ... --pid <its process id>` does the same.
+- `ended` keeps the checks and the ticks: the next `add` or `run` with the same id starts the entry again.
 - `TWO SERVERS` means that the type and id name more than one: ask the user which, then add `--project` or `--repo`.
 - Show the script's lines as they are. Add nothing else.
 
@@ -53,6 +58,6 @@ A server is a place where the user can test a change: a type (the name of its en
 
 ## In the graph panel
 
-The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server. `-` on a server, or a click on the header, folds the section to one line that keeps the counts; Space, Enter or a click on the header opens it again.
+The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. The port of a server that is not a web page shows its protocol (`:7777 udp`): nothing opens it, and `y` copies its `host:port`. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server. `-` on a server, or a click on the header, folds the section to one line that keeps the counts; Space, Enter or a click on the header opens it again.
 
 Without the panel (no Node.js 20), `list` prints the same: the ports, the state, the links and the checks.
