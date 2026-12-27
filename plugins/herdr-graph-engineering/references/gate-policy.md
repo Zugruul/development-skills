@@ -126,10 +126,10 @@ A set policy reaches each agent by itself, at any scope. Nothing depends on the 
 ## What the orchestrator does with it
 
 1. At lane start, read the lane's row (`session.sh setting gate-policy status --repo R`, and the lane's own row once it exists).
-2. **local**: propose the gate command from it in the lane question (the focused sections, or the full suite; shellcheck, when named, is part of that command). Write the command into the implementer's brief as the rule for tests before it pushes and reports done. For `solo` and `fast` with no set policy, propose the focused tests of the changed parts and the lint of the changed files. With no local gate (`hotfix`, `ci-only`), prefer a pattern without a gate node (`hotfix`), or propose the smallest command the user approves.
+2. **local**: take the gate command of the lane from it (the focused sections, or the full suite; shellcheck, when named, is part of that command). Write the command into the implementer's brief as the rule for tests before it pushes and reports done. For `solo` and `fast` with no set policy, propose the focused tests of the changed parts and the lint of the changed files. With no local gate (`hotfix`, `ci-only`), prefer a pattern without a gate node (`hotfix`), or propose the smallest command the user approves.
 3. **remote**: for `strict` and the default of `pair`, `preview`, `atomic` and `improve`, pick a pattern with a code review node. For `ci-only`, the lane is landable only when CI on GitHub passed: keep `ignore-ci` off for it.
 4. `ci-browser`: propose the lint, the types and the unit tests of the changed parts, never a browser test runner. Look in the package scripts for a hidden one.
-5. Free text: follow it as written; when it is not clear for this lane, ask the user once.
+5. Free text: follow it as written; when it is not clear for this lane, take the reading that checks more, and record it.
 
 ## One skill, not two
 

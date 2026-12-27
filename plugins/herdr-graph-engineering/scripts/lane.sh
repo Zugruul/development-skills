@@ -26,7 +26,7 @@
 #               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-browser, ci-only, none) or the user's text (words
 #               with a space between them). The same as session.sh setting gate-policy ... --lane L, in the session of --owner
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
-#               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
+#               [--not-production WORDS]   with a url input: the user's words that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
 #               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
 #               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
@@ -1193,7 +1193,7 @@ new)
     if [ -n "$url_in" ] && [ "$url_in" != none ]; then
         [[ "$url_in" =~ ^https?://[^[:space:]/]+ ]] || die "BAD URL: --input url=$url_in is not an http(s) URL" 2
         ! why_forbidden="$(url_forbidden "$url_in" "$repo")" || die "FORBIDDEN URL: $url_in: $why_forbidden (never a production site)" 6
-        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": ask at lane approval that $url_in is no production site" 2
+        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": only a message of the user can say that $url_in is no production site; with none, start the lane with no url" 2
     fi
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
