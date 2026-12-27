@@ -19,8 +19,16 @@ else
     check_rc "no terminal: exit 6" 6 "$rc"
     check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
     : >"$E_TMP/calls.log"
-    eopen 1
+    # what the program had when the focus came: its number is in the entry, so no shell reads the keys
+    printf '#!/usr/bin/env bash\ncase "$1 $2" in "pane focus" | "tab focus") jq -r ".terminals[0] | if .pid > 0 then \"program\" else \"shell\" end" "%s" >>"%s/focus-saw" ;; esac\nexec "%s/stub-herdr/herdr" "$@"\n' "$E_FILE" "$E_TMP" "$FIX" >"$E_TMP/bin/herdr"
+    chmod +x "$E_TMP/bin/herdr"
+    E_TEXT='text for the chat\r' eopen 1
     euntil eshows "Enter start it   q decline it"
+    check_eq "the program takes the focus, one time" "pane focus --pane w1:p1 --direction down" "$(ecalls | grep " focus ")"
+    check_eq "it has the pane by then: no shell reads a key" "program" "$(cat "$E_TMP/focus-saw")"
+    sleep 1
+    check_eq "a text that was typed for the chat until then runs nothing" "waiting " "$(ef '.terminals[0].state') $(cat "$E_TMP/did")"
+    rm -f "${E_TMP:?}/bin/herdr"
     check "the screen shows the reason" "The test needs it" "$(cat "$E_TMP/scr")"
     check "the exact command" "echo out-line; exit 4" "$(cat "$E_TMP/scr")"
     ekey 'some text\r'

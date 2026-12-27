@@ -53,9 +53,9 @@ YAML
 g_def
 # CI=true: Ink then draws nothing by itself, and the screen must show all the same
 G_ENV=(env -u HERDR_PLUGIN_ID -u HERDR_TAB_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_PANE_ID "PATH=$G_TMP/bin:$FIX/stub-herdr:$PATH" "HERDR_STUB_DIR=$G_TMP" HERDR_ENV=1 HERDR_WORKSPACE_ID=w1 TERM=xterm-256color
-    CI=true "HOME=$G_TMP/home" "HERDR_GRAPH_OPEN_CMD=$G_TMP/bin/xdg-open" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_CLAIM_WAIT=0 "XDG_STATE_HOME=$G_TMP/state" "XDG_CONFIG_HOME=$G_TMP/config")
+    CI=true "HOME=$G_TMP/home" "HERDR_GRAPH_OPEN_CMD=$G_TMP/bin/xdg-open" HERDR_GRAPH_NO_SIGNAL=1 "XDG_STATE_HOME=$G_TMP/state" "XDG_CONFIG_HOME=$G_TMP/config")
 G_DIR="$G_TMP/state/herdr-graph/setups/example-chat"
-gx() { local s="$1"; shift; (cd "$G_TMP/work" && "${G_ENV[@]}" HERDR_PANE_ID="${G_PANE-w1:p1}" HERDR_GRAPH_CLAIM_WAIT="${G_CLAIM:-0}" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1 7>&-); }
+gx() { local s="$1"; shift; (cd "$G_TMP/work" && "${G_ENV[@]}" HERDR_PANE_ID="${G_PANE-w1:p1}" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1 7>&-); }
 gj() { jq -r "$1" "$G_DIR/run.json"; }
 gset() { jq -c "$1" "$G_DIR/run.json" >"$G_TMP/r" && mv "$G_TMP/r" "$G_DIR/run.json"; }
 gstub() { jq -c "$1" "$G_TMP/state.json" >"$G_TMP/s" && mv "$G_TMP/s" "$G_TMP/state.json"; }
@@ -67,7 +67,7 @@ gx session set --key orchestrator --value graph >/dev/null
 if script -qec true /dev/null >/dev/null 2>&1 </dev/null; then G_TTY=linux
 elif script -q /dev/null true >/dev/null 2>&1 </dev/null; then G_TTY=bsd
 else G_TTY=""; fi
-# gopen ROWS COLUMNS: the program of the open set-up in a pseudo terminal; gkey TEXT types; its output is $G_TMP/scr
+# gopen ROWS COLUMNS: the program of the open set-up in a pseudo terminal (G_TEXT: typed at once); gkey TEXT types; its output is $G_TMP/scr
 gopen() {
     local cmd
     rm -f "${G_TMP:?}/in" "${G_TMP:?}/scr"
@@ -79,6 +79,7 @@ gopen() {
     esac
     G_PID=$!
     exec 7>"$G_TMP/in"
+    [ -z "${G_TEXT:-}" ] || printf '%b' "$G_TEXT" >&7
     guntil gshows "Ctrl+C"
     sleep 1.2
 }

@@ -21,8 +21,8 @@ out="$(gx setup check --file "$G_TMP/work/bad.yaml")"
 check "check: no YAML at all" "NOT GOOD: the file cannot be read as JSON or YAML" "$out"
 { cat "$G_DEF"; printf '  - name: Install\n    why: A tool is missing.\n    command: sudo apt install example\n'; } >"$G_TMP/work/bad.yaml"
 out="$(gx setup check --file "$G_TMP/work/bad.yaml")"
-check_rc "check: a step with a command is refused" 1 $?
-check "check: it names the plain way" "terminal" "$out"
+check_rc "check: a command that is only a text is refused" 1 $?
+check "check: it says what a command step needs" "\"command\" must be an object" "$out"
 { echo "env_file: $G_REPO/tracked.env"; cat "$G_DEF"; } >"$G_TMP/work/bad.yaml"
 out="$(gx setup check --file "$G_TMP/work/bad.yaml")"
 check "check: an env file that Git does not ignore, with its line" "line 1: the env file cannot be used. Git does not ignore this file" "$out"
@@ -111,10 +111,23 @@ for c in "cat $G_DIR/result.json" "jq .state $G_DIR/run.json" "cat $G_DIR/defini
 done
 check_eq "guard: a read tool on the result" 0 "$(gtool Read "$G_TMP/work" file_path "$G_DIR/result.json")"
 check_eq "guard: a text that only names the folder is written" 0 "$(gtool Write "$G_TMP/work" file_path "$G_TMP/work/a.md" content "see $G_DIR/values.json")"
+# a search or a glob from a folder above the state
+A="$G_TMP/state"
+for c in "grep -r x $A" "rg x $A" "cat $A/*/setups/*/*.json" "rg x $A/" "cd $A && rg x" "cd $A; grep -rn x ." "rg x $G_TMP" "rg x /" "rg x $G_TMP/sta*" "cat $A/**/values.json" "cat $G_TMP/**/*.json" "tar czf a.tgz $A" "cp -r $A /tmp/x" \
+    "find $A -type f -exec cat {} +" "find $A -type f | xargs cat" 'rg x "$XDG_STATE_HOME"' "rg -l x src $A" "cd $G_TMP/work/.. && rg x"; do
+    guard "$c" >/dev/null
+    check_rc "guard: from above: refused: ${c//$G_TMP/T}" 2 $?
+done
+check_eq "guard: from above: a search tool" "2 2" "$(gtool Grep "$G_TMP/work" pattern x path "$A") $(gtool Grep "$A" pattern x)"
+for c in "rg x" "rg x src" "rg x src | tr / _" "cd $G_TMP && rg x work/src" "cd $A/.. ; cd work && rg x" "grep x $A" "ls $G_TMP/*" "cat **/*.json" "cat $G_TMP/work/**/*.json" "find $G_TMP -name a.json" "cp -r src $G_TMP" "tar xzf a.tgz -C $G_TMP" "git log --oneline"; do
+    guard "$c" >/dev/null
+    check_rc "guard: from above: permitted: ${c//$G_TMP/T}" 0 $?
+done
+check_eq "guard: from above: a search tool in a work folder" "0 0" "$(gtool Grep "$G_TMP/work" pattern x) $(gtool Grep "$G_TMP/work" pattern x path src glob "*.ts")"
 # another place for the values
 mkdir -p "$G_TMP/safe" "$G_TMP/home/keep"
 jq -c --arg v "$G_TMP/safe/chat-data" '. + {values_file: $v}' "$G_DIR/definition.json" >"$G_TMP/r" && cp "$G_TMP/r" "$G_DIR/definition.json"
-for c in "cat $G_TMP/safe/chat-data" "cat $G_TMP/safe/*" "cat $G_TMP/safe/chat-d?ta" "grep -r x $G_TMP/safe" "cd $G_TMP/safe && cat chat-data" "head -5 <$G_TMP/safe/chat-data"; do
+for c in "cat $G_TMP/safe/chat-data" "cat $G_TMP/safe/*" "cat $G_TMP/safe/chat-d?ta" "grep -r x $G_TMP/safe" "cd $G_TMP/safe && cat chat-data" "rg x $G_TMP" "cat $G_TMP/*/chat-data" "head -5 <$G_TMP/safe/chat-data"; do
     guard "$c" >/dev/null
     check_rc "guard: values_file: refused: ${c//$G_TMP/T}" 2 $?
 done
@@ -161,21 +174,14 @@ gstub '.pane_split = "fail"'
 check "open: no room, a tab" "in a tab" "$(gx setup open --file "$G_DEF")"
 gx setup close --id example-chat --yes >/dev/null
 check "a tab opens with no focus" "--no-focus" "$(grep 'tab create' "$G_TMP/calls.log" | tail -1)"
-check "a tab gets the focus at the end" "tab focus w1:t" "$(cat "$G_TMP/calls.log")"
+check_absent "nor does the opening move it" " focus " "$(grep -E '^(tab|pane) ' "$G_TMP/calls.log")"
 gstub '.pane_split = "ok"'
 
-echo "== guided set-up: the focus comes only when its program runs =="
+echo "== guided set-up: the opening moves no focus: a shell still has the pane =="
 : >"$G_TMP/calls.log"
-ran() { grep -q "pane run" "$G_TMP/calls.log"; }
-# the program of the pane starts 1 s after its text was typed; until then no focus
-(guntil ran; sleep 1; grep -c "pane focus" "$G_TMP/calls.log" >"$G_TMP/early"; gset '. + {state: "running", pid: 999999, ident: "x"}') &
-t=$SECONDS
-G_CLAIM=5 gx setup open --file "$G_DEF" >/dev/null
-wait $!
+gx setup open --file "$G_DEF" >/dev/null
 check "the split has no focus" "--no-focus" "$(grep 'pane split' "$G_TMP/calls.log")"
-check_eq "no focus while the shell of the pane still reads keys" 0 "$(cat "$G_TMP/early")"
-check "then the focus" "pane focus --pane w1:p1 --direction down" "$(cat "$G_TMP/calls.log")"
-check_eq "the focus comes as soon as it runs" yes "$([ $((SECONDS - t)) -lt 5 ] && echo yes)"
+check_absent "and none comes, also when the program does not start" "pane focus" "$(cat "$G_TMP/calls.log")"
 gx setup close --id example-chat --yes >/dev/null
 gx session afk on >/dev/null
 before="$(grep -c 'pane split' "$G_TMP/calls.log")"

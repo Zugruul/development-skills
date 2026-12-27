@@ -7,15 +7,15 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 . "$HERE/_terminals.sh"
 
 # eorder: the start of the program and each change of the focus, in their order
-eorder() { ecalls | sed -n "s/^pane run .*/pane run/p; /^tab create/d; /^pane split/d; / focus /p; s/^claimed$/claimed/p" | paste -s -d "|" -; }
+eorder() { ecalls | sed -n "s/^pane run .*/pane run/p; /^tab create/d; /^pane split/d; / focus /p" | paste -s -d "|" -; }
 
-echo "== terminals: the user is present: the pane opens below the chat, with the focus =="
+echo "== terminals: the user is present: the pane opens below the chat =="
 : >"$E_TMP/calls.log"
 out="$(eadd "Restart the resolver" "sudo systemctl restart resolver")"; rc=$?
 check_rc "add: exit 0" 0 "$rc"
 check "add names it and its place" "OPENED 1 below the chat" "$out"
 check "directly below the pane of the chat" "pane split --pane w1:p1 --direction down --ratio 0.55 --no-focus" "$(ecalls)"
-check_eq "the focus comes after the start of the program" "pane run|pane focus --pane w1:p1 --direction down" "$(eorder)"
+check_eq "the opening moves no focus: the program of the pane does it" "pane run" "$(eorder)"
 check "with a clear name" "pane rename w1:p51 Your turn: Restart the resolver" "$(ecalls)"
 check "the program replaces the shell of the pane, and gets the number only" "terminal.sh exec --id 1" "$(ecalls | grep '^pane run w1:p51 exec bash')"
 check_absent "the command itself is never typed" "systemctl" "$(ecalls | grep '^pane')"
@@ -54,8 +54,13 @@ check_eq "only the item" '[3]' "$(eneeds | jq -c 'map(.terminal)')"
 ex terminal check >/dev/null
 check_eq "a check opens nothing" waiting/ "$(ef '.terminals[0] | "\(.state)/\(.pane)"')"
 check "[focus] opens it below the chat" "OPENED w1:p53" "$(ex terminal show --id 3 --panel)"
-check_eq "with the focus, after the start of the program" "pane run|pane focus --pane w1:p1 --direction down" "$(eorder)"
-check "[focus] again only names its pane" "FOCUS w1:p53" "$(ex terminal show --id 3 --panel)"
+check_eq "it moves no focus either" "pane run" "$(eorder)"
+check "[focus] while a shell still has the pane: no focus from the panel" "OPENED w1:p53" "$(ex terminal show --id 3 --panel)"
+sleep 60 & E_OTHER=$!
+eset ".terminals[0].pid = $E_OTHER"
+check "[focus] when its program runs: the panel goes there" "FOCUS w1:p53" "$(ex terminal show --id 3 --panel)"
+eset ".terminals[0].pid = 0"
+kill "$E_OTHER" 2>/dev/null
 check_eq "and opens no second pane" 1 "$(ecalls | grep -c '^pane split')"
 ex terminal close --id 3 >/dev/null
 ex session afk off --session graph >/dev/null
@@ -66,7 +71,7 @@ estub '.chat_rows = 20'
 out="$(eadd "Small window" "sudo true")"
 check "add says it" "OPENED 4 in a tab: there is no room below the chat" "$out"
 check "a tab" "--no-focus" "$(ecalls | grep '^tab create --workspace w1')"
-check_eq "it gets the focus after the start of the program" "pane run|tab focus $(ef '.terminals[-1].tab')" "$(eorder)"
+check_eq "it moves no focus" "pane run" "$(eorder)"
 check_eq "and the entry knows the tab" yes "$(ef '.terminals[-1].tab | if test("^w1:t[0-9]+$") then "yes" else "no" end')"
 check_eq "and no split" "" "$(ecalls | grep '^pane split')"
 ex terminal close --id 4 >/dev/null
@@ -74,16 +79,6 @@ estub '.chat_rows = 60 | .pane_split = "fail"'
 check "a split that Herdr refuses: a tab too" "OPENED 5 in a tab" "$(eadd "Refused split" "sudo true")"
 ex terminal close --id 5 >/dev/null
 estub 'del(.pane_split)'
-
-echo "== terminals: the focus waits until the program has the pane =="
-: >"$E_TMP/calls.log"
-(euntil grep -q "^pane run" "$E_TMP/calls.log"; sleep 1; echo claimed >>"$E_TMP/calls.log"; eset ".terminals[-1].pid = $$") &
-out="$(E_CLAIM=20 eadd "Slow shell" "sudo true")"
-wait $!
-check "it opens" "OPENED 6 below the chat" "$out"
-check_eq "text typed in this time stays in the chat" "pane run|claimed|pane focus --pane w1:p1 --direction down" "$(eorder)"
-eset '.terminals[-1] += {pid: 0}'
-ex terminal close --id 6 >/dev/null
 
 echo "== terminals: only the orchestrator of the session makes one =="
 check "a lane agent is refused" "LANE AGENT" "$(cd "$E_REPO" && "${E_ENV[@]}" HERDR_PANE_ID=w1:p1 HERDR_GRAPH_LANE_AGENT=1 bash "$PLUGIN/scripts/terminal.sh" add --title T --why W --does D --cwd "$E_REPO" --cmd "sudo true" 2>&1)"

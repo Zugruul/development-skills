@@ -46,7 +46,6 @@ test('each fault names its place and says what is wrong', () => {
     ['a check as one text', (d) => { step(d, 2).check.run = 'curl x'; }, /a list of words/],
     ['a check with sudo', (d) => { step(d, 2).check.run = ['sudo', 'true']; }, /password of this computer/],
     ['a check with sudo in a shell text', (d) => { step(d, 2).check.run = ['bash', '-c', 'x && sudo true']; }, /password of this computer/],
-    ['a command step', (d) => { d.steps[2] = {name: 'Driver', command: 'sudo make install'}; }, /step 3 \(Driver\) is a command step.*in a terminal of their own/],
     ['a bad pattern', (d) => { step(d, 1).field.pattern = '('; }, /the pattern cannot be read/],
     ['a pattern with no words', (d) => { delete step(d, 1).field.form; }, /"form"/],
     ['a pattern with no example', (d) => { delete step(d, 1).field.example; }, /"example"/],
