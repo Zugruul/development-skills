@@ -24,11 +24,34 @@ ne session set --key orchestrator --value graph >/dev/null
 printf '%s\n' 'when: "x"' 'nodes:' '  first: {agent: implementer, access: write, brief: "{idea}"}' '  look: {human: "Which list do we take?", needs: [first]}' '  last: {agent: implementer, access: write, brief: "{idea}", needs: [look], when: pass}' 'done: [draft-pr]' >"$NE_TMP/look.yaml"
 printf '%s\n' 'when: "x"' 'nodes:' '  impl: {agent: implementer, access: write, brief: "{idea}"}' '  tests: {gate: "{gate}", needs: [impl]}' 'done: [draft-pr, {gate: tests}]' >"$NE_TMP/gate.yaml"
 sed 's/needs: \[impl\]}/needs: [impl], retry: {to: impl, max: 1}}/' "$NE_TMP/gate.yaml" >"$NE_TMP/max.yaml"
+# an investigate lane whose agent passed with that report
+nditems() {
+    ne lane new --repo "$NE_REPO" --lane "$1" --pattern investigate --idea "why $1" --owner graph >/dev/null
+    nenode "$1" investigate --status "done" --result pass --ref "$2"
+}
+# the review round limit (section-noqueuefindings.sh, section-noqueuereserved.sh): a lane with two reviews
+NF_D="$NE_REPO/.git/herdr-graph"
+nfsetup() { printf '%s\n' 'when: "x"' 'nodes:' '  impl: {agent: implementer, access: write, brief: "{idea}"}' '  review: {agent: reviewer, access: read, brief: "{idea}", needs: [impl], retry: {to: impl, on: changes}}' '  second: {agent: reviewer, access: read, brief: "{idea}", needs: [impl], retry: {to: impl, on: changes}}' 'done: [draft-pr]' >"$NE_TMP/two.yaml"; }
+# nfasks LANE NODE N: the reviewer NODE asked for changes, its findings are $NE_TMP/LANE-N.md
+nfasks() {
+    local a="claude-$1-$2" ref="$NE_TMP/$1-$3.md"
+    echo "finding $3" >"$ref"
+    # as in a tick: no tick of its own, which would count the rounds with the default limit
+    HERDR_GRAPH_IN_TICK=1 nenode "$1" "$2" --status running
+    jq --arg a "$a" '.agents[$a] = {name: $a, pane_id: ("p:" + $a), agent: "claude", agent_status: "done", state_change_seq: 3, screen: "done"}' "$NE_TMP/state.json" >"$NE_TMP/s" && mv "$NE_TMP/s" "$NE_TMP/state.json"
+    HERDR_GRAPH_IN_TICK=1 nenode "$1" "$2" --status running --agent "$a"
+    mkdir -p "$NF_D/claims/$1"
+    jq -cn --arg r "$(nel "$1" ".nodes.$2.run")" --arg f "$ref" '{kind: "result", result: "changes", ref: $f, name: "", line: "", source: "stop-hook", run: $r, at: "2026-12-01T00:00:00Z"}' >"$NF_D/claims/$1/$2.json"
+}
+nftick() { HERDR_GRAPH_REVIEW_ROUNDS=1 netick "$1"; }
+nflane() { nelane "$1" two; nenode "$1" impl --status "done" --result pass; }
+# nfbrief LANE: the text of the brief that the queued lane names, or "no brief"
+nfbrief() { cat "$(nel "$1" '.queue.brief // .brief // "/none"')" 2>/dev/null || echo "no brief"; }
 ne_end() {
     export XDG_STATE_HOME="$NE_STATE_OLD"
     unset XDG_CONFIG_HOME
     rm -rf "${NE_TMP:?}"
-    unset -f ne netick nel neopen nenode nedig nelane necases ne_end
+    unset -f ne netick nel neopen nenode nedig nelane necases ne_end nditems nfsetup nfasks nftick nflane nfbrief
 }
 
 # necases AFK: every case of the engine in one repository: the lanes first, then 3 ticks for all of them
@@ -56,6 +79,7 @@ necases() {
 
     echo "== noqueue, AFK $afk: a choice is decided =="
     check "the tick says to decide it" "DO lk decide look: Which list do we take?" "$t1"
+    check "with the class to record" "decide.sh add --class human-node" "$(grep "^DO lk decide look" <<<"$t1")"
     check "ready.sh says it too" "DECIDE look" "$(ne ready --repo "$NE_REPO" --lane lk)"
     check "the event" "lk/look do-decide" "$(ne notify list --session graph)"
     check "the decision" "DECIDED" "$(ne decide add --repo "$NE_REPO" --lane lk --node look --class human-node --what "the short list" --why "it is recommended" --reversible yes --undo "lane.sh retry")"
@@ -64,6 +88,12 @@ necases() {
     echo "== noqueue, AFK $afk: a failure is decided =="
     check "a failure with no retry edge" "DO fg decide tests: " "$t1"
     check "the retry limit" "DO mx decide tests: the retry limit is reached" "$t1"
+    ne lane retry --repo "$NE_REPO" --lane mx --node tests --text "another way" >/dev/null
+    nenode mx impl --status "done" --result pass
+    HERDR_GRAPH_IN_TICK=1 nenode mx tests --status failed --result fail --exit 1
+    out="$(netick mx)"
+    check "the last try failed too: end the lane" "DO mx decide tests: the last try is used; end the lane with what works" "$out"
+    check_absent "it offers no more try" "one more try" "$out"
     check "the failed lane is not under NEEDS YOU" "working" "$(ne status --json --repo "$NE_REPO" --no-gh | jq -r ".[] | select(.lane == \"fg\") | .section")"
     echo "== noqueue, AFK $afk: a stuck lane, a hold, a start that never comes, an old question =="
     check "stuck is a decision" "DO sk decide stuck: " "$t1"

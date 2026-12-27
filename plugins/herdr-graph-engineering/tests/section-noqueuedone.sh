@@ -44,6 +44,11 @@ for afk in off on; do
     yq -i '.state = "working"' "$ND_D/pr-$afk.yaml"
     (cd "$NE_REPO" && ne engine tick --act --repo "$NE_REPO" --lane "pr-$afk" --no-gh >/dev/null 2>&1)
     check_eq "the lane works again: its line goes" 0 "$(ndready "pr-$afk")"
+    ne lane new --repo "$NE_REPO" --lane "me-$afk" --pattern solo --idea x --gate true --branch "feat/me-$afk" --definition none >/dev/null
+    ndset "me-$afk" "$((num + 20))" OPEN draft; ndtick >/dev/null
+    check_eq "another one is ready" 1 "$(ndready "me-$afk")"
+    ndset "me-$afk" "$((num + 20))" MERGED draft; ndtick >/dev/null
+    check_eq "the user merged it on GitHub: its line goes" 0 "$(ndready "me-$afk")"
     echo "== noqueue, AFK $afk: a close that a check stops =="
     check "the lane closes" "yes" "$([ -f "$ND_D/closed/cl-$afk.yaml" ] && echo yes || echo "no: $(grep "cl-" <<<"$out")")"
     check "the folder is still there, with its work" "work" "$(cat "$NE_TMP/wt-cl-$afk/new.txt")"

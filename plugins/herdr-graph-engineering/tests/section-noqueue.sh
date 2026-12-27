@@ -97,6 +97,18 @@ for afk in off on; do
 done
 unset -f nhold
 
+echo "== noqueue: a split needs the words of the user =="
+for afk in off on; do
+    n session afk "$afk" >/dev/null
+    for src in "" "recommended option" "the user:"; do
+        out="$(ndec --class split --what "three lanes: parser, colour, docs" --reversible yes ${src:+--source "$src"})"; rc=$?
+        check_rc "AFK $afk: a split with the source '$src' is refused" 6 "$rc"
+        check "AFK $afk: it is a limit ('$src')" "NEEDS A PERSON (limit)" "$out"
+    done
+    check "AFK $afk: one lane, not split, is recorded" "DECIDED" "$(ndec --class split --what "one lane, not split" --reversible yes)"
+    check "AFK $afk: with the user's words a split is recorded" "DECIDED" "$(ndec --class split --what "three lanes: parser, colour, docs" --reversible yes --source "the user: yes, make three lanes")"
+done
+
 echo "== noqueue: the digest line =="
 n decide seen >/dev/null
 out="$(ndec --class needs-person --person nice)"; rc=$?
