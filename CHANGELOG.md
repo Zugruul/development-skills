@@ -6,6 +6,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr
 
+### v0.11.5 — 2026-12-27
+
+- fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
+
 ### v0.11.4 — 2026-12-14
 
 - fix(herdr-graph-engineering): offer "Same lane, new Git worktree" when a lane needs another checkout (#957) (`b55a636b`)
@@ -64,6 +68,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr): add the herdr and herdr-development-skills plugins (`c4c151cc`)
 
 ## herdr-graph-engineering
+
+### v0.163.1 — 2026-12-27
+
+- fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
 
 ### v0.163.0 — 2026-12-27
 
