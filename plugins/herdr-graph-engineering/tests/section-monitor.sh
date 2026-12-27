@@ -56,6 +56,7 @@ M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
 check "the orchestrator routes each finding" "monitor.sh finding route --monitor M --id F --to act|user|dismiss" "$M_ORCH"
 check "the orchestrator acks what it did" "monitor.sh finding ack" "$M_ORCH"
+# shellcheck disable=SC2016  # literal backticks of the skill text
 check "a finding for the user needs a reason" '`--to user` needs `--person REASON`' "$M_ORCH"
 M_REF="$(cat "$PLUGIN/references/monitor.md")"
 check "the reference states the guard" "Read only, enforced (the guard)" "$M_REF"

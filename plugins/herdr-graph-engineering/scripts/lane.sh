@@ -1380,6 +1380,8 @@ item)
     # and its agents that wait for the user in their pane: a refused action, a permission prompt, another dialog
     blocks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .blocks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || blocks='[]'
     [ -n "$blocks" ] || blocks='[]'
+    # a refused action is the engine's to handle (refused_step), never the user's
+    blocks="$(jq -c 'map(select(.kind != "refused"))' <<<"$blocks" 2>/dev/null)" || blocks='[]'
     # an event that stayed unhandled after two reminders puts the lane under NEEDS YOU too (view.json manual)
     manual="$(jq -c --arg l "$lane" 'any(.[]?; .lane == $l and .manual == true)' "$dir/view.json" 2>/dev/null)" || manual=false
     read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" --argjson blocks "$blocks" --argjson manual "${manual:-false}" \

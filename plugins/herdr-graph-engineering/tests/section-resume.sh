@@ -190,7 +190,7 @@ out="$(r resume --repo "$R_REPO" 2>&1)"
 check "resume reads the finished agents first" "agent read claude-task-j-impl" "$(cat "$R_TMP/calls.log")"
 check "a finished agent is shown as such" "attention: impl finished: pass f00d123 (claude-task-j-impl); check and record" "$(lane_block task-j)"
 check "a finished agent: check, then record" "next: claude-task-j-impl finished: pass f00d123: check it, then lane.sh node --lane task-j --node impl --status done --result pass --ref f00d123" "$(lane_block task-j)"
-check "an agent's question not yet recorded: record it, then ask" "next: record the agent's question (lane.sh ask --lane task-k --node impl), then ask the user: impl (claude-task-k-impl) asks: /tmp/k-questions.md" "$(lane_block task-k)"
+check "an agent's question: decide it now" "next: decide the agent's question, record it (decide.sh add --lane task-k --node impl), answer the agent: impl (claude-task-k-impl) asks: /tmp/k-questions.md" "$(lane_block task-k)"
 rst "$saved_state"
 for l in task-j task-k; do lane_close_fixture r "$R_REPO" "$l" >/dev/null; done
 

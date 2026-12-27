@@ -12,7 +12,7 @@ The table [Which screen](orchestrator-needs.md#which-screen) says when this pane
 | --- | --- |
 | A password at a prompt (`sudo`) | All that you or an agent may do: run it in your own shell |
 | A secret that the program of the step asks for itself: say so with `--plain` | A decision: ask it as a question |
-| A sign-in that continues in a terminal | A slash command of your client (`session.sh add --list needs --prompt`) |
+| A sign-in that continues in a terminal | A slash command of your client (`session.sh add --list needs --person access --prompt`) |
 | A change that cannot be undone and needs the user's own YES | **An action that a check or the user refused. This is never a way around a refusal** |
 
 `add` refuses a `--types` with a token, a secret or a key that must go into a file, and names the guided set-up.

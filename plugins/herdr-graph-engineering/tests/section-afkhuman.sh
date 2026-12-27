@@ -11,7 +11,6 @@ H_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$H_TMP/state" XDG_CONFIG_H
 h() { local s="$1"; shift; (cd "$H_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 hnode() { h lane node --repo "$H_REPO" "$@" >/dev/null; }
 hready() { h ready --repo "$H_REPO" --lane "$1"; }
-hst() { h status --json --repo "$H_REPO" | jq -r --arg l "$1" ".[] | select(.lane == \$l) | $2"; }
 hclose() { h close-done --repo "$H_REPO" --lane "$1" --dry-run; }
 printf '{}' >"$H_TMP/gh.json"
 printf '%s' '{"tabs":{"w2:t2":{"tab_id":"w2:t2","workspace_id":"w2","number":2,"agent_status":"idle"}}}' >"$H_TMP/state.json"
@@ -49,4 +48,4 @@ check "and the stack is done" "lane is done" "$(hready hstack)"
 rm -rf "$H_TMP"
 export XDG_STATE_HOME="$H_STATE_OLD"
 unset XDG_CONFIG_HOME
-unset -f h hnode hready hst hclose
+unset -f h hnode hready hclose

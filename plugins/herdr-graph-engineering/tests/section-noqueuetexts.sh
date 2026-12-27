@@ -31,7 +31,6 @@ check "decide, with AFK off" "DECIDE: a question is a decision you make now." "$
 check "AFK off: what waits for the user" "WAITING FOR THE USER" "$out"
 
 echo "== noqueue: the hook =="
-nehook() { printf '%s' "$2" | ne hook "$1"; }
 mkdir -p "$XDG_STATE_HOME/herdr-graph/panes"
 ne session set --key pane --value w1:p1 >/dev/null
 ne session afk on >/dev/null
@@ -39,7 +38,6 @@ HK="$(cat "$PLUGIN/scripts/hook.sh")"
 check "the AFK text: nobody is here" "AFK is on: nobody is here. Do what the message asks. Decide each question now" "$HK"
 check "no dialog, no item" "Open no dialog and add no NEEDS YOU item." "$HK"
 check_absent "the old text is gone" "a question waits under NEEDS YOU" "$HK"
-unset -f nehook
 
 echo "== noqueue: a refused agent gets one message =="
 ne session afk off >/dev/null

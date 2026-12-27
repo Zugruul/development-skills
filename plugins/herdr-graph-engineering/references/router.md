@@ -28,7 +28,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | a fast fix: asks for `fast` by name, or says fast, or wants the pull request as soon as possible, with the gate still run | `fast` |
 | a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix`, with `--words "<the user's words>"`: `lane.sh new` refuses it without them (`--input merge=off` when the user wants no merge: the lane ends at the open pull request, and `merge.sh run --words` merges it when the user says so later; details in `hotfix.md`) |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
-| asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs`, `swipe=on` (asked with the lane type question, below) |
+| asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs`, `swipe=on` (set from the idea, below) |
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
 | asks to do or fix something that is not a code change: set up or repair a tool, a machine, a service, an account or a configuration, sort or move files, prepare a document to send (a change to the repository's files is `solo` or another changing pattern) | `task` |
 | asks why, how, where, what, whether; asks to investigate, find out, explain, compare, check | `investigate` |
@@ -66,7 +66,7 @@ About the browser check of a running environment (the `browser` node, built into
 - It exists in only `pair`, `preview` and `atomic`: never propose it for `solo`, `fast`, `investigate`, `monitor`, `review`, `improve`, `adopt`, `plan` or `task`. It never changes which pattern you recommend.
 - It runs only when the lane gets a `url`. Never guess a URL, and never propose a production one.
 
-About the inputs of a `design-report` lane. set each one from the idea; ask nothing:
+About the inputs of a `design-report` lane: set each one from the idea; ask nothing:
 
 - **Swipe step.** `--input swipe=on` only when the user asks for a like/dislike step.
 - **Design system.** The one that the idea or the repository names: `--input design_system=<it>`. Else set nothing: the research node finds it.
@@ -179,7 +179,7 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 
 1. One line per lane, at most 8 lanes: number, lane name, lane type with the reason for the recommendation, repository, branch, gate, start condition. More lanes: plan the next ones when these are done.
 2. **One answer settles the lane types of every lane in the list**, and it approves the lanes as step 3 of the orchestrate skill's "An idea arrives" does. The user can change single lines: `yes, but lane 3 as fast`. With a standing approval the list asks for the lane types only. The options: "Yes, start these lanes" (first), "Change some lines", "Not now".
-3. A type needs its own question (the push remote of `atomic`, the inputs of `design-report`): ask it in the same dialog.
+3. A type needs its own question (the push remote of `atomic`): ask it in the same dialog.
 4. Queue each lane: `lane.sh new ... --why "<reason>" --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
 
 **One lane type per lane** stays the rule for every lane outside a list (section 6). A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane") never waits for a list.

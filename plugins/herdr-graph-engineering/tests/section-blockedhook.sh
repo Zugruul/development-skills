@@ -55,7 +55,7 @@ blarge() { # lane input-json-file action-prefix
     bagent "$B_AG" idle
     : >"$B_TMP/calls.log"
     btick "$1"
-    check_eq "$1: the engine does not prompt it" "0" "$(bprompts)"
+    check_eq "$1: the engine tells it once to leave that out" "1" "$(bprompts)"
     check_eq "$1: it needs the user" "refused" "$(bv "$1" '.blocks[0].kind')"
 }
 jq -cn --rawfile t "$B_BIG" '{tool_name: "Bash", tool_input: {command: ("echo " + $t)}}' >"$B_TMP/big1.json"
@@ -79,14 +79,14 @@ bhook permission '{"tool_name":"Bash","tool_input":{"command":"cat patients.csv"
 check_eq "only what kind of action" "Run a command" "$(jq -r .action "$B_DIR/claims/r4/impl.refused.json")"
 check_absent "no text in the files" "patients.csv" "$(cat "$B_DIR"/claims/r4/*.json)"
 
-echo "== blockedhook: after the merge a refusal holds the lane, with the right words =="
+echo "== blockedhook: after the merge too, a refusal is left out =="
 blane mg
 yq -i '.state = "merged" | .graph.impl.after_merge = true' "$B_DIR/mg.yaml"
 bhook denied "$B_DENY" >/dev/null
 bhook stop "$B_STOP" >/dev/null
 bagent "$B_AG" idle
 btick mg
-check "the tick holds the lane for the user" "waits for you: an action was refused" "$B_OUT"
+check "the agent leaves the action out" "to leave the refused action out and do the rest" "$B_OUT"
 check_absent "it does not say to start it again" "start it again" "$B_OUT"
 
 echo "== blockedhook: no text tells the orchestrator to answer a permission prompt =="
@@ -97,7 +97,7 @@ check_absent "running.md: a blocked agent's approval is not relayed" "is blocked
 check_absent "running.md: no standing answer for a folder outside the checkout" "let opencode read ~/.claude" "$B_RU"
 check_absent "start-item.md: no answer to a blocked agent" "answer the blocked agent" "$(cat "$PLUGIN/references/start-item.md")"
 B_ST="$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "settings: no prompt after a refused action" "never after a refused action" "$(grep 'prompt-finish' <<<"$B_ST")"
+check "settings: a refused act is not tried in another form" "never try the same act in another form" "$B_ST"
 check_absent "settings: no standing answer to a tool permission" "tool permission prompt with no matching standing answer" "$B_ST"
 check_absent "orchestrate: Allow always is no standing answer" 'opencode "Allow always"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check_absent "agents.md: the same" "let opencode read" "$(cat "$PLUGIN/docs/agents.md")"

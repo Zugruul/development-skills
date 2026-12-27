@@ -91,10 +91,10 @@ check "question: a plain lane keeps its text" "Which base" "$(yq -r '.questions[
 echo "-- AFK never answers a marked lane's question"
 out="$(l6 lane answer --repo "$L6_REPO" --lane q1 --id "$qid" --by afk --text "yes")"; rc=$?
 check_rc "afk: an AFK answer to a marked lane is refused" 6 "$rc"
-check "afk: it says the question waits for the user" "PROTECTED LANE" "$out"
-out="$(l6 decide add --tier 1 --class answer --lane q1 --repo "$L6_REPO" --node impl --what "answer yes" --why "x" --source "the user said yes" --reversible yes --undo "none")"; rc=$?
+check "afk: it says the question waits for the user" "NEEDS A PERSON (secret)" "$out"
+out="$(l6 decide add --class answer --lane q1 --repo "$L6_REPO" --node impl --what "answer yes" --why "x" --source "the user said yes" --reversible yes --undo "none")"; rc=$?
 check_rc "afk: decide.sh refuses a decision on a marked lane's question" 6 "$rc"
-check "afk: with the reason" "PROTECTED LANE" "$out"
+check "afk: with the reason" "NEEDS A PERSON (secret)" "$out"
 l6 lane answer --repo "$L6_REPO" --lane q1 --id "$qid" --text "yes" >/dev/null; rc=$?
 check_rc "afk: the user's own answer is recorded" 0 "$rc"
 
