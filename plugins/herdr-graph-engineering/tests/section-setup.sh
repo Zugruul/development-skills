@@ -79,6 +79,56 @@ for c in "herdr pane read w1:p1" "herdr pane list" "bash x/scripts/setup.sh tria
     check_rc "guard: permitted: $c" 0 $?
 done
 check_rc "guard: a read tool on the values" 2 "$(jq -cn --arg f "$G_DIR/values.json" '{tool_name: "Read", tool_input: {file_path: $f}}' | gx data-rules guard >/dev/null; echo $?)"
+# the order of the words does not count, and each verb that reaches the pane does
+T="$(gj .terminal_id)" B="$(gj .tab_id)"
+check "open: the record has the tab" "w1:t" "$B"
+for c in "herdr pane read --lines 200 $P" "herdr pane read --source recent $P" "herdr pane wait-output --match x $P" "herdr pane wait-output --match 'a b' $P" "herdr pane rename --clear $P" "herdr pane move --new-tab $P" \
+    "herdr pane swap --source-pane w1:p1 --target-pane=$P" "herdr terminal session observe $T" "herdr terminal session control --cols 80 $T" "herdr terminal attach --takeover $T" "herdr agent prompt --timeout 500 $P hello" \
+    "herdr agent explain --json $P" "herdr tab close $B" "herdr workspace close w1" "herdr worktree remove --force --workspace w1" 'herdr pane read --lines 200 $PANE' 'herdr pane read --lines $N "${PANE}"' "herdr pane read --lines \${N} $P" \
+    "herdr pane read --lines \$(tput lines) $P" "herdr pane read --lines 200 "'\'$'\n'" $P" 'herdr tab close $TAB' 'herdr terminal session observe $T'; do
+    guard "$c" >/dev/null
+    check_rc "guard: refused: ${c//$'\n'/ }" 2 $?
+done
+for c in "herdr pane read --lines 200 w1:p1" 'herdr pane read w1:p1 --lines $N' 'herdr pane read --lines $N w1:p1' 'herdr pane rename w1:p1 $NAME' "herdr pane send-text w1:p1 the pane is $P" "herdr agent prompt --wait w1:p1 look at $P" "herdr tab close w1:t77" "herdr workspace close w7" "herdr worktree remove --workspace w7"; do
+    guard "$c" >/dev/null
+    check_rc "guard: permitted: $c" 0 $?
+done
+
+echo "== guided set-up: no agent reads the values =="
+S="$G_TMP/state/herdr-graph"
+# gtool TOOL-NAME TOOL-INPUT [FOLDER]: the exit code of the guard for that call
+gtool() { jq -cn --arg n "$1" --argjson i "$2" --arg d "${3:-$G_TMP/work}" '{tool_name: $n, tool_input: $i, cwd: $d}' | gx data-rules guard >/dev/null; echo $?; }
+for c in "cat $G_DIR/*.json" "cat $G_DIR/*" "cat $G_DIR/v*.json" "cat $G_DIR/{run,values}.json" "grep -r x $S/setups" "ls $G_DIR" "cat $G_DIR/result.json $G_DIR/values.json" "cat $G_DIR/../example-chat/values.json" "cat $S/*/*/*.json" "grep -rn x $S" "rg x $S/" \
+    "cd $S && cat setups/example-chat/*" "cd $G_DIR; cat values.json" 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/setups/example-chat/"*' "cp -r $S /tmp/x"; do
+    guard "$c" >/dev/null
+    check_rc "guard: refused: ${c//$G_TMP/T}" 2 $?
+done
+check_eq "guard: a search tool in the folder" "2 2 2" "$(gtool Grep "{\"pattern\": \"x\", \"path\": \"$G_DIR\"}") $(gtool Grep "{\"pattern\": \"x\", \"path\": \"$S/setups\"}") $(gtool grep "{\"pattern\": \"x\", \"path\": \"$S\"}")"
+check_eq "guard: a relative path in the folder of the call" 2 "$(gtool Bash '{"command": "cat setups/example-chat/*"}' "$S")"
+for c in "cat $G_DIR/result.json" "jq .state $G_DIR/run.json" "cat $G_DIR/definition.json $G_DIR/result.json" "bash x/scripts/setup.sh list" "ls $S" "grep -rn values.json $G_TMP/work" "cat $G_REPO/setups/*.json"; do
+    guard "$c" >/dev/null
+    check_rc "guard: permitted: ${c//$G_TMP/T}" 0 $?
+done
+check_eq "guard: a read tool on the result" 0 "$(gtool Read "{\"file_path\": \"$G_DIR/result.json\"}")"
+check_eq "guard: a text that only names the folder is written" 0 "$(gtool Write "{\"file_path\": \"$G_TMP/work/a.md\", \"content\": \"see $G_DIR/values.json\"}")"
+# another place for the values
+mkdir -p "$G_TMP/safe" "$G_TMP/home/keep"
+jq -c --arg v "$G_TMP/safe/chat-data" '. + {values_file: $v}' "$G_DIR/definition.json" >"$G_TMP/r" && cp "$G_TMP/r" "$G_DIR/definition.json"
+for c in "cat $G_TMP/safe/chat-data" "cat $G_TMP/safe/*" "cat $G_TMP/safe/chat-d?ta" "grep -r x $G_TMP/safe" "cd $G_TMP/safe && cat chat-data" "head -5 <$G_TMP/safe/chat-data"; do
+    guard "$c" >/dev/null
+    check_rc "guard: values_file: refused: ${c//$G_TMP/T}" 2 $?
+done
+check_eq "guard: values_file: a read tool, a search tool" "2 2" "$(gtool Read "{\"file_path\": \"$G_TMP/safe/chat-data\"}") $(gtool Grep "{\"pattern\": \"x\", \"path\": \"$G_TMP/safe\"}")"
+for c in "cat $G_TMP/safe/chat-data2" "ls $G_TMP/*" "cat $G_TMP/work/setup.yaml"; do
+    guard "$c" >/dev/null
+    check_rc "guard: values_file: permitted: ${c//$G_TMP/T}" 0 $?
+done
+jq -c --arg v "$G_TMP/home/keep/chat" '. + {values_file: $v}' "$G_DIR/definition.json" >"$G_TMP/r" && cp "$G_TMP/r" "$G_DIR/definition.json"
+for c in "cat ~/keep/chat" 'cat "$HOME/keep/chat"' 'cat ${HOME}/keep/*'; do
+    guard "$c" >/dev/null
+    check_rc "guard: values_file: refused: $c" 2 $?
+done
+jq -c 'del(.values_file)' "$G_DIR/definition.json" >"$G_TMP/r" && cp "$G_TMP/r" "$G_DIR/definition.json"
 
 echo "== guided set-up: the browser and the settings =="
 gurl() { printf '%s' "$1" | gx setup open-url --id example-chat; }
