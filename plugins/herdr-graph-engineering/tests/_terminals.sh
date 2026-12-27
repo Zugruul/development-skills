@@ -63,7 +63,7 @@ eopen() {
     E_PID=$!
     exec 7>"$E_TMP/in"
     [ -z "${E_TEXT:-}" ] || printf '%b' "$E_TEXT" >&7
-    euntil grep -qaE "q (decline it|back to the set-up)|NOT RUN" "$E_TMP/scr"
+    euntil grep -qaE "${E_WAIT:-q (decline it|back to the set-up)}|NOT RUN" "$E_TMP/scr"
     sleep 1
 }
 ekey() { printf '%b' "$1" >&7; sleep 0.4; }

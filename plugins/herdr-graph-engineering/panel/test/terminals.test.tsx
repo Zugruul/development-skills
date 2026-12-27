@@ -13,7 +13,7 @@ import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows} from '../src/model/rows.js';
 import {splitWidth} from '../src/model/layout.js';
 import {terminalLine} from '../src/model/terminals-cells.js';
-import {parseTerminals} from '../src/model/terminals.js';
+import {canRestage, parseTerminals} from '../src/model/terminals.js';
 import type {Lane, OrchestratorNeed, Terminal, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
@@ -116,6 +116,13 @@ test('the section comes before SERVERS, the filter finds a title or a lane, and 
   p.key('/');
   for (const c of 'fix-login') p.send({type: 'text', text: c} as Intent);
   assert.deepEqual(p.ctx().rows.flatMap((r) => (r.kind === 'terminal' ? [r.terminal.id] : [])), [4]);
+});
+
+test('a side pane: its row is as the others, but it is never restaged', () => {
+  const [t] = parseTerminals(JSON.stringify({v: 1, terminals: [{id: 4, state: 'failed', exit: 1, title: 'Dev server', lane: 'fix', pane: 'w2:p51', side: true}]}));
+  assert.ok(t);
+  assert.equal(canRestage(t), false);
+  assert.equal(canRestage({...t, side: false}), true);
 });
 
 test('close: one press for a terminal that does not run, two for a running one; any other key cancels', () => {
