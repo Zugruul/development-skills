@@ -176,7 +176,7 @@ test('effect: herdr agent prompt <orchestrator> <message>; no owner says so', as
 });
 
 test('sessionNeeds keeps each need\'s at, lane and repo, and the session\'s orchestrator', () => {
-  const needs = sessionNeeds('graph', JSON.stringify({orchestrator: 'graph-main', needs: [{id: 3, text: 't', at: '2026-11-30T21:40:00Z', lane: 'l', repo: '/r'}]}));
+  const needs = sessionNeeds('graph', JSON.stringify({orchestrator: 'graph-main', needs: [{id: 3, person: 'access', text: 't', at: '2026-11-30T21:40:00Z', lane: 'l', repo: '/r'}]}));
   assert.deepEqual(needs[0], {session: 'graph', id: 3, text: 't', prompts: [], at: '2026-11-30T21:40:00Z', lane: 'l', repo: '/r', orchestrator: 'graph-main'});
 });
 

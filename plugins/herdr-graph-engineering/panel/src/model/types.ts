@@ -515,6 +515,8 @@ export interface Orchestrator {
   readonly tab: string;
   /** Its session's AFK is on (src/afk.sh afk_json): the AFK card shows (model/afk.ts). Missing in an older view: off. */
   readonly afk?: boolean;
+  /** Its unseen digest lines that need the user (decide.sh, class needs-person): the number on the AFK card. Missing in an older view: 0. */
+  readonly digest?: number;
 }
 
 /** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */

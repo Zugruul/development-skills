@@ -377,7 +377,8 @@
         "asked_at": {"description": "When it was put to the user.", "$ref": "#/$defs/time"},
         "title": {"description": "A few words for a title line.", "type": "string"},
         "text": {"description": "The whole question: its first line is the question, the lines after it its detail.", "type": "string"},
-        "afk": {"description": "AFK decides it: it waits for nobody.", "type": "boolean"},
+        "person": {"description": "Why only the user can settle it (src/person.sh): access, money, secret, final or limit. Empty: the orchestrator decides it, with AFK on and off. Not in older views.", "type": "string", "enum": ["", "access", "money", "secret", "final", "limit"]},
+        "afk": {"description": "The orchestrator decides it (person is empty): it waits for nobody.", "type": "boolean"},
         "waits": {"description": "It waits for the user (the engine's one rule).", "type": "boolean"},
         "purpose": {"description": "plan-approval for the plan approval question; missing on any other.", "type": "string"},
         "approval_ok": {"type": "boolean"},
@@ -1010,7 +1011,8 @@
       "type": "object",
       "required": ["name", "session", "status", "pane", "tab"],
       "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"},
-        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"}}
+        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"},
+        "digest": {"description": "The digest lines of its session that name what needs the user (decide.sh, class needs-person) and that the user has not seen yet: the number on the AFK card. Not in older views: 0.", "type": "integer", "minimum": 0}}
     },
     "decision": {
       "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",
