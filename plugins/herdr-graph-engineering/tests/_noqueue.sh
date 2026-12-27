@@ -47,11 +47,19 @@ nftick() { HERDR_GRAPH_REVIEW_ROUNDS=1 netick "$1"; }
 nflane() { nelane "$1" two; nenode "$1" impl --status "done" --result pass; }
 # nfbrief LANE: the text of the brief that the queued lane names, or "no brief"
 nfbrief() { cat "$(nel "$1" '.queue.brief // .brief // "/none"')" 2>/dev/null || echo "no brief"; }
+# NEEDS YOU under AFK (section-afkitems*.sh): the session needs and one by title, the events after a scan, a lane as
+# the panel gets it, a question of an agent, and a digest line as an older release wrote it
+ai_needs() { ne session show --json | jq '(.needs // []) | length'; }
+ai_need() { ne session show --json | jq -r --arg t "$1" '[.needs[]? | select(.title == $t)][0].id // "none"'; }
+ai_events() { ne notify reconcile --session graph >/dev/null; ne notify list --session graph; }
+ai_view() { ne status --json --repo "$NE_REPO" --no-gh | jq -c --arg l "$1" '[.[] | select(.lane == $l)][0]'; }
+ai_ask() { local l="$1"; shift; ne lane ask --repo "$NE_REPO" --lane "$l" --kind agent "$@"; }
+ai_old() { ne decide add --by engine --class needs-person --person "$1" --lane "$2" --repo "$NE_REPO" --what "$3" --why "an older release wrote it"; }
 ne_end() {
     export XDG_STATE_HOME="$NE_STATE_OLD"
     unset XDG_CONFIG_HOME
     rm -rf "${NE_TMP:?}"
-    unset -f ne netick nel neopen nenode nedig nelane necases ne_end nditems nfsetup nfasks nftick nflane nfbrief
+    unset -f ne netick nel neopen nenode nedig nelane necases ne_end nditems nfsetup nfasks nftick nflane nfbrief ai_needs ai_need ai_events ai_view ai_ask ai_old
 }
 
 # necases AFK: every case of the engine in one repository: the lanes first, then 3 ticks for all of them
