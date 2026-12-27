@@ -334,6 +334,57 @@ test('a row that asks for its deletion: a press on a port that shows opens it, o
   assert.deepEqual(press(46, col), [null, null]);
 });
 
+const GAME = srv('local', 'game', {links: [], ports: [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: false}, {label: 'admin', host: '[::1]', port: 4001, proto: 'tcp', check: false}], items: [item(1, 'Two players join')]});
+const gameRes = (state: ServerResult['state'], why: string): ServerResult => ({how: 'socket', url: 'udp://127.0.0.1:4000', state, why, at: AT, denied: false});
+
+test('a server that is not a web page: its ports are read, a bad one is left out, and an old file has none', () => {
+  const [s, old] = parseServers(JSON.stringify({v: 1, servers: [{type: 'local', id: 'game', links: [], items: [], ports: [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: true},
+    {label: 'a', host: '127.0.0.1', port: 0, proto: 'udp'}, {label: 'b', host: 'h; rm', port: 1, proto: 'udp'}, {label: 'c', host: 'h', port: 1, proto: 'icmp'}, {label: 'd', host: 'h', port: '1', proto: 'tcp'}, 5]}, {type: 'local', id: 'old', links: [], items: []}]}));
+  assert.deepEqual(s?.ports, [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: true}]);
+  assert.equal(old?.ports, undefined);
+  assert.deepEqual(parseResults(JSON.stringify({v: 1, results: [gameRes('up', '')]})).map((r) => r.how), ['socket']);
+});
+
+test('the state of a server that is not a web page: up, down and unknown, in the row and in the detail', () => {
+  const at = Date.parse(NOW);
+  assert.equal(serverState(GAME, [gameRes('up', '')], at).state, 'up');
+  assert.equal(serverState(GAME, [{...gameRes('up', ''), how: 'port'}], at).why, 'not checked yet', 'a result of a link is not one of a port');
+  const both = {...GAME, links: [link('stats', 'http://localhost:4300')]};
+  assert.equal(serverState(both, [gameRes('up', '')], at).why, 'not checked yet', 'the first link comes before the first port');
+  assert.equal(serverState({...both, ports: both.ports.map((p, i) => ({...p, check: i === 0}))}, [gameRes('up', '')], at).state, 'up', 'the one with the check gives the state');
+  const shown = (state: ServerResult['state'], why: string): string => {
+    const snap = snapOf([GAME], [gameRes(state, why)]);
+    assert.match(rowText(snap, 'game', 60), new RegExp(`${{up: '●', down: '×', unknown: '\\?'}[state]} local - game {2}:4000 udp :4001 tcp +0/1`));
+    return frame(snap, 60, 30, {cursorId: idOf(snap, 'game'), mode: 'detail'});
+  };
+  assert.match(shown('up', ''), /local - game +● up 0\/1/);
+  const down = shown('down', 'no program listens on udp port 4000');
+  assert.match(down, /× down/);
+  assert.match(down, /no program listens on udp port 4000/);
+  const unknown = shown('unknown', 'the sockets of Windows cannot be read');
+  assert.match(unknown, /the sockets of Windows cannot be read · r checks again/);
+  assert.match(unknown, /PORTS/);
+  assert.match(unknown, /game +127\.0\.0\.1:4000 udp +\[copy\]/);
+  assert.doesNotMatch(unknown, /LINKS|\[open\]|:\/\//);
+});
+
+test('a port is never opened: a press selects, o says why, y copies host:port', () => {
+  const p = panel(snapOf([FIX, GAME], []), 60);
+  p.pick('fix-login');
+  const r = p.ctx().rows.findIndex((x) => x.kind === 'server' && x.server.id === 'game');
+  assert.equal(p.send({type: 'click', line: p.ctx().layout.listTop + r, col: '  ? local - game  :4'.length}), null);
+  assert.equal(p.ctx().rows[p.at()]?.id, serverRowId(GAME));
+  assert.equal(p.key('o'), null);
+  assert.match(p.state.message, /127\.0\.0\.1:4000 udp is not a web page/);
+  p.key('', {return: true});
+  assert.deepEqual(p.key('y'), {type: 'copyText', text: '127.0.0.1:4000', what: 'game'});
+  assert.deepEqual(p.click('[copy]', 1), {type: 'copyText', text: '[::1]:4001', what: 'admin'});
+  assert.equal(p.key('', {return: true}), null, 'Enter opens nothing');
+  p.key('G');
+  assert.ok(p.key(' ')?.type === 'serverTick', 'the items come after the ports');
+  assert.deepEqual(p.key('y'), {type: 'copyText', text: '127.0.0.1:4000', what: 'game'}, 'on an item: what gives the state');
+});
+
 test('delete takes two steps, by x or by its button; any other key cancels it', () => {
   const p = panel(snapOf(EIGHT), 60);
   p.pick('fix-login');
@@ -473,6 +524,15 @@ test('copy: the first clipboard program that works gets the link; with none, the
   assert.equal(osc, `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
   assert.equal(none.ok, true);
   assert.ok(none.message.includes(text) && /no clipboard program/.test(none.message), none.message);
+});
+
+test('copy: host:port of a port goes to the clipboard as it is; another text does not', async () => {
+  stub(join(bin, 'clip-stub'), `cat >"${root}/clipboard"`);
+  for (const text of ['127.0.0.1:4000', '[::1]:4001', 'game.example.test:4000']) {
+    assert.equal((await real().run({type: 'copyText', text, what: 'game'})).ok, true, text);
+    assert.equal(readFileSync(join(root, 'clipboard'), 'utf8'), text);
+  }
+  assert.equal((await real().run({type: 'copyText', text: 'h; rm:1', what: 'game'})).ok, false);
 });
 
 test('open: a server link goes to the web browser of browser-cmd.sh; a link that is no web link is refused', async () => {
