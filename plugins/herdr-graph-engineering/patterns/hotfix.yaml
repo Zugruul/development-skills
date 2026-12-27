@@ -9,7 +9,7 @@ nodes:
   pr:
     pr: draft
     needs: [impl]
-  # after the merge (merge.sh, auto-merge on): the fix is checked on the base; a fail asks the user
+  # after the merge (merge.sh, auto-merge on): the fix is checked on the base; after a fail the orchestrator decides
   assert:
     agent: asserter
     access: read

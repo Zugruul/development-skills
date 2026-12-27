@@ -50,7 +50,7 @@ bash "../../scripts/terminal.sh" add --title "Migrate the live database" --why "
 | --- | --- |
 | `OPENED N below the chat` | The user is present. The pane opens, and its program takes the focus when it runs. With no room: `in a tab` |
 | `QUEUED N` | Another one is open first, or a guided set-up. This one opens by itself after it |
-| `HELD N` | AFK is on, or no pane could open. It waits under NEEDS YOU, and `[focus]` opens it. AFK never starts one |
+| `HELD N` | No pane could open: it waits under NEEDS YOU, and `[focus]` opens it. Or AFK is on: it is a digest line, and the NEEDS YOU item comes when AFK goes off. AFK never starts one |
 
 The focus moves only when the program has the terminal, never while a shell has the pane. So text that the user types for you cannot run in a shell. Text that comes after that moment starts nothing. The pane then says that text was typed there, and the user presses Enter once to go on.
 

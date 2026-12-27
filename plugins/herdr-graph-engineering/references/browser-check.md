@@ -4,11 +4,11 @@ A `browser-check` node checks a lane's front-end change in a real browser, read-
 
 The node name is `browser-check`: node names use `[a-z0-9-]`, so the `browser_check` of a request is written with a hyphen.
 
-## When to offer it
+## When to add it
 
-Offer it when the idea changes what a user sees or does in a browser and unit tests do not reach it: a server template or partial, a client script, event wiring, a DOM swap after a request, styles or classes set by code, a timed effect (a highlight, a toast, a debounce). Recommend it when the user asks to check the change in a browser, or when the change swaps DOM after a request.
+Add it when the idea changes what a user sees or does in a browser and unit tests do not reach it: a server template or partial, a client script, event wiring, a DOM swap after a request, styles or classes set by code, a timed effect (a highlight, a toast, a debounce). Always add it when the user asks to check the change in a browser, or when the change swaps DOM after a request.
 
-Do not offer it for back-end only changes, documentation, or a page with no client script. It is not a replacement for an end-to-end test the repository already runs: when one covers the change, the gate runs it and this node is not needed.
+Do not add it for back-end only changes, documentation, or a page with no client script. It is not a replacement for an end-to-end test the repository already runs: when one covers the change, the gate runs it and this node is not needed.
 
 ## How to add it to a lane
 
@@ -17,7 +17,7 @@ The pattern language has no condition on the files a change touches: `when:` onl
 1. Take the pattern the router picked (`solo`, `pair`, `preview`, `atomic`, `fast`).
 2. Add one `browser-check` node after the gate: `needs` the gate node, `when: pass`, `access: read`, and `retry: { to: impl, on: fail }` (the implementer's node in that pattern). Add the three video inputs to `inputs:` and the line `Video: record_video={record_video}, video_post={video_post}, video_host={video_host}.` to the node's brief ("Video options").
 3. Write the graph to `<scratch>/<lane>.yaml` and validate it: `check-pattern.sh <file> --repo <repo>`.
-4. Offer it in the lane type question as `custom: <pattern>-browser` (the orchestrate skill, "Offer the lane type"), with its graph as the preview. Start it with `lane.sh new --pattern <pattern>-browser --pattern-file <file> --input record_video=off --input video_post=none --input video_host=release`. Change a video input only when the user asks for it.
+4. Start it with `lane.sh new --pattern <pattern>-browser --pattern-file <file> --input record_video=off --input video_post=none --input video_host=release`. Change a video input only when the user asks for it.
 
 In a pattern with a reviewer, put the node before the review (`review` then needs `browser-check`), so the reviewer reads the browser report too. A repository that wants the node on every lane copies such a graph into its own `.herdr-graph/patterns/`.
 

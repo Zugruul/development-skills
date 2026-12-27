@@ -4,7 +4,7 @@
 
 The item of a prepared terminal is never such an event: open no dialog for it ([prepared-terminals](prepared-terminals.md)).
 
-`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It acts only while AFK is off. With AFK on, the AFK rules decide (the `settings` skill, `afk`): first resolve the item yourself when it is simple and non-destructive (that skill's tier 1 tables), and record it; only what you cannot resolve waits under NEEDS YOU, with a Herdr notification, and no dialog. A click in the graph panel (`[start]` or an answer) is the one exception: the user is there for that item, so it gets one dialog with previews, as below, and AFK stays on. With auto-ask off, nothing here applies: an unasked question only waits under NEEDS YOU, as before.
+`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It puts an item to the user at once, with AFK off. Only an item with a reason of [needs-person.md](needs-person.md) exists, so only these are asked. With AFK on there is no item and no dialog; a click in the graph panel is the one exception (the `settings` skill, `afk`, "When the user is back"). With auto-ask off, a question waits under NEEDS YOU.
 
 ## The events
 
@@ -12,11 +12,11 @@ While auto-ask acts, the watcher sends one event for each new NEEDS YOU item. Th
 
 | Event item | The item | Record it with |
 | --- | --- | --- |
-| `<lane>/<node> ask-user #N` | question N of the lane, never put to the user: an agent's question, a human node's question, a failure or stuck question | `lane.sh asked --lane L --id N` before the dialog, `lane.sh answer --lane L --id N --text "<answer>"` after it |
+| `<lane>/<node> ask-user #N` | question N of the lane, which only the user can settle, never put to them | `lane.sh asked --lane L --id N` before the dialog, `lane.sh answer --lane L --id N --text "<answer>"` after it |
 | `<lane>/<node> ask-plan #N` | question N, a plan that waits for the user (`lane.sh plan`), with or without auto-ask: its options are approve, decline, steer and fix (`running.md`, "A plan that waits for the user") | `lane.sh asked --lane L --id N` before the dialog; the answer as `running.md` says |
-| `<lane>/- ask-need #N` or `session/- ask-need #N` | need N of the session list: an investigator's action item, a relayed ask, a need of your own | `session.sh del --list needs --id N` once the user answered or dismissed it |
+| `<lane>/- ask-need #N` or `session/- ask-need #N` | need N of the session list | `session.sh del --list needs --id N` once the user answered or dismissed it |
 
-An agent that waits for the user in its own pane (a refused action, an open permission prompt: events `refused` and `blocked`) gets no dialog: only the user acts, in that pane. Tell the user in one short message (`running.md`, "A permission prompt is only the user's").
+An agent with an open permission prompt (event `blocked`) gets no dialog: only the user acts, in that pane. Tell the user in one short message (`running.md`, "A permission prompt is only the user's").
 
 The event closes when the item leaves NEEDS YOU: the question is asked, or the need is deleted. The stop hook names the same dialog form while a question stays unasked.
 

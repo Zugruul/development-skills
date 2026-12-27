@@ -27,7 +27,7 @@ bash scripts/ingest.sh new --repo DIR --source github --instance devskills-bugs 
 - `--words`: the user's words that ask for hotfix lanes. It is needed when `lane-pattern` is `hotfix` (`MISSING WORDS`, exit 2), also with `ingest.sh set --key lane-pattern --value hotfix`. `lane.yaml` keeps them, and each lane this lane feeds gets them.
 - `--set KEY=VALUE`: a setting (see "Settings"). Each value is checked: `UNKNOWN SETTING` or `BAD VALUE`, exit 2.
 
-Ask the user before you start one, like any lane. Show the source, the scope, the query, the mode and the gate.
+Start one when the user asks for it. Show the source, the scope, the query, the mode and the gate. It never starts from your own idea: its items come from an outside source (`limit`).
 
 ## Disk layout
 

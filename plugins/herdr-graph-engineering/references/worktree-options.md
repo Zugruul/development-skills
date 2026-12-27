@@ -2,20 +2,20 @@
 
 A lane sometimes needs a checkout it does not have: a checkout of another repository, or a second checkout of its own repository (for example, when its only other checkout is on another lane's branch).
 
-Its agent or the orchestrator then asks the user before it makes one. This file lists the options to offer.
+Its agent asks the orchestrator before it makes one (`NEED DECISION:`). The orchestrator decides with this list and records it.
 
 ## The options
 
-Offer these options, in this order:
+The options, in this order:
 
 1. **Herdr worktree**: a new Herdr workspace, made with the `herdr:worktree` skill.
 2. **Pure Git worktree**: `git worktree add`, with no Herdr workspace.
 3. **Same lane, new Git worktree**: the current lane's agent makes a pure Git worktree and does that repository's work itself, as part of the same lane. No new lane and no new agent.
 4. **Skip**: no new worktree.
 
-When you recommend one option, put it first and add "(Recommended)" to its label. The other options keep their order.
+Take option 3 when the work is part of the lane and is small. Take option 1 when it needs its own lane. Take option 4 when the lane can end without it.
 
-Every option states the branch, the base (ref and commit) and the exact path, as for any worktree.
+The answer states the branch, the base (ref and commit) and the exact path, as for any worktree.
 
 A lane agent asks with a `NEED DECISION:` line and the `question` RESULT, as its role says. It makes no worktree before the answer.
 

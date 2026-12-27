@@ -3,7 +3,7 @@
 # reports to the orchestrator what happened: who works now, moving, waiting on a named thing, or
 # STUCK, with evidence. It changes nothing and never steers: each symptom is one finding with a
 # proposed action, tier and confidence (monitor.sh finding raise), an event the orchestrator routes:
-# act, ask the user, or dismiss. The monitor never writes to NEEDS YOU. The engine never runs the
+# act, lane, dismiss, or the user for a reason of references/needs-person.md. The monitor never writes to NEEDS YOU. The engine never runs the
 # stuck timer on it (its agent waits between checks: "watching"). When every target meets its until
 # (monitor.sh until), the engine asks the agent for its final report, records it, and the lane moves
 # to DONE. Its open state is monitoring (src/state.sh): it moves only between MONITORING, DONE and
