@@ -62,9 +62,10 @@ eopen() {
     [ -z "${E_SIZE:-}" ] || cmd="stty $E_SIZE; $cmd"
     [ -z "${E_IN:-}" ] || cmd="export HERDR_PANE_ID=$E_IN; $cmd"
     case "$E_TTY" in
-        # through a pipe: the BSD script takes no named pipe as its input
-        linux) (cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -qec "$cmd" /dev/null >"$E_TMP/scr" 2>&1) & ;;
-        bsd) (cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -q /dev/null bash -c "$cmd" >"$E_TMP/scr" 2>&1) & ;;
+        # trap: bash 5.3 starts a job in the background with SIGINT ignored, and then no Ctrl+C reaches the program; the
+        # shell of a real pane does not. Through a pipe: the BSD script takes no named pipe as its input
+        linux) (trap - INT; cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -qec "$cmd" /dev/null >"$E_TMP/scr" 2>&1) & ;;
+        bsd) (trap - INT; cd "$E_REPO" && cat "$E_TMP/in" | "${E_ENV[@]}" script -q /dev/null bash -c "$cmd" >"$E_TMP/scr" 2>&1) & ;;
     esac
     E_PID=$!
     exec 7>"$E_TMP/in"
