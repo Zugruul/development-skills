@@ -137,10 +137,11 @@
 #                                         moved entry leaves the file; one without a lane or whose lane.sh
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
-#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
+#   session.sh add --list needs --person access|money|secret|final|limit --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
 #                                         [--lane L --repo R] [--pane P] [--terminal N]
-#                                         the orchestrator itself needs the user (a slash command only
-#                                         the user can type, a restart, a decision): the graph panel shows
+#                                         what only the user can do, with its reason (references/needs-person.md; none:
+#                                         DECIDE IT, exit 6). Under AFK: one digest line, DIGEST <id>, no item.
+#                                         With AFK off the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
 #                                         words of the text) with [x], which removes it (del), then the
 #                                         text and one line per prompt (notify.sh prompt).
@@ -190,13 +191,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/prefs.sh"
 # shellcheck source=src/files.sh
 . "$HERE/src/files.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0 limit=""
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0 limit="" person=""
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -222,6 +225,7 @@ while [ $# -gt 0 ]; do
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
         --limit) need_value "$1" $#; limit="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --pane) need_value "$1" $#; pane="$2"; shift 2 ;;
@@ -315,6 +319,9 @@ add)
     done
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
+    # an item for the user needs a reason of the list; under AFK it is one digest line (src/person.sh)
+    [ "$list" = needs ] || [ -z "$person" ] || die "--person is only for --list needs" 2
+    [ "$list" != needs ] || person_gate "$person" "$session" "$lane" "$repo" "${title:-${text%%$'\n'*}}" "$text"
     update '.next_id as $id | .next_id += 1
             | .[$l] += [{id: $id, text: $t, at: $now}
                         + (if $lane != "" then {lane: $lane} else {} end)
@@ -325,10 +332,11 @@ add)
                         + (if $ti != "" then {title: $ti} else {} end)
                         + (if $g == 1 then {group: true} else {} end)
                         + (if $pn != "" then {pane: $pn} else {} end)
+                        + (if $per != "" then {person: $per} else {} end)
                         + (if $lim != "" then {limit: ($lim | split(",") | map(select(. != "")))} else {} end)
                         + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)]' \
         --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
-        --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
+        --arg per "$person" --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list

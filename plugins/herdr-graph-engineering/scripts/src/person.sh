@@ -39,3 +39,16 @@ person_limit() {
             and ((.lane // "") == "" or .lane == $l) and ((.repo // "") == "" or $r == "" or .repo == $r)) | .text][0] // empty
         | gsub("[\r\n]+"; " ")' --args "$@" <<<"$sj" 2>/dev/null
 }
+
+# person_gate REASON SESSION LANE REPO WHAT WHY [NODE]: the one gate of every item for the user (session.sh add
+# --list needs, lane.sh ask). 0: AFK is off and REASON is of the list, the caller adds its item. With AFK on it
+# writes the digest line in place of the item, prints DIGEST <id> and exits 0. No reason: the refusal, exit 6.
+person_gate() {
+    local out
+    person_ok "$1" || { person_refusal >&2; exit 6; }
+    [ "$(afk_json "$2" | jq -r .state)" = on ] || return 0
+    out="$(bash "$HERE/decide.sh" add --session "$2" --class needs-person --person "$1" --lane "${3:-session}" --repo "${4:-$(pwd)}" \
+        --what "$5" --why "${6:-only the user can do it}" ${7:+--node "$7"} 2>&1)" || die "the digest line could not be written: $(head -1 <<<"$out")" 1
+    printf '%s\n' "$out"
+    exit 0
+}

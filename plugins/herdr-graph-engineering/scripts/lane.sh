@@ -126,12 +126,12 @@
 #                                                 Refused (6) on a merged or done lane. An ask-plan event wakes the orchestrator.
 #   lane.sh plan --lane L --withdraw              withdraw the open plan item: PLAN <lane> withdrawn <count>
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
-#   lane.sh answer --lane L [--id N] [--by user|afk] --text A
+#   lane.sh answer --lane L [--id N] [--by user|orchestrator] --text A
 #                                                 record the user's answer to one question (--id may be left out
 #                                                 while only one is open). It acknowledges the node's question event
 #                                                 (notify.sh ack). A node blocked by it returns to running
 #                                                 while its agent is live (or liveness is unknown), else to waiting.
-#                                                 --by: who answered, user (default) or afk (the AFK path), as answered_by
+#                                                 --by: who answered, user (default) or orchestrator (it decided), as answered_by
 #   lane.sh tab-answer --lane L --node N [--until TIME] [--text A] [--live]
 #                                                 the user answered the agent of N in its own tab (hook.sh; the engine for a
 #                                                 client with no hooks): each open question of that agent asked until TIME
@@ -316,7 +316,7 @@
 #                                                 .data_requests by its id (<lane>-dr<n>), with history line T.
 #                                                 Ids, names, states and checked request text only, never fetched data.
 #                                                 A question of kind data-request is answered only through
-#                                                 data-rules.sh allow|deny (never --by afk); its withdraw closes the request
+#                                                 data-rules.sh allow|deny (never --by orchestrator); its withdraw closes the request
 #   lane.sh settle --lane L                      engine.sh, on a verified merge: nodes not done (but those marked
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
@@ -431,6 +431,8 @@ ot_begin
 . "$HERE/src/defn.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/epics.sh
@@ -573,7 +575,7 @@ switch_running() {
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" cfrom="" cident="" old_id="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-typewords="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
+typewords="" person="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
@@ -660,6 +662,7 @@ while [ $# -gt 0 ]; do
         --url) need_value "$1" $#; urls="$(jq -cn --argjson u "$urls" --arg v "$2" '$u + [$v]')"; shift 2 ;;
         --option) need_value "$1" $#; noptions=$((noptions + 1))
             options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
         --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --file) need_value "$1" $#; gfile="$2"; qfiles+=("$2"); shift 2 ;;
@@ -1727,7 +1730,9 @@ retry)
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
-    [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
+    [ -n "$text" ] || usage "lane.sh ask --lane L --text Q --person REASON [--node N]"
+    # only what needs a person is a question for the user (src/person.sh); the rest is decided
+    person_ok "$person" || { person_refusal >&2; exit 6; }
     case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle | start) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, start, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
@@ -1823,6 +1828,8 @@ ask)
         text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
         title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
+    # AFK on: one digest line in place of the question (a marked lane: only its protected notice)
+    person_gate "$person" "$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")" "$lane" "$repo" "${title:-${text%%$'\n'*}}" "$text" "$node"
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -1840,6 +1847,7 @@ ask)
     esac
     if [ -n "$over" ]; then
         update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
+            | .person = $per
             | (if $ti != "" then .title = $ti else . end)
             | (if $pu != "" then .purpose = $pu else . end)
             | (if $src != "" then .source = $src else . end)
@@ -1850,10 +1858,11 @@ ask)
             | (if $pw then .plan = true else . end)) | sync
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
-            --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+            --arg per "$person" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+        | .questions[-1].person = $per
         | (if $ti != "" then .questions[-1].title = $ti else . end)
         # .engine: the first line of a question the engine recorded, as its tick names it; .round: the round
         # of the lane a person was asked in, so an answer counts for that run of the node only
@@ -1868,7 +1877,7 @@ ask)
         | (if $pw then .questions[-1].plan = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg per "$person" --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)
@@ -1937,24 +1946,24 @@ asked)
     update "$QJQ"' migrate | (.questions[] | select(.id == ($i | tonumber))).asked_at = $now' "question $id put to the user" --arg i "$id" ;;
 answer)
     need_lane
-    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|afk] --text A"
-    # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless AFK decided it
-    case "$by" in '' | user | afk) ;; *) die "--by must be user or afk" 2 ;; esac
-    # a marked lane's question never gets an AFK answer: it parks under NEEDS YOU for the user
-    [ "$by" != afk ] || [ -z "$(lane_data_tags)" ] || die "PROTECTED LANE: lane $lane has a data mark; its questions wait for the user (no AFK answer)" 6
+    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|orchestrator] --text A"
+    # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless the orchestrator decided it
+    case "$by" in '' | user | orchestrator) ;; afk) by=orchestrator ;; *) die "--by must be user or orchestrator" 2 ;; esac
+    # a marked lane's question, a data request and a merge are never answered by the orchestrator
+    [ "$by" != orchestrator ] || [ -z "$(lane_data_tags)" ] || die "NEEDS A PERSON (secret): lane $lane has a data mark; only the user answers its questions" 6
     pick_question
     # a data request (data-rules.sh request) is decided only by the user, through data-rules.sh allow or
-    # deny: never an AFK answer (tier 3), never a plain answer that would start nothing
+    # deny: never by the orchestrator, never a plain answer that would start nothing
     qkind="$(read_json "$file" | jq -r --arg i "$id" '[(.questions // [])[] | select((.id | tostring) == $i) | .kind // ""][0] // ""')"
     if [ "$qkind" = data-request ]; then
-        [ "$by" != afk ] || die "TIER 3: a data request waits for the user; no AFK answer" 6
+        [ "$by" != orchestrator ] || die "NEEDS A PERSON (secret): only the user decides a data request" 6
         [ "${HERDR_GRAPH_DATA_DECIDE:-}" = 1 ] ||
             die "DATA REQUEST: question $id is a data request; decide it with the user's words: data-rules.sh allow|deny --lane $lane --id <request id> --words \"<their words>\"" 6
     fi
     # the merge question of a done lane (engine.sh): only the user answers it, and a plain "merge it" or yes
     # merges (merge.sh run --words, which answers the question itself). Any other answer keeps the lane
     if [ "$qkind" = merge ]; then
-        [ "$by" != afk ] || die "NOT ANSWERED: the merge of lane $lane waits for the user; no AFK answer" 6
+        [ "$by" != orchestrator ] || die "NOT ANSWERED: the merge follows auto-merge; recorded as ready to merge" 6
         if jq -Rse 'ascii_downcase | gsub("[\\s,.!]+"; " ") | gsub("^ | $"; "")
             | test("^(yes|y|ok|okay|sure|((yes|ok|okay|sure|please) )*merge( it| this| the pr| the pull request)?( now| please)*)$")' >/dev/null <<<"$text"; then
             exec bash "$HERE/merge.sh" run --repo "$repo" --lane "$lane" --words "$text"
