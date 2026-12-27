@@ -3,7 +3,7 @@
 
 import {fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import type {Row} from './row-model.js';
+import {foldSign, type Row} from './row-model.js';
 import {hostPort, itemMark, serverName, serverPorts, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
 import type {Server} from './types.js';
 
@@ -21,12 +21,19 @@ const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
 /** `left`, then `right` at the end of the row; the left part must fit before it. */
 const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
 
-/** "SERVERS (8)      5 up · 1 down · 2 unknown". */
-export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number): Line {
-  const title = `SERVERS (${row.count})`;
-  const parts = (['up', 'down', 'unknown', 'ended'] as const).filter((s) => row.states[s] > 0).map((s) => `${row.states[s]} ${s}`).join(' · ');
-  const room = w - title.length - 1;
-  return parts && room >= 4 ? ends([seg(title, 'cyan', true)], [seg(fit(parts, room), 'grey')], w) : [seg(title, 'cyan', true)];
+/** The counts of the header, in this order. */
+const COUNTS: readonly ServerStateName[] = ['up', 'down', 'unknown', 'ended'];
+/** The counts that go, one at a time, while the line is too narrow; down never goes before these. */
+const DROP: readonly ServerStateName[] = ['ended', 'unknown', 'up'];
+
+/** "SERVERS (8) ▾      5 up · 1 down · 2 unknown", the down count in its colour; the same line, with ▸, is all that a folded section shows. selected: the cursor is on it. */
+export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number, selected = false): Line {
+  const left: Line = [...(selected ? [seg('› ', 'fg')] : []), seg(`SERVERS (${row.count})`, 'cyan', true), seg(foldSign(row.fold), 'grey')];
+  const counts = (names: readonly ServerStateName[]): Line => names.flatMap((s, i): Seg[] => [...(i ? [seg(' · ', 'grey')] : []), seg(`${row.states[s]} ${s}`, s === 'down' ? STATE_COLOR.down : 'grey')]);
+  let shown: readonly ServerStateName[] = COUNTS.filter((s) => row.states[s] > 0);
+  for (const s of DROP) if (width(left) + 1 + width(counts(shown)) > w) shown = shown.filter((x) => x !== s);
+  const right = counts(shown);
+  return right.length && width(left) + 1 + width(right) <= w ? ends(left, right, w) : left;
 }
 
 const countText = (row: {readonly done: number; readonly total: number}): string => (row.total === 0 ? '' : `${row.done}/${row.total}${row.done === row.total ? ' ✓' : ''}`);

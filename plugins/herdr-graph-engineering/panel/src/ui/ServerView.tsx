@@ -9,9 +9,13 @@ import {theme} from './theme.js';
 
 const Segs = ({line, hoverLink = null}: {readonly line: Line; readonly hoverLink?: string | null}) => <>{line.map((s, i) => <SegText key={i} s={s} hoverOpen={hoverLink} />)}</>;
 
-/** "SERVERS (8)      5 up · 1 down · 2 unknown". */
-export function ServersHead({row, width}: {readonly row: Extract<Row, {kind: 'servershead'}>; readonly width: number}) {
-  return <Text wrap="truncate-end"><Segs line={serversHeadLine(row, width)} /></Text>;
+/** "SERVERS (8) ▾      5 up · 1 down · 2 unknown"; the cursor on it: "›" before it, the selection colour, as SectionHeader. */
+export function ServersHead({row, width, selected}: {readonly row: Extract<Row, {kind: 'servershead'}>; readonly width: number; readonly selected: boolean}) {
+  return (
+    <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
+      <Text wrap="truncate-end"><Segs line={serversHeadLine(row, width, selected)} /></Text>
+    </Box>
+  );
 }
 
 /** A server of the list: its mark, its name, its ports (links), its count; one that waits for its deletion has a red [confirm deletion?]. */

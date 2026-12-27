@@ -29,7 +29,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -207,6 +207,8 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);
+  // SERVERS: a click on its header folds or unfolds the section, as on NEEDS YOU's
+  if (target?.kind === 'servershead') return () => sectionFold(state, 'servers', !state.serversOpen, ctx);
   // a section header's [collapse] [expand] fold or unfold every lane card of that section; NEEDS YOU's [address all] sends every item
   if (target?.kind === 'header') {
     const all = addressAllButton(target, listWidth);
@@ -214,7 +216,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
     if (b) return () => foldGroup(state, target.section, b.open, ctx);
     // NEEDS YOU: a click on the header (▸ or ▾, its words) folds or unfolds the section
-    return target.section === 'needs' ? () => needsFold(state, !state.needsOpen) : null;
+    return target.section === 'needs' ? () => sectionFold(state, 'needs', !state.needsOpen, ctx) : null;
   }
   if (!target || !isSelectable(target)) return null;
   return () => rowClick(state, target, idx, line, col, ctx);
