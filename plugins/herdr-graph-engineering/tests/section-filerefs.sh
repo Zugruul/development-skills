@@ -276,6 +276,7 @@ check "the lane on wins" "OPENED $A/sun.png" "$(fr open-files show --repo "$F_RE
 : >"$F_LOG"
 fr session afk on --session graph >/dev/null
 check "AFK on: nothing opens" "NOT SHOWN: AFK is on" "$(fr open-files show --repo "$F_REPO" --lane f --id 2 --yes)"
+check_absent "AFK on: it names no waiting item" "NEEDS YOU" "$(fr open-files show --repo "$F_REPO" --lane f --id 2 --yes)"
 check "no program started" "0" "$(fopened)"
 fr session afk off --session graph >/dev/null
 check "HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off" "AUTOOPENFILES off (user)" "$(HERDR_GRAPH_AUTO_OPEN_FILES=off fr session setting auto-open-files status --session graph)"
