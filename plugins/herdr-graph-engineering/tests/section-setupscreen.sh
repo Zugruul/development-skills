@@ -54,6 +54,9 @@ gstopped() { [ "$(gj .state)" = stopped ]; }
 ghup
 gclose
 guntil gstopped
+# the event comes after the record
+gtold() { gx notify list --session graph | grep setup-stopped | grep -qv acknowledged; }
+guntil gtold
 check_eq "closed: stopped" stopped "$(gj .state)"
 check_eq "closed: the event comes" 1 "$(gx notify list --session graph | grep setup-stopped | grep -vc acknowledged)"
 check_eq "closed: what was saved stays" "$G_ID" "$(jq -r .values.app_id "$G_DIR/values.json")"
