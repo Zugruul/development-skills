@@ -25,7 +25,7 @@ export function parseTerminals(text: string): Terminal[] {
     if (typeof setup === 'string' && setup) return [];
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || !isState(state)) return [];
     return [{id, state, title: line(t['title']) || `terminal ${id}`, lane: line(t['lane']), exit: typeof exit === 'number' ? exit : null,
-      pane: typeof pane === 'string' && /^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(pane) ? pane : ''}];
+      pane: typeof pane === 'string' && /^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(pane) ? pane : '', ...(t['side'] === true ? {side: true} : {})}];
   });
 }
 
@@ -39,7 +39,7 @@ export function listedTerminals(terminals: readonly Terminal[], needs: readonly 
 export const terminalStateText = (t: Terminal): string => (t.state === 'failed' && t.exit !== null ? `failed ${t.exit}` : t.state);
 
 /** Whether the same command can wait for Enter again: never one that the user declined. */
-export const canRestage = (t: Terminal): boolean => t.state === 'failed' || t.state === 'lost';
+export const canRestage = (t: Terminal): boolean => !t.side && (t.state === 'failed' || t.state === 'lost');
 
 export const terminalRowId = (t: Pick<Terminal, 'id'>): string => `T${ID_SEP}${t.id}`;
 

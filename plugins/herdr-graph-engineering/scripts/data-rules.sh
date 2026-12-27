@@ -2216,7 +2216,7 @@ dr_terminal_guard() { # the tool input
     f="$(state_root)/terminals.json"
     text="$(jq -r '.tool_input | if type == "object" then (.command // .cmd // "") else "" end | if type == "array" then map(tostring) | join(" ") else tostring end' <<<"$1" 2>/dev/null)" || return 0
     text="$(dr_strip_heredocs "$text")"
-    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | .state as $s | ((.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"), (.tab // "" | select(. != "") | "tab \(.)")' "$f" 2>/dev/null)"
+    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | (if .side == true then "waiting" else .state end) as $s | ((.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"), (.tab // "" | select(. != "") | "tab \(.)")' "$f" 2>/dev/null)"
     # one part of the call a line (split at |, ;, & and brackets), with no quotes and backslashes
     hit="$(printf '%s\n' "$text" | tr -d "\"'\\" | tr '|;&()`{}' '[\n*]' | awk -v open="$open" '
         BEGIN { n = split(open, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], p, " "); if (p[1] == "tab") { tabs[p[2]] = 1; tab = 1 } else if (p[2] != "") { state[p[2]] = p[1]; any = 1; if (p[1] == "running") run = 1 } } }
@@ -2248,7 +2248,7 @@ dr_terminal_guard() { # the tool input
         }')"
     case "$hit" in
         panel) dr_deny "terminal.sh exec, show and --panel are for the user and the graph panel, never for an agent." ;;
-        types) dr_deny "that pane waits for the user (terminal.sh list). Only the user types there. To take the step back: terminal.sh close --id N." ;;
+        types) dr_deny "that pane is the user's (terminal.sh list). Only the user types there. To take the step back, or to end a side pane: terminal.sh close --id N." ;;
         reads) dr_deny "the user can be at a password prompt in that pane, so nothing reads it while the command runs. Its end comes as an event; then terminal.sh result --id N." ;;
         variable) dr_deny "a pane waits for the user (terminal.sh list), and the target of this Herdr call is a variable. Write the name of the pane, the tab or the agent in the call." ;;
     esac

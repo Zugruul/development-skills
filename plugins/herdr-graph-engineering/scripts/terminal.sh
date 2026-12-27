@@ -41,6 +41,14 @@
 #   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run; one whose
 #                                result is not handled yet stays as it is
 #   terminal.sh lane-renamed --repo R --lane L --to NEW
+#   terminal.sh side --lane L --repo R --title T --cwd DIR --cmd C
+#                                a side pane: a long program that a person watches or uses, beside the agent of its lane
+#                                (references/orchestrator-needs.md, "Where a task runs"). It starts at once, takes no
+#                                focus and raises no event. For the orchestrator, and for the agent of that lane.
+#                                Prints SIDE N and where: beside the agent, below it (a narrow window), below the side
+#                                pane that is open, or in a tab of the lane (no room, or no agent). Its end stays on the
+#                                screen until Enter. result, close and list are as for the others; close needs --yes
+#                                while it runs, and so does the close of the lane
 #   terminal.sh add ... --check  (setup.sh) GOOD, or why add would refuse this step. It stores nothing
 #   terminal.sh taken --session S   (setup.sh) the terminal that has the place below the chat; exit 1: none
 #   terminal.sh add --setup ID --step N ...   (setup.sh) the same step, as step N of the guided set-up ID: READY N. It
@@ -73,7 +81,7 @@ epoch_guard
 USER_UMASK="$(umask)" # for the step of the user
 umask 077
 
-USAGE="terminal.sh add|set|restage|wait|result|close|list [options] (see the header of terminal.sh)"
+USAGE="terminal.sh add|side|set|restage|wait|result|close|list [options] (see the header of terminal.sh)"
 D="$(state_root)" MAX=1048576 START_LIMIT=60 LINES_SHOWN=40 SCRIPT_MAX=32768
 FILE="$D/terminals.json"
 clock() { printf '%s\n' "${HERDR_GRAPH_CLOCK:-$(date +%s)}"; }
@@ -85,7 +93,7 @@ TERM_JQ='
     def odd: "[\\x{00}-\\x{08}\\x{0b}-\\x{1f}\\x{7f}-\\x{9f}\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2069}\\x{feff}]";
     def plain: gsub("\\x{1b}\\[[0-9;]*[A-Za-z]"; "") | gsub("([\\t\\n]|" + odd + ")+"; " ") | gsub("^ +| +$"; "");
     def at($id): ([.terminals[].id] | index($id)) as $i | if $i == null then refuse(6; "NO TERMINAL: \($id) (terminal.sh list shows each one)") else $i end;
-    def open: if .state == "waiting" then .opened_at != "" else .state == "running" or .pid != 0 end;
+    def open: if .side == true then false elif .state == "waiting" then .opened_at != "" else .state == "running" or .pid != 0 end;
     def step_left: if .pid == 0 and (.setup // "") != "" then . + {pane: "", terminal_id: ""} else . end;
     def known($k; $again): if $again then .declined -= [$k]
         elif (.declined | index([$k])) != null then refuse(6; "DECLINED: the user declined this command; do not ask for it again, find another way or ask what they want (--again only on their own word)")
@@ -157,11 +165,13 @@ scripts_here() {
     { read -r h <"$D/hook.code"; } 2>/dev/null
     [ -z "$h" ] || [ ! -f "$h/notify.sh" ] || HERE="$h"
 }
+# side_mark: a text when E is a side pane: it has no item, no event and no place below the chat
+side_mark() { jq -r 'select(.side == true) | "side"' <<<"$E"; }
 # tell WHAT [EXIT]: the end of E is an event of its session (WHAT: its state) and one notification for a user
 # who is away from the chat; or that event is handled (close)
 tell() {
     local what="$1" rc="${2:-}"
-    [ -z "$(get setup)" ] || return 0
+    [ -z "$(get setup)$(side_mark)" ] || return 0
     scripts_here
     if [ "$1" = close ]; then set -- --close; else set -- --reason "$1"; fi
     bash "$HERE/notify.sh" terminal --session "$(get session)" --repo "$(get repo)" --lane "$(get lane)" --id "$(get id)" --round "$(get rev)" "$@" </dev/null >/dev/null 2>&1
@@ -171,7 +181,7 @@ tell() {
 }
 # need_off: E has no NEEDS YOU item any more
 need_off() {
-    [ -z "$(get setup)" ] || return 0
+    [ -z "$(get setup)$(side_mark)" ] || return 0
     scripts_here
     bash "$HERE/session.sh" del --session "$(get session)" --list needs --terminal "$(get id)" </dev/null >/dev/null 2>&1
 }
@@ -188,7 +198,7 @@ need_on() {
 }
 
 # --- the pane -----------------------------------------------------------------------------------------------
-label() { printf 'Your turn: %s' "$(get title)"; }
+label() { if [ -n "$(side_mark)" ]; then get title; else printf 'Your turn: %s' "$(get title)"; fi; }
 # pane_live: the pane of E still exists and is this one (a number of Herdr can name another pane later)
 pane_live() {
     local p
@@ -314,6 +324,9 @@ check_all() {
         setup_rec "$(get setup)" | jq -e --argjson r "$(get round)" '.round == $r and (.state | IN("opening", "running", "held"))' >/dev/null 2>&1 ||
             quiet change '.terminals |= map(select(.id != $id or .state == "running"))' --argjson id "$id"
     done
+    # a side pane whose program is gone leaves the list: its pane is closed
+    ! jq -e 'any(.terminals[]; .side == true and .pid == 0 and (.state | IN("waiting", "running") | not))' <<<"$DOC" >/dev/null ||
+        quiet change '.terminals |= map(select((.side == true and .pid == 0 and (.state | IN("waiting", "running") | not)) | not))'
     read_doc
     for id in $(jq -r '.terminals[] | select((.setup // "") == "" and (.state | IN("waiting", "running") | not)) | .id' <<<"$DOC"); do
         entry "$id"
@@ -621,9 +634,40 @@ stray() {
     if [ -n "$(get confirm)" ]; then again "$1"; elif [ -z "$STRAY" ]; then stray_note; fi
     STRAY=1
 }
+# run_side: the program of a side pane. It starts at once; the pane is the user's to watch and to type in. With no trap for
+# a hang-up, a closed pane ends this program, and then the system ends the command too: nothing runs on unseen
+run_side() {
+    local rc state k
+    if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then die "NOT RUN: a side pane runs only in its own pane" 6; fi
+    REV="$(get rev)"
+    (claim && begin) || exit 6
+    SAVED="$(stty -g)"
+    trap 'exit_hook' EXIT
+    printf '\033]0;%s\007 %s\n\n    %s\n\n %s\n\n' "$(get title)" "$(c 1 "$(get title)")" "$(get cmd)" "$(c 2 "Runs in $(get cwd). Ctrl+C ends it.")"
+    # Ctrl+C ends the command, not this program; there is no shell that could continue a stopped one
+    trap ':' INT
+    stty susp undef 2>/dev/null
+    (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash -c "$(get cmd)")
+    rc=$?
+    stty "$SAVED" 2>/dev/null
+    state="done"
+    [ "$rc" -eq 0 ] || state=failed
+    quiet finish "$state" "$rc" "$$"
+    if [ "$rc" -eq 0 ]; then k=32; else k=31; fi
+    echo
+    note "$k" "Ended (exit code $rc)."
+    note 2 "Enter close this pane"
+    flush 7
+    while [ -t 0 ]; do
+        reload || break
+        case "$(key)" in 0a | 0d) break ;; esac
+    done
+    quiet leave
+}
 run_exec() {
     local k w c
     local s="" p
+    if [ -n "$(side_mark)" ]; then run_side; exit; fi
     p="$(get pane)"
     if [ -n "$(get setup)" ]; then s="$(setup_rec "$(get setup)")"; p="$(jq -r .pane <<<"$s")"; fi
     if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}$s" ] && [ "${HERDR_PANE_ID:-}" != "$p" ]; }; then
@@ -699,18 +743,53 @@ owner() {
 }
 # mine: E belongs to the session of the caller; the panel acts for the user
 mine() {
-    [ "$PANEL" -eq 0 ] || return 0
+    [ "$PANEL" -eq 0 ] && [ "${1:-0}" -eq 0 ] || return 0
     owner
     [ "$(get session)" = "$SESSION" ] || die "NOT THE ORCHESTRATOR: terminal $ID belongs to session $(get session)" 6
+}
+
+# lane_agent: 0 when the pane that calls is the one of an agent of the lane whose document is $1
+lane_agent() {
+    [ -n "${HERDR_PANE_ID:-}" ] &&
+        jq -e --arg p "$HERDR_PANE_ID" --arg w "$(hx agent list 2>/dev/null | jq -r --arg p "$HERDR_PANE_ID" '[.result.agents[]? | select(.pane_id == $p) | .name // empty][0] // ""' 2>/dev/null)" '$w != "" and (any((.owned // [])[]; .kind == "agent" and .status == "owned" and (.name // "") == $w and ((.pane // "") == "" or .pane == $p)) or any((.nodes // {})[]; .agent == $w))' <<<"$1" >/dev/null 2>&1
+}
+# side_owner: for a side pane: SESSION, the one of its lane, when an agent of the lane calls; else as owner
+side_owner() { # the lane document
+    if lane_agent "$1"; then SESSION="$(lane_session "" "$(jq -r '.owner // ""' <<<"$1")")"; return 0; fi
+    if [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ] || ! (owner) >/dev/null 2>&1; then die "NOT YOUR LANE: a side pane is for the orchestrator, or for the agent of the lane, from its own pane" 6; fi
+    owner
+}
+no_side() { [ -z "$(side_mark)" ] || die "NOT STAGED: terminal $ID is a side pane. Close it, then terminal.sh side again" 6; }
+# side_open LANE-JSON: E, a side pane, opens and starts. It says where
+side_open() {
+    local agent name ws last title out
+    # the agent of the lane that is open: the one that calls, else the one of the running node, else the newest
+    IFS=$'\t' read -r agent name < <(hx agent list 2>/dev/null | jq -r --argjson l "$1" --arg me "${HERDR_PANE_ID:-}" '($l.owned // []) as $o | ($l.nodes // {}) as $n
+        | [.result.agents[]? | .name as $a | .pane_id as $p | select(($a // "") != "" and (any($o[]; .kind == "agent" and .status == "owned" and .name == $a and ((.pane // "") == "" or .pane == $p)) or any($n[]; .agent == $a)))
+            | . + {rank: (if $p == $me then 3 elif any($n[]; .agent == $a and .status == "running") then 2 else 1 end)}]
+        | sort_by(.rank)[-1] // empty | [.pane_id, .name] | @tsv' 2>/dev/null) || :
+    ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // .workspace // ""' <<<"$1")"
+    [ -n "$ws" ] || ws="${agent%%:*}"
+    IFS=$'\t' read -r last title < <(jq -r --argjson id "$(get id)" --arg r "$(get repo)" --arg l "$(get lane)" '[.terminals[] | select(.side == true and .id != $id and .repo == $r and .lane == $l and .pane != "" and (.state | IN("waiting", "running")))][-1] // empty | [.pane, .title] | @tsv' <<<"$DOC") || :
+    if [ -z "${agent:-}" ] && [ -z "$ws" ]; then
+        OPEN_WHY="lane $(get lane) has no workspace and no agent. Run it in the background shell of your client. When a person must watch it: terminal.sh add, below the chat"
+        return 1
+    fi
+    side_pane_new "${agent:-}" "${name:-}" "${last:-}" "${title:-}" "$ws" "$(get cwd)" "$(get title)" || { OPEN_WHY="$UP_SAY"; return 1; }
+    change '.terminals[at($id)] += {pane: $p, terminal_id: $t, tab: $tab}' --argjson id "$(get id)" --arg p "$UP_PANE" --arg tab "$UP_IN" --arg t "$UP_TERMINAL"
+    entry "$(get id)"
+    hx pane rename "$UP_PANE" "$(label)" >/dev/null 2>&1
+    # the one text ever typed into the pane: the program with the number, never the command itself
+    out="$(hx pane run "$UP_PANE" "exec bash $(printf '%q' "$HERE/terminal.sh") exec --id $(get id)" 2>&1)" || { OPEN_WHY="$(head -1 <<<"$out")"; close_pane; return 1; }
 }
 
 # no_step: E is no step of a guided set-up
 no_step() { [ -z "$(get setup)" ] || die "terminal $ID belongs to the set-up $(get setup): the user opens it there (setup.sh)" 6; }
 
 main() {
-    local setup="" step="" round=0 plain_way=0 only_check=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() yes=0 again=false as_json=0 output=1
+    local setup="" step="" round=0 plain_way=0 only_check=0 side=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() yes=0 again=false as_json=0 output=1
     local f root out key lf agent="" w='[]' stop types_set=0 confirm_set=0
-    case "$cmd" in add | set | restage | wait | result | close | list | show | check | exec | taken | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
+    case "$cmd" in add | side | set | restage | wait | result | close | list | show | check | exec | taken | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
             --title) need_value "$1" $#; title="$2"; shift 2 ;;
@@ -749,7 +828,13 @@ main() {
     case "$cmd" in show | restage | close) ;; *) [ "$PANEL" -eq 0 ] || usage "$USAGE" ;; esac
     # an agent of a lane asks the orchestrator, which decides whether a terminal is necessary
     case "$cmd" in add | set | restage | close | show | result)
-        [ "${HERDR_GRAPH_LANE_AGENT:-}" != 1 ] || [ "$only_check" -eq 1 ] || die "LANE AGENT: a lane agent does not prepare a terminal: ask with NEED ACTION in your question (what must be true after it, and why), and the orchestrator prepares it" 6 ;;
+        # the agent of a lane may read and close the side pane of its lane
+        case "$cmd" in close | result)
+            read_doc
+            lf="$(jq -r --argjson id "$id" '.terminals[] | select(.id == $id and .side == true) | "\(.repo)\t\(.lane)"' <<<"$DOC")"
+            [ -z "$lf" ] || { lf="$(read_json "$(lane_file "${lf%%$'\t'*}" "${lf#*$'\t'}")" 2>/dev/null)" && lane_agent "$lf" && side=1; } ;;
+        esac
+        [ "$side" -eq 1 ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" != 1 ] || [ "$only_check" -eq 1 ] || die "LANE AGENT: a lane agent does not prepare a terminal: ask with NEED ACTION in your question (what must be true after it, and why), and the orchestrator prepares it" 6 ;;
     esac
     # the lane's repository, as the view names it
     if [ -n "$repo" ]; then
@@ -758,6 +843,37 @@ main() {
     fi
     case "$cmd" in lane-*) [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"; [ -e "$FILE" ] || { [ "$cmd" != lane-running ]; exit; } ;; esac
     ID="$id"
+
+    if [ "$cmd" = side ]; then
+        [ -n "$lane" ] && [ -n "$repo" ] || die "a side pane belongs to a lane. With no lane: the background shell of your client, or terminal.sh add when a person must watch it (--lane L --repo R)" 2
+        lf="$(lane_file "$repo" "$lane")"
+        [ -f "$lf" ] || die "NO LANE: $lane" 6
+        lf="$(read_json "$lf")" || die "could not read lane $lane" 1
+        side_owner "$lf"
+        title="$(plain "$title")" out="$text" text="$(plain "$text")"
+        [ -n "$title" ] && [ "${#title}" -le 40 ] || die "--title names the task in a few words, at most 40 characters: it is the name of the pane" 2
+        [ -n "$cwd" ] && [ -d "$cwd" ] || die "--cwd: no such folder" 2
+        cwd="$(cd "$cwd" && pwd)"
+        [ "$(plain "$cwd")" = "$cwd" ] || die "--cwd: a path with a control character" 2
+        [ -n "$text" ] && [ "${#text}" -le 4000 ] || die "--cmd needs the program, at most 4000 characters" 2
+        if looks_secret "$title" || looks_secret "$out"; then die "SECRET: the title or the command looks as if it holds a credential; it is never stored" 2; fi
+        ! grep -qE '(^|[^A-Za-z0-9_./-])(sudo|doas|su)([^A-Za-z0-9_./-]|$)' <<<"$text" || die "NOT OPENED: a person must type a password for this. That is the pane below the chat: terminal.sh add" 2
+        may_run "$text" "" "$cwd"
+        not_refused "$text" "" ""
+        herdr_bin || die "$HERDR_BIN_ERROR" 1
+        sweep
+        change '([.terminals[] | select(.side == true and .repo == $r and .lane == $l and .title == $t and (.state | IN("waiting", "running")))][0]) as $o
+            | if $o != null then refuse(6; "ALREADY OPEN \($o.id): \($o.title) runs in pane \($o.pane). A new start: ask the user, then terminal.sh close --id \($o.id) --yes first") else . end
+            | .next_id as $id | .next_id += 1 | .terminals += [{id: $id, side: true, setup: "", step: 0, round: 0, title: $t, why: "", does: "", types: "", host: "", cwd: $d, cmd: $c, script: "", hash: $x, confirm: "",
+                rev: 1, watch: [], repo: $r, lane: $l, node: "", agent: "", session: $s, pane: "", terminal_id: "", tab: "", queued: false, pid: 0, ident: "", state: "waiting", exit: null,
+                created_at: ($now | todateiso8601), staged_at: ($now | todateiso8601), opened_at: ($now | todateiso8601), started_at: "", ended_at: ""}]' \
+            --arg t "$title" --arg d "$cwd" --arg c "$text" --arg x "$(hash_of "$text")" --arg r "$repo" --arg l "$lane" --arg s "$SESSION"
+        entry "$(jq -r '.terminals[-1].id' <<<"$DOC")"
+        id="$(get id)"
+        side_open "$lf" || { change '.terminals |= map(select(.id != $id))' --argjson id "$id"; die "NOT OPENED: $OPEN_WHY" 6; }
+        printf 'SIDE %s %s (pane %s). It runs now, with no focus and no event at its end. Tell the user in one line what it is\n' "$id" "$UP_SAY" "$UP_PANE"
+        exit 0
+    fi
 
     # the step, for add and set: only of the orchestrator, no credential, and permitted by the data rules
     if [ "$cmd" = add ] || [ "$cmd" = set ]; then
@@ -784,6 +900,7 @@ main() {
             entry "$ID"
             mine
             no_step
+            no_side
             host="$(get host)" cwd="$(get cwd)"
             [ "$types_set" -eq 1 ] || types="$(get types)"
             [ "$confirm_set" -eq 1 ] || confirm="$(get confirm)"
@@ -859,6 +976,7 @@ main() {
             entry "$ID"
             mine
             no_step
+            no_side
             step_text
             text="$(get cmd)" script="$(get script)" does="$(get does)" types="$(get types)" confirm="$(get confirm)" w="$(jq -c .watch <<<"$E")"
             may_run "$TEXT" "$(get host)" "$(get cwd)"
@@ -904,14 +1022,15 @@ main() {
         done ;;
     result)
         entry "$ID"
-        mine
+        mine "$side"
         sweep
         entry "$ID"
         jq -r '"TERMINAL \(.id) \(.state)\(if .exit != null then " exit \(.exit)" else "" end): \(.title)", "COMMAND \(if .script != "" then .script else .cmd end)\(if .host != "" then " on \(.host)" else "" end)",
             (if .started_at != "" then "TIME \(.started_at) to \(if .ended_at != "" then .ended_at else "now" end)" else empty end)' <<<"$E"
         case "$(get state)" in
             waiting) echo "It waits for the user."; exit 0 ;;
-            running) echo "It runs, and the user can be at a password prompt: nothing is read now. Its end comes as an event."; exit 0 ;;
+            running) if [ -n "$(side_mark)" ]; then echo "It runs in a side pane (pane $(get pane)). You may read that pane; the user types there."; exit 0; fi
+                echo "It runs, and the user can be at a password prompt: nothing is read now. Its end comes as an event."; exit 0 ;;
             declined) echo "The user declined it. Do not ask for the same command again. REPORT it to the user in the chat, in one or two lines, with what happens next."; exit 0 ;;
             lost)
                 if [ -z "$(get started_at)" ]; then echo "Its pane is gone and it never started, so nothing ran."
@@ -926,7 +1045,7 @@ main() {
         else echo "OUTPUT none: the pane is closed"; fi ;;
     close)
         entry "$ID"
-        mine
+        mine "$side"
         no_step
         sweep
         entry "$ID"

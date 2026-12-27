@@ -818,6 +818,8 @@ export interface Terminal {
   readonly title: string;
   readonly lane: string;
   readonly pane: string;
+  /** A side pane beside the agent of its lane (terminal.sh side): never restaged. */
+  readonly side?: boolean;
   readonly state: TerminalState;
   /** The exit code of the command, once it ended. */
   readonly exit: number | null;

@@ -24,6 +24,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/userpane.sh
+. "$HERE/src/userpane.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # shellcheck source=src/uiasks.sh
@@ -101,6 +103,7 @@ while IFS="	" read -r verdict n t why; do
     [ -n "$verdict" ] || continue
     case "$verdict" in
         CLOSE)
+            if side="$(side_in_tab "$t")"; then printf 'KEEP %s (the side pane "%s" runs in its tab)\n' "$n" "$side"; continue; fi
             if [ "$dry" -eq 0 ]; then
                 if ! hx tab close "$t" >/dev/null 2>&1; then
                     printf 'KEEP %s (herdr tab close %s failed)\n' "$n" "$t"
