@@ -12,8 +12,9 @@
 #       file (--second-opinion), and what it says (--opinion); one that disagrees needs --safer, the option
 #       that is taken then. Refused (exit 6), in both modes: a class that needs a person (NEEDS A PERSON:
 #       src/person.sh person_class), a class that a standing answer reserves (session.sh add --list standing
-#       --limit), a question of a lane with a data mark, startup-answer with no --source, and a human node
-#       whose yes posts on a pull request that the lane does not own (its answer is --class no-post).
+#       --limit), a question of a lane with a data mark, startup-answer with no --source, and, with every
+#       class, a human node held for a person (src/person.sh node_person); one whose yes posts on a pull
+#       request that the lane does not own is decided only with --class no-post.
 #   decide.sh add --class needs-person --person access|money|secret|final|limit --lane L --what T --why T
 #       one digest line for what only the user can do (session.sh and lane.sh ask write it under AFK):
 #       DIGEST <id>; the same open line again prints its id and adds nothing
@@ -147,16 +148,23 @@ add)
         [ -z "$r" ] || needs_person "$r" "$class"
         lfile="$(lane_file "$repo" "$lane" 2>/dev/null)" lj='{}'
         [ -z "$lfile" ] || [ ! -f "$lfile" ] || lj="$(read_json "$lfile")" || die "could not read $lfile"
+        # what holds a human node (src/person.sh node_person) holds it for every class, not for the class word alone
+        also=()
+        if [ -n "$node" ] && jq -e --arg n "$node" '.graph[$n].human != null' >/dev/null 2>&1 <<<"$lj"; then
+            also=(human-node)
+            ! jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null 2>&1 <<<"$lj" || also+=(plan-approval)
+        fi
         # a marked lane (data rules, phase 6): no decision on its questions without the user
-        case "$class" in answer | choice | human-node | no-post | startup-answer | plan-approval)
+        case "$class${also[0]:+ human}" in answer | choice | human-node | no-post | startup-answer | plan-approval | *" human")
             [ -z "$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")" ] || needs_person secret "lane $lane has a data mark" ;;
         esac
-        # the user's own limit wins over every rule here; a plan approval node is plan-approval too
-        also="$class"
-        [ -z "$node" ] || ! jq -e --arg n "$node" "$STATE_JQ"' (.graph // {}) | has($n)' >/dev/null 2>&1 <<<"$lj" ||
-            ! jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null 2>&1 <<<"$lj" || also=plan-approval
-        r="$(person_limit "$(session_json "$session")" "$root" "$lane" "$class" "$also")"
+        # the user's own limit wins over every rule here
+        r="$(person_limit "$(session_json "$session")" "$root" "$lane" "$class" ${also[@]+"${also[@]}"})"
         [ -z "$r" ] || needs_person limit "the user said \"$r\""
+        # a yes that posts for another person: only not to post is a decision
+        [ -z "${also[0]:-}" ] || [ "$class" = no-post ] ||
+            [ -z "$(jq -r --arg n "$node" "$STATE_JQ$HUMAN_JQ$PERSON_JQ"' node_person($n; [])' <<<"$lj")" ] ||
+            needs_person final "a yes at $node posts on a pull request; decide not to post (--class no-post)"
         [ "$class" != startup-answer ] || [ -n "$source" ] || needs_person access "a startup dialog with no standing answer (--source)"
         if [ "$reversible" = yes ]; then
             case "$undo" in none | no | -) die "NOT DECIDED: --reversible yes needs the command that undoes it (--undo)" 6 ;; esac

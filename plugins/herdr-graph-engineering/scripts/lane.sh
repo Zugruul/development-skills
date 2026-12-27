@@ -1982,6 +1982,13 @@ answer)
         fi
         printf 'KEPT %s: not a plain "merge it", so nothing merges; to merge later: merge.sh run --lane %s --words "<the user'"'"'s words>"\n' "$lane" "$lane"
     fi
+    # a question held by one of the 5 reasons (src/person.sh question_person, an older one by its node): only the user
+    if [ "$by" = orchestrator ]; then
+        psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
+        why="$(read_json "$file" | jq -r --arg i "$id" --argjson lim "$(person_limits "$psess" "$repo" "$lane")" "$STATE_JQ$HUMAN_JQ$PERSON_JQ"'. as $l
+            | [(.questions // [])[] | select((.id | tostring) == $i)][0] // {} | . as $q | $l | question_person($q; $lim)')" || die "could not read question $id of lane $lane"
+        ! person_ok "$why" || die "NEEDS A PERSON ($why): only the user answers question $id" 6
+    fi
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 tab-answer)
     need_lane
