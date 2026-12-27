@@ -121,7 +121,7 @@ export class Setup {
     return (this.step?.do ?? []).map((l, i) => ({
       text: this.fill(l.text, (x) => x),
       actions: l.actions.map((a, k) => {
-        const missing = fieldsIn(a.kind === 'open' ? a.url : a.text).filter((x) => this.saved.values[x] === undefined);
+        const missing = fieldsIn(a.kind === 'open' ? a.url : a.text).filter((x) => !this.has(x));
         const steps = [...new Set(missing.map((x) => this.stepOf(x) + 1))].sort((x, y) => x - y);
         return {
           id: `a${i}-${k}`, label: a.kind === 'open' ? `Open ${a.label}` : `Copy ${a.label}`,
@@ -281,6 +281,10 @@ export class Setup {
         this.round++;
       }
       this.put('');
+    } else if (f) {
+      // the definition can have another form since the value was saved
+      const why = this.fault(f, this.saved.values[f.id] ?? '');
+      if (why) { this.note = {text: `The saved value does not have the form of this field. ${why}`, tone: 'bad'}; this.focusId = 'field'; return; }
     }
     this.focusId = null;
     const before = this.missing(s);
@@ -322,7 +326,13 @@ export class Setup {
   // --- the rules --------------------------------------------------------------------------------
   private sign(s: Step): string { return JSON.stringify([s.field?.id, s.field?.pattern, s.check?.run, s.check?.uses, s.after]); }
   private stepOf(field: string): number { return this.def.steps.findIndex((s) => s.field?.id === field); }
-  private fill(text: string, how: (x: string) => string): string { return text.replace(PLACEHOLDER, (_, x: string) => { const v = this.saved.values[x]; return v === undefined ? '…' : how(v); }); }
+  private fill(text: string, how: (x: string) => string): string { return text.replace(PLACEHOLDER, (_, x: string) => (this.has(x) ? how(this.saved.values[x] ?? '') : '…')); }
+  /** There is a saved value, and it has the form that its field has now. */
+  private has(field: string): boolean {
+    const f = this.def.steps[this.stepOf(field)]?.field;
+    const v = this.saved.values[field];
+    return f !== undefined && v !== undefined && !this.fault(f, v);
+  }
 
   /** Writes first; what cannot be saved does not count. Gives why not, or ''. */
   private store(s: Saved): string {
@@ -350,7 +360,7 @@ export class Setup {
   /** The first earlier step that this one needs and that is not there. */
   private missing(s: Step): number | null {
     const need = [
-      ...(s.check?.uses ?? []).filter((u) => this.saved.values[u] === undefined).map((u) => this.stepOf(u)),
+      ...(s.check?.uses ?? []).filter((u) => !this.has(u)).map((u) => this.stepOf(u)),
       ...s.after.map((a) => this.def.steps.findIndex((x) => x.name === a)).filter((i) => this.stateOf(i) !== 'done'),
     ];
     return need.length ? Math.min(...need) : null;
