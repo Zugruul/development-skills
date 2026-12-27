@@ -28,10 +28,10 @@ lx lane node --repo "$L_REPO" --lane fix --node investigate --status running --a
 
 echo "== terminals life: the item shows at once, also while its lane works =="
 lx terminal add --title "Install it" --why "It needs root" --does "It installs" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
-lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
+lx session add --list needs --person access --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
 check_eq "only the other item of the lane is held" '["Merge the fix"]' "$(lx status --json --repo "$L_REPO" --no-gh | jq -c '[.[] | select(.lane == "fix")][0].waiting_needs | map(.title)')"
 lx session del --list needs --lane fix >/dev/null
-lx session add --list needs --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
+lx session add --list needs --person access --title "Merge the fix" --text "Merge it" --lane fix --repo "$L_REPO" >/dev/null
 lx terminal close --id 1 >/dev/null
 lx terminal add --title "Install it" --why "It needs root" --does "It installs" --cwd "$L_REPO" --cmd "sudo make install" --repo "$L_REPO" --lane fix --node investigate >/dev/null
 lset '.terminals[0].pid = '"$$"

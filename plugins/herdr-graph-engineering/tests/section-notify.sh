@@ -128,7 +128,7 @@ check_rc "nothing to deliver" 1 "$rc"
 check "it shows PAUSED with its reason, not manual intervention" "paused false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "p") | "\(.section) \(.manual // false)"')"
 
 echo "== notify: a question waiting for the user reminds the user, never wakes the chat =="
-ns lane ask --repo "$N_REPO" --lane a --text "ship it?" >/dev/null
+ns lane ask --person access --repo "$N_REPO" --lane a --text "ship it?" >/dev/null
 N_CLOCK=1003000; nrec; ntake >/dev/null; rc=$?
 check_rc "the orchestrator knows its own question" 1 "$rc"
 : >"$N_TMP/calls.log"; N_CLOCK=1003301; nrec; ntake >/dev/null; rc=$?
@@ -140,7 +140,7 @@ check "the user acts on their own question" "awaiting-user unhandled after two r
 check "a user's event puts the lane under NEEDS YOU" "needs " "$(nsec)"
 nsm '.notify = "disabled"'
 ns lane answer --repo "$N_REPO" --lane a --text yes >/dev/null
-ns lane ask --repo "$N_REPO" --lane a --text "again?" >/dev/null
+ns lane ask --person access --repo "$N_REPO" --lane a --text "again?" >/dev/null
 N_CLOCK=1005000; nrec; N_CLOCK=1005301; nrec
 check "notifications that show nothing are noticed" "off" "$(nev .notifications)"
 check "and said" "Herdr notifications are off" "$(ns notify list --session graph)"
@@ -459,14 +459,14 @@ echo "== notify: a question that waits for nobody is no awaiting-user event and 
 ns lane new --repo "$N_REPO" --lane m --pattern investigate --idea x --owner graph >/dev/null
 N_MF="$(find "$N_REPO/.git/herdr-graph" -name m.yaml | head -n 1)"
 yq -i '.state = "merged"' "$N_MF"
-ns lane ask --repo "$N_REPO" --lane m --kind stuck --text "stuck in merged 10 min: x" >/dev/null
+ns lane ask --person access --repo "$N_REPO" --lane m --kind stuck --text "stuck in merged 10 min: x" >/dev/null
 N_CLOCK=2000000; nrec; N_CLOCK=2000400; nrec; N_CLOCK=2001000; nrec
 check "a stuck question of a merged lane waits for nobody" "false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "m") | .questions[0].waits')"
 check "no awaiting-user event for it" "0" "$(nev '[.open[] | select(.lane == "m" and .reason == "awaiting-user")] | length')"
 check "no manual mark" "false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "m") | .manual // false')"
 echo "== notify: an acked event drops the manual mark =="
 ns lane new --repo "$N_REPO" --lane h --pattern investigate --idea x --owner graph >/dev/null
-ns lane ask --repo "$N_REPO" --lane h --text "ship h?" >/dev/null
+ns lane ask --person access --repo "$N_REPO" --lane h --text "ship h?" >/dev/null
 N_CLOCK=2100000; nrec; N_CLOCK=2100400; nrec; N_CLOCK=2101000; nrec
 check "unhandled after two reminders: marked" "true" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "h") | .manual // false')"
 ns notify ack --session graph --lane h --reason awaiting-user --note "handled" >/dev/null 2>&1

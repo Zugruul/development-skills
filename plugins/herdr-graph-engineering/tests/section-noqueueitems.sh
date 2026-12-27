@@ -14,7 +14,7 @@ nditems() { # lane report: an investigate lane whose agent passed with that repo
 printf '# A\n\n## Action items\n- [agent] new-lane | Add the parser | part one | -\n- [user] other | Pick the colour of the parser | a choice | -\n- [user:access] other | Accept the licence of the shop | only you can | -\n\n## Split suggestion\n- the parser | lands alone\n- the colour | another reviewer\n' >"$NE_TMP/build.md"
 printf '# B\n\n## Action items\n- [agent] other | Read the shop log | research | -\n' >"$NE_TMP/look.md"
 mkdir -p "$NE_REPO/.herdr-graph"; printf 'gate: git --version\n' >"$NE_REPO/.herdr-graph/settings.yaml"
-ne session cilocal on --repo "$NE_REPO" >/dev/null 2>&1 || ne session ci-local on --repo "$NE_REPO" >/dev/null 2>&1
+ne session ci-local on --repo "$NE_REPO" >/dev/null 2>&1
 
 for afk in off on; do
     ne session afk "$afk" >/dev/null

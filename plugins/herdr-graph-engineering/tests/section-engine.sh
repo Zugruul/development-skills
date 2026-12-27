@@ -68,13 +68,13 @@ check "a finished report lane is done by its report check" "done" "$(estate inv)
 same "a done report lane" inv
 
 echo "== engine: needs and paused are shown, not stored =="
-en lane ask --repo "$E_REPO" --lane pa --text "which name?" >/dev/null
+en lane ask --person access --repo "$E_REPO" --lane pa --text "which name?" >/dev/null
 check "an open question: shown needs" "needs" "$(eshown pa)"
 check "the state stays" "landable" "$(estate pa)"
 check "needs: shown equals the old section" "$(eold pa)" "$(eshown pa)"
 en lane answer --repo "$E_REPO" --lane pa --text "b" >/dev/null
 check "answered: shown landable" "landable" "$(eshown pa)"
-check "a cleanup question is no need" "landable" "$(en lane ask --repo "$E_REPO" --lane pa --kind cleanup --text "Cleanup?" >/dev/null; eshown pa)"
+check "a cleanup question is no need" "landable" "$(en lane ask --person access --repo "$E_REPO" --lane pa --kind cleanup --text "Cleanup?" >/dev/null; eshown pa)"
 en engine pause --repo "$E_REPO" --lane pa --text "hold it" >/dev/null
 check "paused: shown paused" "paused" "$(eshown pa)"
 check "the pause is the user's order" "hold it" "$(yq -r '.paused.text' "$E_DIR/pa.yaml")"

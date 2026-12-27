@@ -298,7 +298,7 @@ g lane node --repo "$REPO" --lane stack-1 --node review-2 --status "done" --resu
 check "the cross check runs when all reviewers are done" "READY cross agent pr-reviewer" "$(g ready --repo "$REPO" --lane stack-1)"
 
 echo "== graph: status =="
-g lane ask --repo "$REPO" --lane busy --node investigate --text "Staging or production?" >/dev/null
+g lane ask --person access --repo "$REPO" --lane busy --node investigate --text "Staging or production?" >/dev/null
 st '{}'
 out="$(g status --text --repo "$REPO")"
 check "a lane with a question needs the user" "NEEDS YOU" "$out"

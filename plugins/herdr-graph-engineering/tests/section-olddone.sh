@@ -33,7 +33,7 @@ od lane new --repo "$OD_REPO" --lane iv --pattern investigate --idea x >/dev/nul
 od lane node --repo "$OD_REPO" --lane iv --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 check "its report check met: done" "done" "$(odl iv .state)"
 od lane new --repo "$OD_REPO" --lane iq --pattern investigate --idea x >/dev/null
-od lane ask --repo "$OD_REPO" --lane iq --kind human --text "which scope?" >/dev/null
+od lane ask --person access --repo "$OD_REPO" --lane iq --kind human --text "which scope?" >/dev/null
 od lane node --repo "$OD_REPO" --lane iq --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 check "an open question of the user's holds it" "working" "$(odl iq .state)"
 

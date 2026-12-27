@@ -30,15 +30,15 @@ for kind in draft ready; do
     if [ "$kind" = draft ]; then dmgh "$l" "$num" OPEN true; else dmgh "$l" "$num" OPEN false; fi
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     check "pr: $kind, complete: done with its PR open" "done" "$(dml "$l" .state)"
-    check "its PR is open: the merge question is asked, no close question" "merge" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
-    dm lane ask --repo "$DM_REPO" --lane "$l" --kind human --text "which name?" >/dev/null
+check "its PR is open: no question, the next step is the merge" "0 merge" "$(dml "$l" '[.questions[]? | select(.answer == null)] | length') $(dm status --json --repo "$DM_REPO" --no-gh | jq -r --arg l "$l" '.[] | select(.lane == $l) | .next_step.station')"
+    dm lane ask --person access --repo "$DM_REPO" --lane "$l" --kind human --text "which name?" >/dev/null
     dmgh "$l" "$num" MERGED false
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     check "pr: $kind, the PR merged: the merge is read" "MERGED" "$(dml "$l" .facts.pr.state)"
     check "pr: $kind: the lane is settled" "1" "$(settles "$l")"
     check "pr: $kind: it stays done" "done" "$(dml "$l" .state)"
     check "pr: $kind: the open question is withdrawn" "(withdrawn: the PR merged)" "$(dml "$l" '[.questions[] | select(.kind == "human") | .answer] | join(" ")')"
-    check "pr: $kind: the merge question gives way to the close question" "close" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
+check "pr: $kind: no close question" "0" "$(dml "$l" '[.questions[] | select(.answer == null)] | length')"
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     check "pr: $kind: more ticks settle it no more" "1" "$(settles "$l")"

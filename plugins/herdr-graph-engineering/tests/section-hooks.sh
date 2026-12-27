@@ -83,7 +83,7 @@ check "no claim for a finished node" "gone" "$([ -f "$H_CLAIM" ] && echo there |
 
 echo "== hooks: the orchestrator leaves no question unasked =="
 hs lane new --repo "$H_REPO" --lane q --pattern investigate --idea x --owner graph >/dev/null
-hs lane ask --repo "$H_REPO" --lane q --text "merge order?" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane q --text "merge order?" >/dev/null
 out="$(hook w1:p1 stop '{"stop_hook_active":false}')"
 check "the turn may not end" '"decision":"block"' "$out"
 check "it names the lane and question" "q #1" "$out"
@@ -135,14 +135,14 @@ hs session afk off >/dev/null
 check "AFK off: no reminder" "[]" "[$(hook w1:p1 prompt '{"prompt":"hi"}')]"
 hs lane asked --repo "$H_REPO" --lane q --id 1 >/dev/null
 check "once asked the turn may end" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
-hs lane ask --repo "$H_REPO" --lane q --text "which base?" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane q --text "which base?" >/dev/null
 check "a new question shows unasked in the view" "q #2" "$(hook w1:p1 stop '{"stop_hook_active":false}')"
 # asked with no tick after it: the view still lags (its tick waits behind another tick's lock)
 HERDR_GRAPH_IN_TICK=1 hs lane asked --repo "$H_REPO" --lane q --id 2 >/dev/null
 check "the view still holds it unasked" "null" "$(jq -r '.[] | select(.lane == "q") | .questions[] | select(.id == 2) | .asked_at' "$H_REPO/.git/herdr-graph/view.json")"
 check "asked in the lane file, the turn may end while the view lags" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 hs lane new --repo "$H_REPO" --lane other --pattern investigate --idea x --owner someone-else >/dev/null
-hs lane ask --repo "$H_REPO" --lane other --text "not mine" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane other --text "not mine" >/dev/null
 check "another orchestrator's questions are not mine" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 
 echo "== hooks: the manifests =="

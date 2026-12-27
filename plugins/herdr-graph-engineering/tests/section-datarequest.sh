@@ -155,7 +155,7 @@ check "allow: it asks for the words" "NO WORDS" "$out"
 re session afk on >/dev/null 2>&1
 out="$(re data-rules allow --repo "$R_REPO" --lane b1 --id b1-dr1 --words "yes, fetch it" 2>&1)"; rc=$?
 check_rc "AFK: an allow waits" 6 "$rc"
-check "AFK: tier 3" "TIER 3" "$out"
+check "AFK: it is for the user" "FOR THE USER" "$out"
 check_eq "AFK: the request still waits" "asked" "$(rl b1 '.data_requests[0].state')"
 check_eq "AFK: the item stays" "1" "$(needs_q b1)"
 check_absent "AFK: nothing starts" "agent start" "$(cat "$R_TMP/calls.log")"

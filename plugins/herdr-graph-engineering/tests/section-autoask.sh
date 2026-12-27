@@ -34,8 +34,8 @@ check "the settings skill names it" "auto-ask" "$(sed -n 3p "$PLUGIN/skills/sett
 
 echo "== auto-ask: a new item is an event that names its id =="
 as lane new --repo "$A_REPO" --lane q --pattern investigate --idea x --owner graph >/dev/null
-as lane ask --repo "$A_REPO" --lane q --node investigate --text "merge order?" >/dev/null
-as session add --list needs --title "reload" --text "type /reload-plugins" >/dev/null
+as lane ask --person access --repo "$A_REPO" --lane q --node investigate --text "merge order?" >/dev/null
+as session add --list needs --person access --title "reload" --text "type /reload-plugins" >/dev/null
 nid="$(as session show --json | jq -r '.needs[-1].id')"
 arec
 msg="$(as notify take --session graph 2>&1)"
@@ -53,8 +53,8 @@ check_absent "once recorded, the question leaves" "ask-user" "$(alist)"
 check_absent "and the need too" "ask-need" "$(alist)"
 
 echo "== auto-ask: AFK on or auto-ask off changes nothing =="
-as lane ask --repo "$A_REPO" --lane q --node investigate --text "second?" >/dev/null
-as session add --list needs --text "another" >/dev/null
+as lane ask --person access --repo "$A_REPO" --lane q --node investigate --text "second?" >/dev/null
+as session add --list needs --person access --text "another" >/dev/null
 as session afk on >/dev/null
 A_CLOCK=1001000 arec
 check "AFK on: the question only waits" "awaiting-user" "$(alist)"

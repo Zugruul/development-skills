@@ -72,7 +72,7 @@ check "the monitor node runs with its agent" "running" "$(ml mon .nodes.monitor.
 # between checks Herdr shows the agent done, its screen holds no RESULT line
 mstub ".agents[\"$M_AG\"].agent_status = \"done\" | .agents[\"$M_AG\"].state_change_seq += 1 | .agents[\"$M_AG\"].screen = \"Waiting 5 minutes for the next check.\""
 ms drift --repo "$M_REPO" >/dev/null 2>&1
-mw ask --lane mon --kind stuck --text "stuck in working 2 min: old"
+mw ask --person access --lane mon --kind stuck --text "stuck in working 2 min: old"
 mw answer --lane mon --text "it watches"
 : >"$M_TMP/calls.log"
 M_OUT="$(HERDR_GRAPH_STUCK="working=1" ms engine tick --repo "$M_REPO" --lane mon --wait 2>&1)"
@@ -309,7 +309,7 @@ mlane mst monitor --input targets="mt1"
 ms engine start --repo "$M_REPO" --lane mst --node monitor >/dev/null 2>&1
 M_AG2="$(ml mst .nodes.monitor.agent)"
 mraise mst F9 "mt1 waits" user
-mw ask --lane mst --kind stuck --text "stuck in monitoring 61 min: monitor monitor wrote no check line"
+mw ask --person access --lane mst --kind stuck --text "stuck in monitoring 61 min: monitor monitor wrote no check line"
 M_OUT="$(ms monitor stop --repo "$M_REPO" --monitor mst 2>&1)"
 check "stop says what stays" "STOPPED mst (1 open questions stay under NEEDS YOU)" "$M_OUT"
 check "the stop is the user's" "user" "$(ml mst .stop.by)"
@@ -353,7 +353,7 @@ check_eq "a route --to dismiss ends it" "1" "$(ms monitor findings --repo "$M_RE
 # an older monitor: the finding only in the findings file, ended by its lane question
 printf -- '- %s RAISED F12 (question 1): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"
 check_eq "an older monitor's finding counts" "2" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
-mw ask --lane mst --kind finding --source F12 --title "finding F12" --text "old style"
+mw ask --person access --lane mst --kind finding --source F12 --title "finding F12" --text "old style"
 mw answer --lane mst --id "$(ml mst '[.questions[] | select(.source == "F12")][0].id')" --text "fixed"
 check_eq "its answered lane question ends it" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
 printf -- '- %s RAISED F13 (question 9): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"

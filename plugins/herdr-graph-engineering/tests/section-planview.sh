@@ -295,7 +295,7 @@ check "with no retry edge it is the user's answer" "ANSWER" "$(pv plan-view answ
 echo "== plan view: the planning advice is withdrawn when the plan is approved (required item 1) =="
 pv lane new --repo "$V_REPO" --lane ap --pattern preview --idea x --gate true >/dev/null
 for n in plan review; do pv lane node --repo "$V_REPO" --lane ap --node "$n" --status "done" --result pass >/dev/null 2>&1; done
-pv lane ask --repo "$V_REPO" --lane ap --kind advice --text "retried 2 times in 2 h (planning): review asks for changes" >/dev/null
+pv lane ask --person access --repo "$V_REPO" --lane ap --kind advice --text "retried 2 times in 2 h (planning): review asks for changes" >/dev/null
 pv lane node --repo "$V_REPO" --lane ap --node approve --status "done" --result pass >/dev/null 2>&1
 pv engine tick --repo "$V_REPO" --no-gh >/dev/null 2>&1
 check "approved: the planning advice question is withdrawn" "0" "$(yq -r '[.questions[] | select(.kind == "advice" and .answer == null)] | length' "$V_REPO/.git/herdr-graph/ap.yaml")"

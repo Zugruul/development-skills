@@ -65,7 +65,7 @@ echo "== stages: NEEDS YOU only for the user's decisions =="
 gnew q solo
 gnode q impl running --agent claude-q
 gagent claude-q working
-sg lane ask --repo "$G_REPO" --lane q --node impl --kind agent --text "claude-q asks: /tmp/q.md" >/dev/null
+sg lane ask --person access --repo "$G_REPO" --lane q --node impl --kind agent --text "claude-q asks: /tmp/q.md" >/dev/null
 check "a recorded question: NEEDS YOU" "needs" "$(gsec q)"
 sg lane answer --repo "$G_REPO" --lane q --text yes >/dev/null
 check "answered: back to its stage" "working" "$(gsec q)"

@@ -161,7 +161,7 @@ finish_owner() {
     case "$st" in merged | done) [ "$running" = - ] || { echo "engine node $running runs"; return 0; } ;; esac
     case "$st" in
     merged)
-        # a node marked after_merge runs first (the engine starts it; its fail asks the user)
+        # a node marked after_merge runs first (the engine starts it; its fail is decided)
         [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
         # an after-merge criterion not met: the engine holds the lane until it is met (lane.sh done-extra --met)
         [ "$entry" = - ] || { echo "engine after-merge entry open"; return 0; }

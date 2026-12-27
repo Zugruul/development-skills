@@ -2928,7 +2928,7 @@ cmd_decide_request() {
     [ -n "$words" ] || { printf 'NO WORDS: a data request is decided only with the user'"'"'s own words: --words "<their words>". Nothing is decided.\n'; exit 6; }
     ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     scan="$(printf '%s\n' "$words" | dr_leak_scan)" || { printf 'PROTECTED TEXT: the words hold a protected value; record them without it. Nothing is decided.\n'; exit 6; }
-    ! dr_afk_on || { printf 'TIER 3: a data request waits for the user; AFK is on. Nothing is decided.\n'; exit 6; }
+    ! dr_afk_on || { printf 'FOR THE USER: a data request waits for the user; AFK is on. Nothing is decided.\n'; exit 6; }
     repo="$(repo_or_home "$repo")"
     dr_req_lane "$repo" "$lane"
     st="$(jq -r --arg i "$id" '[(.data_requests // [])[] | select(.id == $i) | .state][0] // ""' <<<"$DR_LJ")"

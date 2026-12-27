@@ -32,7 +32,7 @@ slane m 5
 check "the implementer is an owned entry" "agent owned claude-m p-m" "$(sl m '.owned[] | [.kind, .status, .name, .pane] | join(" ")')"
 
 echo "== settle: a manual merge with waiting gates reaches merged, then done (M1, M7, M8) =="
-st_ lane ask --repo "$S_REPO" --lane m --kind human --text "which name?" >/dev/null
+st_ lane ask --person access --repo "$S_REPO" --lane m --kind human --text "which name?" >/dev/null
 sgh "{\"https://github.com/o/r/pull/5\": $(spr 5 feat/m MERGED)}"
 st_ engine tick --repo "$S_REPO" >/dev/null
 check "own PR merged: merged, though tests and review wait" "merged" "$(sl m .state)"
@@ -162,8 +162,8 @@ check "an unconfirmed creation blocks the close" "creation not confirmed: tab" "
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --entry 1 --failed "not made" >/dev/null
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --id t-inv --workspace w1 >/dev/null
 sagents '{"tabs": {"t-inv": {"tab_id": "t-inv", "workspace_id": "w1"}}}'
-st_ lane ask --repo "$S_REPO" --lane inv --kind cleanup --text "Cleanup inv: remove its worktree?" >/dev/null 2>&1
-st_ lane ask --repo "$S_REPO" --lane inv --kind close --text "Close inv?" >/dev/null 2>&1
+st_ lane ask --person access --repo "$S_REPO" --lane inv --kind cleanup --text "Cleanup inv: remove its worktree?" >/dev/null 2>&1
+st_ lane ask --person access --repo "$S_REPO" --lane inv --kind close --text "Close inv?" >/dev/null 2>&1
 out="$(st_ engine close --repo "$S_REPO" --lane inv --yes 2>&1)"; rc=$?
 check_rc "the user's yes: closed" 0 "$rc"
 check "its owned tab was closed" "tab close t-inv" "$(cat "$S_TMP/calls.log")"

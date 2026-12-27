@@ -16,27 +16,27 @@ ndv() { jq -c --arg l "$1" ".[] | select(.lane == \$l) | $2" "$ND_DIR/view.json"
 printf '{}' >"$ND_TMP/state.json"
 
 echo "== needs dismiss: an orchestrator entry has a title =="
-nd session add --list needs --title "Reload the plugins" --text "PR 671 and 674 merged. Run the reload so the new version runs." >/dev/null
+nd session add --list needs --person access --title "Reload the plugins" --text "PR 671 and 674 merged. Run the reload so the new version runs." >/dev/null
 check "the title is stored" "Reload the plugins" "$(nd session show --json | jq -r '.needs[-1].title')"
 check "the text stays whole" "PR 671 and 674 merged. Run the reload so the new version runs." "$(nd session show --json | jq -r '.needs[-1].text')"
-nd session add --list needs --title $'two\nlines' --text x >/dev/null 2>&1
+nd session add --list needs --person access --title $'two\nlines' --text x >/dev/null 2>&1
 check_rc "a title with a newline is refused" 2 $?
 nd session add --list notes --title x --text y >/dev/null 2>&1
 check_rc "--title is only for the needs list" 2 $?
-nd session add --list needs --text "no title given here" >/dev/null
+nd session add --list needs --person access --text "no title given here" >/dev/null
 check "an entry without --title stores none" "null" "$(nd session show --json | jq -r '.needs[-1].title')"
 
 echo "== needs dismiss: a lane question has a title, and view.json carries it =="
 nd lane new --repo "$ND_REPO" --lane q --pattern solo --idea x --gate true --branch feat/q >/dev/null
-nd lane ask --repo "$ND_REPO" --lane q --node impl --kind agent --title "Link the config repo?" --text "$(printf 'May I link the config repo, which holds secrets?\nDETAIL')" >/dev/null
+nd lane ask --person access --repo "$ND_REPO" --lane q --node impl --kind agent --title "Link the config repo?" --text "$(printf 'May I link the config repo, which holds secrets?\nDETAIL')" >/dev/null
 check "the title is stored on the question" "Link the config repo?" "$(ndl q '.questions[0].title')"
-nd lane ask --repo "$ND_REPO" --lane q --kind human --text "$(printf 'Retry the capture with the same idempotency key or fail the order now\nmore')" >/dev/null
+nd lane ask --person access --repo "$ND_REPO" --lane q --kind human --text "$(printf 'Retry the capture with the same idempotency key or fail the order now\nmore')" >/dev/null
 check "a question without --title stores none" "null" "$(ndl q '.questions[1].title')"
 nd engine tick --repo "$ND_REPO" --lane q --no-gh >/dev/null 2>&1
 check "view.json: the given title" '"Link the config repo?"' "$(ndv q '.questions[0].title')"
 check "view.json: the whole text of the question" "DETAIL" "$(ndv q '.questions[0].text')"
 check "view.json: a title from the first words of the first line" '"Retry the capture with the…"' "$(ndv q '.questions[1].title')"
-check "a short text is its own title" '"Staging or production?"' "$(nd lane ask --repo "$ND_REPO" --lane q --kind human --text 'Staging or production?' >/dev/null; nd engine tick --repo "$ND_REPO" --lane q --no-gh >/dev/null 2>&1; ndv q '.questions[2].title')"
+check "a short text is its own title" '"Staging or production?"' "$(nd lane ask --person access --repo "$ND_REPO" --lane q --kind human --text 'Staging or production?' >/dev/null; nd engine tick --repo "$ND_REPO" --lane q --no-gh >/dev/null 2>&1; ndv q '.questions[2].title')"
 
 echo "== needs dismiss: withdraw one question by id, with a reason =="
 nd lane withdraw --repo "$ND_REPO" --lane q --id 1 >/dev/null 2>&1
@@ -58,7 +58,7 @@ check "base_section equals the section of a lane not in NEEDS YOU" "$(ndv q '.se
 
 echo "== needs dismiss: base_section, and lane.sh answer takes the lane out of NEEDS YOU =="
 nd lane new --repo "$ND_REPO" --lane ans --pattern solo --idea x --gate true --branch feat/ans >/dev/null
-nd lane ask --repo "$ND_REPO" --lane ans --node impl --kind agent --title "Which port?" --text "Which port?" >/dev/null
+nd lane ask --person access --repo "$ND_REPO" --lane ans --node impl --kind agent --title "Which port?" --text "Which port?" >/dev/null
 nd engine tick --repo "$ND_REPO" --lane ans --no-gh >/dev/null 2>&1
 check "a lane with an open question is in NEEDS YOU" '"needs"' "$(ndv ans '.section')"
 check "its base_section is the section without needs (its state)" "$(ndl ans '.state // "working"' | jq -R .)" "$(ndv ans '.base_section')"

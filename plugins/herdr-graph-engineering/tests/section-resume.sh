@@ -102,7 +102,7 @@ for l in task-b task-c task-d task-f task-g task-h task-i; do
 done
 r lane new --repo "$R_REPO2" --lane task-e --pattern solo --idea "idea e" --gate "make check" --branch feat/task-e --owner graph >/dev/null
 r lane node --repo "$R_REPO" --lane task-b --node impl --status running --agent codex-task-b-impl >/dev/null
-r lane ask --repo "$R_REPO" --lane task-b --node impl --text "Which environment, staging or production?" >/dev/null
+r lane ask --person access --repo "$R_REPO" --lane task-b --node impl --text "Which environment, staging or production?" >/dev/null
 r lane node --repo "$R_REPO" --lane task-c --node impl --status running --agent opencode-task-c-impl >/dev/null
 for l in task-f task-g task-h task-i; do
     r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass --ref abc123 >/dev/null

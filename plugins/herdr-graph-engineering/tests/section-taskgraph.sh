@@ -112,7 +112,7 @@ out="$(wt --lane sv)"
 check "the engine puts the graph in" "DID sv graph: 5 steps from $SV.graph.yaml" "$out"
 check "and records the survey's pass" "DID sv recorded survey pass $SV" "$out"
 check "the steps are in the lane" "stop-server" "$(wj sv | jq -r '.graph | keys_unsorted | join(" ")')"
-check "the approval of the graph is a plan approval" "QUESTION" "$(ws lane ask --repo "$W_REPO" --lane sv --kind human --node approve --purpose plan-approval --ref "$SV" --text "Approve the task graph?" 2>&1)"
+check "the approval of the graph is a plan approval" "QUESTION" "$(ws lane ask --person access --repo "$W_REPO" --lane sv --kind human --node approve --purpose plan-approval --ref "$SV" --text "Approve the task graph?" 2>&1)"
 cp "$W_TMP/bad.yaml" "$W_TMP/sv2-survey.md.graph.yaml"
 ws lane new --repo "$W_REPO" --lane sv2 --pattern task --idea "x" >/dev/null
 printf '# Survey\n' >"$W_TMP/sv2-survey.md"

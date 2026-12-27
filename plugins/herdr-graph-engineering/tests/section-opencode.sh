@@ -47,7 +47,7 @@ drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")")" >/dev/null
 check "a question keeps its exact text and options" "question Which time zone? [UTC | local]" "$(oc_claim '"\(.kind) \(.ref)"')"
 drive w1:p2 "$(sc "$SES" "$(ev question.replied '{"sessionID": "ses_main", "requestID": "que_1", "answers": [["UTC"]]}')")" >/dev/null
 check "answered: the claim goes" "gone" "$(oc_claim .kind)"
-os lane ask --repo "$O_REPO" --lane o --node investigate --text "Which time zone?" >/dev/null
+os lane ask --person access --repo "$O_REPO" --lane o --node investigate --text "Which time zone?" >/dev/null
 drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")" "$(ev question.rejected '{"sessionID": "ses_main", "requestID": "que_1"}')")" >/dev/null
 check "a dismissed dialog answers no recorded question" "null" "$(os lane show --repo "$O_REPO" --lane o --json | jq -r '.questions[-1].answer')"
 drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")" "$(ev question.replied '{"sessionID": "ses_main", "requestID": "que_1", "answers": [["UTC"]]}')")" >/dev/null
@@ -66,7 +66,7 @@ check "the user's own interrupt is no failure" "gone" "$(oc_claim .kind)"
 
 echo "== opencode: the orchestrator =="
 os lane new --repo "$O_REPO" --lane q --pattern investigate --idea x --owner graph >/dev/null
-os lane ask --repo "$O_REPO" --lane q --text "merge order?" >/dev/null
+os lane ask --person access --repo "$O_REPO" --lane q --text "merge order?" >/dev/null
 out="$(drive w1:p1 "$(sc "$SES" "$(idle)")")"
 check "a turn that leaves a question unasked is continued" "CALL promptAsync ses_main" "$out"
 check "with the reason" "open questions not yet put to the user: q #1" "$out"

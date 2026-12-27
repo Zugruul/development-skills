@@ -47,7 +47,7 @@ check_absent "no build output, no loss named" "build output" "$cq"
 
 echo "== tldr: a recorded question's first line is the question, the rest its detail =="
 tl lane new --repo "$TL_REPO" --lane q --pattern solo --idea x --gate true --branch feat/q >/dev/null
-tl lane ask --repo "$TL_REPO" --lane q --node impl --kind agent --text "$(printf 'q / impl: link the config repo, which holds secrets?\nThe agent asks: "May I link it?" DETAILLINE')" >/dev/null
+tl lane ask --person access --repo "$TL_REPO" --lane q --node impl --kind agent --text "$(printf 'q / impl: link the config repo, which holds secrets?\nThe agent asks: "May I link it?" DETAILLINE')" >/dev/null
 st="$(tl status --text 2>/dev/null)"
 check "status shows the first line" "? q / impl: link the config repo, which holds secrets?" "$st"
 check_absent "and not the detail" "DETAILLINE" "$st"

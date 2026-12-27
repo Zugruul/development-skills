@@ -157,9 +157,9 @@
 #       the same tick; any other ready gate runs with gate.sh --detach in the lane's gate pane
 #       (lane.sh set --key gate_pane), which the engine opens itself when the lane has none (herdr tab
 #       create in the lane's workspace, recorded with lane.sh own); DO <lane> gate only when it cannot;
-#       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
-#       DO <lane> ask <node>: <question>: the engine has recorded that question in the lane (NEEDS YOU),
-#       once for each run of the node (ask_user), and says it until lane.sh asked; DO <lane> ask-answered
+#       a ready human node is DO <lane> decide <node>, with AFK on and off; only one with a reason of
+#       src/person.sh is DO <lane> ask <node>: <question>, which the engine has recorded in the lane (NEEDS
+#       YOU) once for each run of the node (ask_user), and says until lane.sh asked; DO <lane> ask-answered
 #       <node> when its answer is not recorded on the node. A running node whose agent finished with a RESULT line
 #       (pass, changes, fail) is recorded by the tick when it is an investigator's, planner's,
 #       task-checker's, task-reporter's or step-agent's pass and its report file exists (DID <lane> recorded <node>
@@ -182,9 +182,9 @@
 #       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45, and never past the tick budget); past it the step
 #       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
 #       the investigator (or task-reporter) report's "## Action items" section are handled once (lane.sh set --key
-#       actions): all [agent] items become ONE queued lane (never one lane per item), the others one grouped
-#       session need per lane (--group, --lane, --ref the report); a "## Split suggestion" is one more need
-#       with two options (one lane, or the split), never split lanes, also under AFK; view.json counts the open ones (action_items) and a DONE
+#       actions): the items become ONE lane that starts at once (never one lane per item), those marked
+#       [user:<reason>] one grouped session need per lane (--group, --lane, --ref the report); a
+#       "## Split suggestion" is DO <lane> decide split, never split lanes by itself; view.json counts the open ones (action_items) and a DONE
 #       lane's attention says "N action items open".
 #       A monitor lane (patterns/monitor.yaml) is watching while it works: no stuck timer, no ping, no
 #       stuck question. Once every target met its until (monitor.sh until), its agent gets one prompt for
@@ -209,11 +209,12 @@
 #       absence rule, the identity check, then today's worktree checks; herdr worktree remove, never
 #       --force). Already absent counts only when a successful read proves it. A worktree whose
 #       workspace is gone is kept (KEPT <path>: why), never removed, and the close goes on. A failed
-#       step keeps the lane DONE and says why; a tick asks the user once (a close question with the
-#       reason). A close question answered yes while the lane is done is acted on by the tick.
+#       step keeps the lane DONE and says why; the tick says DO <lane> decide close, and with auto-close on it
+#       closes a lane without a folder that holds unsaved work. The tick asks no close question; an old one
+#       answered yes while the lane is done is acted on.
 #       The branch and the pull request are never touched. A done review lane prints
 #       FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
-#       (review-owner.sh) instead of the close question, and no close runs, until its findings were
+#       (review-owner.sh), and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
 #   engine.sh close --lane L --abandon --yes [--text WHY] [--question ID]   an unfinished lane (any open
 #       state, also paused) -> CLOSED, only on the user's word (--yes), recorded as its close permission
@@ -1094,7 +1095,7 @@ act() { # repo file
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
         stuck "$r" "$f" "$st" ;;
     merged)
-        # a node marked after_merge (hotfix's assert) runs first: started here, its fail asks the user
+        # a node marked after_merge (hotfix's assert) runs first: started here, its fail is decided
         # (fail_route); no auto-done, close or stuck release while it is not over
         pend="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not)) | .key] | join(", ")' <<<"$lj")"
         if [ -n "$pend" ]; then
@@ -1730,8 +1731,8 @@ impl_evidence() {
 # report_actions REPORT: the "## Action items" section of a report (roles/investigator.md), one
 # item per line "- [WHO] KIND | TITLE | WHY | TARGET LANE or -", as WHO TAB PATTERN TAB KIND TAB
 # TITLE TAB WHY TAB TARGET. WHO is agent (work a lane can do without the user: [agent] read-only,
-# pattern investigate; [agent:fast] a small fix, pattern fast) or user ([user], and every line with
-# no marker: the safe default). KIND is new-lane, add-to-lane, handoff-doc or other (an unknown
+# pattern investigate; [agent:fast] a small fix, pattern fast) or user ([user:<reason>], a reason of
+# src/person.sh; every other line is agent). KIND is new-lane, add-to-lane, handoff-doc or other (an unknown
 # kind, or a line with no fields, is other); a line "- none" is no item.
 report_actions() {
     awk '/^## Action items[[:space:]]*$/ { on = 1; next } on && /^#+ / { on = 0 } on && /^[-*] / { print }' "$1" 2>/dev/null |
@@ -1886,34 +1887,6 @@ action_items() {
     [ "$c" -lt 2 ] || bash "$HERE/decide.sh" add --by engine --session "$sess" --class split --lane "$n" --repo "$r" \
         --what "one lane, not the $c that the report suggests: $parts" --why "one lane is the default" --reversible yes --undo "split it: one lane for each part (report $rep)" >/dev/null 2>&1 || true
     lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + ${#items[@]}))" >/dev/null 2>&1
-}
-
-# close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question
-# dialogs"). The first line counts the owned resources by kind and names lost build output; the
-# lines after it are the detail: one line per entry, the kept branch, the build output.
-close_question() {
-    local lj="$1" n k sum wt detail
-    lane_fields "$lj"; n="$LF_LANE"
-    k="$(jq '[(.owned // [])[] | select(.status == "owned")] | length' <<<"$lj")"
-    sum="$(jq -r '[(.owned // [])[] | select(.status == "owned")] as $o
-        | def c($k; $one; $many): ([$o[] | select(.kind == $k)] | length) as $x
-            | if $x == 0 then empty elif $x == 1 then "1 \($one)" else "\($x) \($many)" end;
-        [(if any($o[]; .kind == "worktree") then "workspace and worktree" else empty end),
-         c("workspace"; "workspace"; "workspaces"), c("tab"; "tab"; "tabs"), c("agent"; "agent"; "agents")] | join(", ")' <<<"$lj")"
-    wt="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not)) | .path // empty][0] // ""' <<<"$lj")"
-    SAFE=""; [ -z "$wt" ] || [ ! -d "$wt" ] || ignored_split "$wt"
-    case "$k" in
-        0) printf 'Close lane %s? Nothing it owns is left to release; the branch stays.' "$n" ;;
-        1) printf 'Close lane %s? Its 1 resource is released (%s); the branch stays.' "$n" "$sum" ;;
-        *) printf 'Close lane %s? All %s resources it owns are released (%s); the branch stays.' "$n" "$k" "$sum" ;;
-    esac
-    [ -z "$SAFE" ] || printf ' Its build output is deleted.'
-    detail="$(jq -r '(.owned // [])[] | select(.status == "owned")
-        | "- \(.kind) \(.name // .workspace // .pane // "?"): \(.path // .pane // .workspace // "")"' <<<"$lj")"
-    printf '\n%s' "$detail"
-    printf '\n- branch %s: kept' "$(jq -r '.branch // "?"' <<<"$lj")"
-    [ -z "$SAFE" ] || printf '\n- build output: %s' "$SAFE"
-    printf '\n'
 }
 
 # ci_hold REPO LANE-JSON: why the lane's own open pull request is not landable for CI, or nothing
@@ -4780,10 +4753,9 @@ rerun_stale() {
 # ---- E.10 stuck ------------------------------------------------------------------------------
 # stuck REPO FILE STATE: past the state's limit with no progress (no history line but the engine's
 # own stuck records), first the state's recovery action (a DO line, recorded "stuck: recovery"),
-# then, one more limit later, one question to the user. The retry clock: when a move back happened
-# since the clock started (lane start, or the user's last answer to its question) and the working
-# plus the reviewing limit passed (planning: the planning limit), one advice question that holds
-# nothing; it is withdrawn when the lane is landable, merged or done.
+# then, one more limit later, DO <lane> decide stuck. The retry clock: when a move back happened since
+# the clock started (lane start) and the working plus the reviewing limit passed (planning: the planning
+# limit), one lane note "advice: retried N times in ..."; it holds nothing and asks nobody.
 # Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
 # working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10, feedback 30 (a merged
 # lane that only waits for the feedback notes: no stuck question until then).

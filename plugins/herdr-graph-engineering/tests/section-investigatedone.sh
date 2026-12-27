@@ -3,13 +3,10 @@
 # A finished agent's RESULT line on a running node never sits: the engine records an investigator's
 # (or planner's) pass whose report file exists and moves the lane to DONE, never CLOSED (even with
 # auto-close on); any other finished RESULT is a DO line "record <node> <result> <ref>". On DONE the
-# report's "## Action items" are handled once: the user items ([user] or no marker) are ONE grouped
-# session need per lane (--group, --lane, --ref the report, one prompt per item), all [agent]
-# items are ONE queued lane, never one per item (after user; after now with a start-queued decision
-# under AFK and a standing worktree approval), a "## Split suggestion" is one NEEDS YOU entry with
-# two options and never makes lanes (also under AFK), an item already answered or decided, or the idea
-# of a closed lane, is skipped, and the DONE lane shows "N action items
-# open" until the user resolved them.
+# report's "## Action items" are handled once: the items marked with a reason ([user:access]) are ONE grouped
+# session need per lane (--group, --lane, --ref the report, one prompt per item), all others are ONE lane that
+# starts (section-noqueueitems.sh), never one per item. An item already answered or decided, or the idea of a
+# closed lane, is skipped, and the DONE lane shows "N action items open" until the user resolved them.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 I_TMP="$(mktemp -d)"
@@ -30,6 +27,9 @@ iclaim() { # lane node ref [result]: the node's hook claim of this run (scripts/
     mkdir -p "$I_DIR/claims/$1"
     jq -cn --arg r "$run" --arg ref "$3" --arg res "${4:-pass}" '{kind: "result", result: $res, ref: $ref, name: "", line: "", source: "stop-hook", run: $r, at: "2026-12-01T00:00:00Z"}' >"$I_DIR/claims/$1/$2.json"
 }
+# the repository's own gate: a build lane of the items starts by itself
+mkdir -p "$I_REPO/.herdr-graph"; printf 'gate: git --version\n' >"$I_REPO/.herdr-graph/settings.yaml"
+ix session ci-local on --repo "$I_REPO" >/dev/null 2>&1
 I_REPORT="$I_TMP/inv-report.md"
 cat >"$I_REPORT" <<'EOF'
 # Why the lane stayed WORKING
@@ -37,8 +37,8 @@ cat >"$I_REPORT" <<'EOF'
 The answer.
 
 ## Action items
-- new-lane | Record finished reports in the engine | the orchestrator missed the RESULT line | -
-- [user] add-to-lane | Show open items on DONE lanes | the panel hides them | stuck-lanes
+- [user:access] new-lane | Record finished reports in the engine | the orchestrator missed the RESULT line | -
+- [user:access] add-to-lane | Show open items on DONE lanes | the panel hides them | stuck-lanes
 - none of this line is an item
 - [agent] other | Read the herdr-app mod API | read-only research | -
 - [agent:fast] other | Fix the engine doc wording | a small doc fix | -
@@ -76,54 +76,34 @@ check "the engine records the big lane's pass" "DID big recorded investigate pas
 echo "== investigate done: the user items are one grouped session need, added once =="
 I_NEEDS="$(ix session show --json | jq -c '[.needs[] | select(.lane == "inv")]')"
 check_rc "one NEEDS YOU entry for the lane" 1 "$(jq length <<<"$I_NEEDS")"
-check "titled with the count and the lane" "4 action items from lane inv" "$(jq -r '.[0].title' <<<"$I_NEEDS")"
+check "titled with the count and the lane" "2 action items from lane inv" "$(jq -r '.[0].title' <<<"$I_NEEDS")"
 check "a grouped entry" "true" "$(jq -r '.[0].group' <<<"$I_NEEDS")"
 check "the report once, as ref" "$I_REPORT" "$(jq -r '.[0].ref' <<<"$I_NEEDS")"
 I_P="$(jq -r '.[0].prompts[]' <<<"$I_NEEDS")"
 check "one short line per item: kind and title" "new-lane: Record finished reports in the engine (action item of lane inv)" "$I_P"
 check "an add-to-lane item names its lane" "add-to-lane: Show open items on DONE lanes (action item of lane inv, target lane stuck-lanes)" "$I_P"
-check "no marker or an unknown kind: a user item, other" "other: none of this line is an item" "$I_P"
 check_absent "an agent item is no NEEDS YOU line" "herdr-app mod API" "$I_P"
 check_absent "nor an item already decided" "round 3" "$I_P"
 check "the decided item is skipped" "DID inv action item skipped: already answered or decided: Follow up round 3 findings" "$I_OUT"
-check "outside AFK the agent items are one queued lane, after user" "queued user investigate" "$(ix lane show --repo "$I_REPO" --lane inv-work --json | jq -r '"\(.state) \(.queue.after) \(.pattern)"')"
+check "the others are one lane that starts" "fast now" "$(ix lane show --repo "$I_REPO" --lane inv-work --json | jq -r '"\(.pattern) \(.queue.after)"')"
 I_BRIEF="$(yq -r '.queue.brief // ""' "$I_DIR/inv-work.yaml")"
 check "its brief names the report" "$I_REPORT" "$(cat "$I_BRIEF" 2>/dev/null)"
-check "and lists the agent item" "1. Read the herdr-app mod API" "$(cat "$I_BRIEF" 2>/dev/null)"
+check "a line with no marker is in it" "none of this line is an item" "$(cat "$I_BRIEF" 2>/dev/null)"
+check "and so is the agent item" "Read the herdr-app mod API" "$(cat "$I_BRIEF" 2>/dev/null)"
 check_absent "no lane per item" "inv-item" "$(ls "$I_DIR")"
-check "a [agent:fast] item without an approved gate stays a user item" "other: Fix the engine doc wording" "$I_P"
 ix engine tick --repo "$I_REPO" --no-gh >/dev/null 2>&1
 check_rc "a second tick adds none" 1 "$(ix session show --json | jq '[.needs[] | select(.lane == "inv")] | length')"
 
 echo "== investigate done: the DONE lane shows its open action items until all are resolved =="
-check "the view counts the grouped items" "4 action items open" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
-check "status shows them" "4 action items open" "$(ix status --text --repo "$I_REPO" 2>&1)"
+check "the view counts the grouped items" "2 action items open" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
+check "status shows them" "2 action items open" "$(ix status --text --repo "$I_REPO" 2>&1)"
 ix session del --list needs --lane inv >/dev/null
 ix engine tick --repo "$I_REPO" --no-gh >/dev/null 2>&1
 check_absent "all resolved: no line" "action item" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
 check "still not closed" "done" "$(yq -r .state "$I_DIR/inv.yaml" 2>/dev/null)"
 ix session autoclose off >/dev/null
 
-echo "== investigate done: under AFK an agent item starts as a lane, with its decision recorded =="
-ix session add --list standing --text "new worktrees for lanes: yes" >/dev/null
-ix session afk on --tiers 1 >/dev/null
-ix lane new --repo "$I_REPO" --lane afkinv --pattern investigate --idea "afk why" --owner graph >/dev/null
-ix lane node --repo "$I_REPO" --lane afkinv --node investigate --status running --goal "find it" --agent claude-inv --output "$I_REPORT" >/dev/null
-I_REPORT2="$I_TMP/afk-report.md"
-printf '# A\n\n## Action items\n- [agent] other | Run the scratch check | a check a lane can do | -\n- [agent] new-lane | Run the second check | another check | -\n- [user] new-lane | Pick the approach | a choice for the user | -\n\n## Split suggestion\n- the scratch check | independent, lands alone\n- the second check | another reviewer\n' >"$I_REPORT2"
-ix lane node --repo "$I_REPO" --lane afkinv --node investigate --status running --output "$I_REPORT2" >/dev/null
-iclaim afkinv investigate "$I_REPORT2"
-I_OUT="$(ix engine tick --repo "$I_REPO" --no-gh 2>&1)"
-check "one lane queued to start now" "DID afkinv 2 action items queued as lane afkinv-work (investigate, after now)" "$I_OUT"
-check "the start is a recorded decision" "start-queued afkinv-work" "$(ix decide list 2>&1)"
-check "the user item still needs the user, grouped" "1 action item from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
-check_absent "the agent item is not under NEEDS YOU" "scratch check" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv" and (.title | test("action item"))) | .prompts[]')"
-check "under AFK the split suggestion is an item for the orchestrator to decide" "Split suggestion from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
-check_absent "the engine never splits, also under AFK" "afkinv-item" "$(ls "$I_DIR")"
-check_rc "exactly one follow-up lane" 1 "$(find "$I_DIR" -maxdepth 1 -name 'afkinv-*.yaml' | wc -l | tr -d ' ')"
-ix session afk off >/dev/null
-
-echo "== investigate done: three agent items are one lane; a split is one suggestion, never lanes =="
+echo "== investigate done: three agent items are one lane; a split is recorded, never lanes =="
 ix lane new --repo "$I_REPO" --lane oldport --pattern solo --idea "Port the cache" --owner graph --gate true >/dev/null
 ix engine close --lane oldport --repo "$I_REPO" --force --yes --text "the test closes it" >/dev/null 2>&1
 check "the covering lane is closed" "closed" "$(yq -r .state "$I_DIR/closed/oldport.yaml" 2>/dev/null)"
@@ -149,19 +129,15 @@ ix lane node --repo "$I_REPO" --lane three --node investigate --status running -
 iclaim three investigate "$I_REPORT3"
 I_OUT="$(ix engine tick --repo "$I_REPO" --lane three --no-gh 2>&1)"
 check "the item a closed lane covers is skipped" "DID three action item skipped: already answered or decided: Port the cache" "$I_OUT"
-check "three agent items: one queued lane" "DID three 3 action items queued as lane three-work (investigate, after user)" "$I_OUT"
+check "three items: one lane" "as lane three-work" "$I_OUT"
 check_rc "exactly one follow-up lane" 1 "$(find "$I_DIR" -maxdepth 1 -name 'three-*.yaml' | wc -l | tr -d ' ')"
 I_BRIEF="$(yq -r '.queue.brief // ""' "$I_DIR/three-work.yaml")"
 check "the brief lists item 1" "1. Add the parser" "$(cat "$I_BRIEF" 2>/dev/null)"
 check "the brief lists item 2" "2. Add the writer" "$(cat "$I_BRIEF" 2>/dev/null)"
 check "the brief lists item 3" "3. Add the docs" "$(cat "$I_BRIEF" 2>/dev/null)"
 check_absent "the brief leaves out the skipped item" "Port the cache" "$(cat "$I_BRIEF" 2>/dev/null)"
-I_NEEDS="$(ix session show --json | jq -c '[.needs[] | select(.lane == "three")]')"
-check_rc "one NEEDS YOU entry: the split suggestion" 1 "$(jq length <<<"$I_NEEDS")"
-check "titled as a split suggestion" "Split suggestion from lane three" "$(jq -r '.[0].title' <<<"$I_NEEDS")"
-check "option one: one lane, recommended" "One lane (Recommended)" "$(jq -r '.[0].prompts[0]' <<<"$I_NEEDS")"
-check "option two: the split with its parts" "Split into 2 lanes: the parser; the writer and the docs" "$(jq -r '.[0].prompts[1]' <<<"$I_NEEDS")"
-check "the reasons are in the text" "independent, lands alone" "$(jq -r '.[0].text' <<<"$I_NEEDS")"
+check "no NEEDS YOU entry" "0" "$(ix session show --json | jq '[.needs[]? | select(.lane == "three")] | length')"
+check "the split is a recorded decision: one lane" "one lane" "$(ix decide list --json | jq -r '.[] | select(.lane == "three" and .class == "split") | .what')"
 
 echo "== investigate done: a pass without its report file is a DO line =="
 ix lane new --repo "$I_REPO" --lane inv2 --pattern investigate --idea "x" --owner graph >/dev/null

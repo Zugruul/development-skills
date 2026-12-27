@@ -25,7 +25,7 @@ tview() { jq -c --arg l "$1" ".[] | select(.lane == \$l) | $2" "$T_DIR/view.json
 
 echo "== timestats: lane.sh answer --by records who answered =="
 tlane by '.'
-for i in 1 2 3; do tn lane ask --repo "$T_REPO" --lane by --text "q$i" >/dev/null; done
+for i in 1 2 3; do tn lane ask --person access --repo "$T_REPO" --lane by --text "q$i" >/dev/null; done
 tn lane answer --repo "$T_REPO" --lane by --id 1 --text yes >/dev/null
 tn lane answer --repo "$T_REPO" --lane by --id 2 --by afk --text yes >/dev/null
 out="$(tn lane answer --repo "$T_REPO" --lane by --id 3 --by robot --text yes 2>&1)"; rc=$?
@@ -82,7 +82,7 @@ check_eq "done then closed today: two entries" '[{"to":"done","at":"2026-06-15T0
 check_eq "no end state entered today: none" "[]" "$(tview nt .entered_today)"
 
 echo "== timestats: an open question carries its at time (the overview strip's oldest ask) =="
-tn lane ask --repo "$T_REPO" --lane nt --text "open one" >/dev/null
+tn lane ask --person access --repo "$T_REPO" --lane nt --text "open one" >/dev/null
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check "the open question has at" "Z" "$(tview nt '.questions[0].at')"
 
@@ -111,7 +111,7 @@ echo "== timestats: a restart after a question is a new run (panel-time review r
 # through lane.sh: impl starts, asks, its agent is gone; the answer returns impl to waiting; impl starts again
 tlane qr '.'
 tn lane node --repo "$T_REPO" --lane qr --node impl --status running >/dev/null 2>&1
-tn lane ask --repo "$T_REPO" --lane qr --node impl --text "which db?" >/dev/null 2>&1
+tn lane ask --person access --repo "$T_REPO" --lane qr --node impl --text "which db?" >/dev/null 2>&1
 tn lane answer --repo "$T_REPO" --lane qr --text postgres >/dev/null 2>&1
 check_eq "the answer returns the stopped node to waiting" "waiting" "$(yq -r '.nodes.impl.status' "$T_DIR/qr.yaml")"
 check "the history records it as a status line" "impl waiting" "$(yq -r '.history[]' "$T_DIR/qr.yaml")"
@@ -122,7 +122,7 @@ check_eq "the first run has no end: unknown; the second runs" '["running","unkno
 # a live agent: the answer returns the node to running (the same run); a later running record is no restart
 tlane ql '.'
 tn lane node --repo "$T_REPO" --lane ql --node impl --status running --agent claude-ql >/dev/null 2>&1
-tn lane ask --repo "$T_REPO" --lane ql --node impl --text "which db?" >/dev/null 2>&1
+tn lane ask --person access --repo "$T_REPO" --lane ql --node impl --text "which db?" >/dev/null 2>&1
 echo '{"agents": {"a1": {"name": "claude-ql"}}}' >"$T_TMP/state.json"
 tn lane answer --repo "$T_REPO" --lane ql --text postgres >/dev/null 2>&1
 check_eq "a live agent: the answer returns the node to running" "running" "$(yq -r '.nodes.impl.status' "$T_DIR/ql.yaml")"
@@ -134,7 +134,7 @@ check_eq "a live answer, then a running record: lane.sh and the view count one r
 # a withdrawal with the agent gone: the same waiting line, so the next start is a new run
 tlane qw '.'
 tn lane node --repo "$T_REPO" --lane qw --node impl --status running --agent claude-qw >/dev/null 2>&1
-tn lane ask --repo "$T_REPO" --lane qw --node impl --text "which db?" >/dev/null 2>&1
+tn lane ask --person access --repo "$T_REPO" --lane qw --node impl --text "which db?" >/dev/null 2>&1
 tn lane withdraw --repo "$T_REPO" --lane qw --id 1 --reason "not needed" >/dev/null 2>&1
 check "a withdrawal with the agent gone writes the waiting line" "impl waiting" "$(yq -r '.history[]' "$T_DIR/qw.yaml")"
 tn lane node --repo "$T_REPO" --lane qw --node impl --status running >/dev/null 2>&1

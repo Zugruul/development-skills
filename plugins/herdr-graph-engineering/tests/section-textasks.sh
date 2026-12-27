@@ -183,7 +183,7 @@ ts drift --repo "$T_REPO" >/dev/null
 check "a screen ask shows NEEDS YOU" "needs" "$(tjson .section)"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(tjson .question)"
 check "view.json lists the live ask as its own reason (asks[])" "investigate|claude-t" "$(tjson '.asks[0] | "\(.node)|\(.agent)"')"
-ts lane ask --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
+ts lane ask --person access --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
 check "a recorded question beside it keeps the live ask in asks[]" "1" "$(tjson '.asks | length')"
 check "with its text" "Both work. Should I keep the old API or remove it?" "$(tjson '.asks[0].text')"
 # review round 4: a generation per ask (its text, the agent's run and its Herdr state seq), stable across reads
@@ -228,7 +228,7 @@ for r in "$PLUGIN"/roles/*.md; do
     check "role ${r##*/}: asks with a NEED line" 'starts `NEED <WHAT>:`' "$(awk '/^## Ask/{f=1; next} /^## /{f=0} f' "$r")"
 done
 check "the review brief asks with a NEED line" 'starts `NEED <WHAT>:`' "$(cat "$PLUGIN/references/review-brief.md")"
-check "the orchestrator records a relayed ask" 'session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrator records a relayed ask" 'session.sh add --list needs --person access --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 }
 
 rm -rf "$T_TMP"

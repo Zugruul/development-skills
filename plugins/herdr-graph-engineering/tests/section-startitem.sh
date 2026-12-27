@@ -21,8 +21,8 @@ echo "== start item: lane.sh item reads the current lane file, read-only =="
 si lane new --repo "$SI_A" --lane dn --pattern solo --idea x --gate true --branch feat/dn >/dev/null
 yq -i '.state = "done"' "$SI_DA/dn.yaml"
 si lane new --repo "$SI_A" --lane it --pattern solo --idea x --gate true --branch feat/it >/dev/null
-si lane ask --repo "$SI_A" --lane it --node impl --kind human --title "Port?" --text "Which port?" >/dev/null
-si lane ask --repo "$SI_A" --lane it --kind human --title "Env?" --text "Staging or production?" >/dev/null
+si lane ask --person access --repo "$SI_A" --lane it --node impl --kind human --title "Port?" --text "Which port?" >/dev/null
+si lane ask --person access --repo "$SI_A" --lane it --kind human --title "Env?" --text "Staging or production?" >/dev/null
 si engine tick --repo "$SI_A" --lane it --no-gh >/dev/null 2>&1
 si_quiet lane answer --repo "$SI_A" --lane it --id 1 --text 8080 >/dev/null
 check "view.json is stale: it still lists question 1" "1" "$(siv "$SI_A" it '[.questions[] | select(.id == 1)] | length')"
@@ -62,7 +62,7 @@ check "lane-needs: an event that nobody handled is a reason" "OPEN: it has an ev
 
 echo "== start item: the same lane name in another repository =="
 si lane new --repo "$SI_B" --lane it --pattern solo --idea x --gate true --branch feat/it >/dev/null
-si lane ask --repo "$SI_B" --lane it --kind human --text "Other repo?" >/dev/null
+si lane ask --person access --repo "$SI_B" --lane it --kind human --text "Other repo?" >/dev/null
 check "each repository answers for its own lane" "OPEN: question 1 of it" "$(si lane item --repo "$SI_B" --lane it --id 1)"
 check "and the first one stays stale" "STALE: question 1 of it is answered" "$(si lane item --repo "$SI_A" --lane it --id 1)"
 
@@ -86,7 +86,7 @@ n=0
 for k in advice close merged-early cleanup; do
     n=$((n + 1))
     si lane new --repo "$SI_A" --lane "q$n" --pattern solo --idea x --gate true --branch "feat/q$n" >/dev/null
-    si_quiet lane ask --repo "$SI_A" --lane "q$n" --kind "$k" --text "A $k question" >/dev/null 2>&1 ||
+    si_quiet lane ask --person access --repo "$SI_A" --lane "q$n" --kind "$k" --text "A $k question" >/dev/null 2>&1 ||
         yq -i ".questions = [{\"id\": 1, \"kind\": \"$k\", \"text\": \"A $k question\", \"answer\": null}]" "$SI_DA/q$n.yaml"
     si engine tick --repo "$SI_A" --lane "q$n" --no-gh >/dev/null 2>&1
     check "a $k question waits for nobody" "false" "$(siv "$SI_A" "q$n" '.questions[0].waits')"
@@ -98,9 +98,9 @@ si engine tick --repo "$SI_A" --lane legacy --no-gh >/dev/null 2>&1
 check "a legacy cleanup question (no kind) waits for nobody" "false" "$(siv "$SI_A" legacy '.questions[0].waits')"
 check "and is not NEEDS YOU" "1" "$([ "$(siv "$SI_A" legacy .section)" != '"needs"' ] && echo 1)"
 si lane new --repo "$SI_A" --lane mix --pattern solo --idea x --gate true --branch feat/mix >/dev/null
-si_quiet lane ask --repo "$SI_A" --lane mix --kind advice --text "Advice" >/dev/null 2>&1 ||
+si_quiet lane ask --person access --repo "$SI_A" --lane mix --kind advice --text "Advice" >/dev/null 2>&1 ||
     yq -i '.questions = [{"id": 1, "kind": "advice", "text": "Advice", "answer": null}]' "$SI_DA/mix.yaml"
-si lane ask --repo "$SI_A" --lane mix --kind human --text "A real question?" >/dev/null
+si lane ask --person access --repo "$SI_A" --lane mix --kind human --text "A real question?" >/dev/null
 si engine tick --repo "$SI_A" --lane mix --no-gh >/dev/null 2>&1
 check "a quiet and a real question: only the real one waits" "[false,true]" "$(siv "$SI_A" mix '[.questions[].waits]')"
 check "and the lane is in NEEDS YOU" '"needs"' "$(siv "$SI_A" mix .section)"

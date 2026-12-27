@@ -2,7 +2,7 @@
 # section-hold.sh -- sourced by run-tests.sh; do not run standalone.
 # A user hold (required item 6): the PAUSED state with its reason and what releases it; never
 # WORKING, never NEEDS YOU until the release condition holds; AFK and auto-merge never decide,
-# answer or release it; when the named lane merges the engine asks the user once.
+# answer or release it before its condition holds; when the named lane merges, the engine lifts it.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 H_TMP="$(mktemp -d)"
@@ -41,16 +41,15 @@ out="$(hd engine tick --repo "$H_REPO" 2>&1)"
 check_absent "no second opinion and no start" "DO h" "$out"
 check "no question while x is open" "0" "$(hl h '[.questions[] | select(.answer == null)] | length')"
 
-echo "== hold: the named lane merges: one question =="
+echo "== hold: the named lane merges: the hold ends, with no question =="
 hd lane set --repo "$H_REPO" --lane x --key pr --value https://github.com/o/r/pull/3 >/dev/null
 printf '{"https://github.com/o/r/pull/3": {"number": 3, "url": "https://github.com/o/r/pull/3", "state": "MERGED", "isDraft": false, "isCrossRepository": false, "headRefName": "feat/x", "headRefOid": "abc", "baseRefName": "main", "createdAt": "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "x is merged" "MERGED" "$(hl x .facts.pr.state)"
-check "one question to lift the hold" "1" "$(hl h '[.questions[] | select(.kind == "hold-release" and .answer == null)] | length')"
-check "it names the hold" "wait for lane x to merge" "$(hl h '[.questions[] | select(.kind == "hold-release") | .text] | join("")')"
-check "now the user must act: NEEDS YOU" "needs" "$(hd status --json --repo "$H_REPO" --no-gh | jq -r '.[] | select(.lane == "h") | .section')"
-check "AFK does not lift it" "wait for lane x to merge" "$(hl h '.paused.text')"
+check "the hold is lifted: its own condition holds" "null" "$(hl h .paused)"
+check "no question" "0" "$(hl h '[.questions[]? | select(.answer == null)] | length')"
+check "the history says why" "x" "$(hl h '[.history[] | select(test("(?i)resum|hold|lift"))] | join("; ")')"
 hd session afk off >/dev/null 2>&1
 
 echo "== pause: who paused it, only when it is known =="

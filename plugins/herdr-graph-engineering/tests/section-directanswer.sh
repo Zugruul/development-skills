@@ -14,7 +14,7 @@ da() { local s="$1"; shift; (cd "$DA_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_
 dahook() { local pane="$1" ev="$2"; printf '%s' "$3" | HERDR_PANE_ID="$pane" da hook "$ev"; }
 daprompt() { dahook w1:p2 prompt "$(jq -cn --arg p "$1" '{prompt: $p}')"; }
 daq() { yq -o=json '.' "$DA_DIR/d.yaml" | jq -r --argjson i "$1" ".questions[] | select(.id == \$i) | $2"; }
-daask() { da lane ask --repo "$DA_REPO" --lane d "$@" | sed -n 's/^QUESTION //p'; }
+daask() { da lane ask --person access --repo "$DA_REPO" --lane d "$@" | sed -n 's/^QUESTION //p'; }
 dastate() { # status seq [agent kind]
     jq -cn --arg s "$1" --argjson q "$2" --arg k "${3:-claude}" '{agents: {
         a: {name: "agent-d", pane_id: "w1:p2", agent: $k, agent_status: $s, state_change_seq: $q},
