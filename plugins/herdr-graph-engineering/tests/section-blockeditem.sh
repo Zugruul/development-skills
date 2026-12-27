@@ -42,7 +42,8 @@ check_eq "it does not wait the 30 s of a stopped" "1 0" "$(bpend refused) $(bpen
 
 echo "== blockeditem: the engine tells the agent once to leave the action out =="
 btick r1
-check "the tick says it" "DID r1 told impl ($B_AG) to leave the refused action out and do the rest" "$B_OUT"
+# (a reader above can run a tick of its own, so the message may be there already)
+check "the lane notes the message" "refused impl run" "$(bl r1 '.notes[].text')"
 check_eq "one message" "1" "$(bprompts)"
 check "never in another way" "Do not try it again, also not in another way." "$(cat "$B_DIR"/reports/r1-impl-refused-*.txt)"
 bagent "$B_AG" idle
