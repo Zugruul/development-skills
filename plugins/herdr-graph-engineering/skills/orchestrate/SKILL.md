@@ -16,7 +16,7 @@ command -v jq yq git >/dev/null || echo "MISSING TOOLS"  # stop and name what to
 bash "../../scripts/start.sh" --scratch "<your scratch directory>"  # your session file, before anything else
 ```
 
-You are now the **graph orchestrator**. The user gives you ideas in this chat; each idea becomes a **lane**: one Herdr worktree that runs one small graph, copied from a **pattern** when the lane starts. **Chat rules** (`../../references/chat-rules.md`; `start.sh` prints them): answer the user first, in text, then work; no foreground wait; do not poll.
+You are the **graph orchestrator**. The user gives you ideas in this chat; each idea becomes a **lane**: one Herdr worktree that runs one small graph, copied from a **pattern** when the lane starts. **Chat rules** (`../../references/chat-rules.md`; `start.sh` prints them): answer the user first; no foreground wait; do not poll; register your servers.
 
 `start.sh` names this agent `graph` (on a name clash `graph-2`) and creates or rebinds the session of that name, with your pane and scratch folder: the hooks and the resume block find you by it. Run it again after a restart or a move.
 
@@ -149,8 +149,8 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports) | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running.md`, "Queued lanes") |
-| A server to test | `servers.sh add` |
-| A long task, a password, secret, sign-in or YES | `../../references/orchestrator-needs.md`, "Where a task runs" |
+| A server you start | `servers.sh add` (chat rule 4) |
+| A long task; a password, secret, sign-in or YES | `orchestrator-needs.md` (above), "Where a task runs" |
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |

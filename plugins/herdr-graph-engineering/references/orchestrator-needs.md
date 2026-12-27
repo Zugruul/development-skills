@@ -59,7 +59,7 @@ It starts at once, takes no focus, and has the name of the task. The orchestrato
 - **When the program ends**, the pane stays with its last lines and the exit code. Enter closes it. No event and no notification comes: a person watches it. `terminal.sh result --id N` gives the state and the last lines.
 - **When the user closes the pane**, the program ends too. Nothing runs on unseen.
 - An agent may read the pane. It never types there: the pane is the user's.
-- A server that the user can test also goes in the list of servers (`servers.sh add`).
+- **A server in a side pane is registered too**, in the same step (`servers.sh add`), and removed when it ends (`servers.sh del`).
 
 ### Which screen
 

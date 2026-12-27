@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.160.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): the orchestrator registers each server that it starts (#1128) (`471bbbf1`)
+
 ### v0.160.0 — 2026-12-26
 
 - feat(herdr-graph-engineering): a guided set-up for the steps that only the user can do (#1127) (`16d831ad`)
