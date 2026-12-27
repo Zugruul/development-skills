@@ -170,7 +170,7 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 4. Every question from an agent gets its answer from you, at once: decide it, record it (`decide.sh add`), send it. Only a reason of `../../references/needs-person.md` (`access`, `money`, `secret`, `final`, `limit`) goes to the user: `lane.sh ask --lane L --node N --person REASON --text "<the ask>"` on a lane you own, else `session.sh add --list needs --person REASON`. Label it with lane and node, TL;DR first (`running.md`, "Question dialogs"). With AFK on the same command makes the same item, and it waits: open no dialog, work around it.
    **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event goes to the user at once with AskUserQuestion: `../../references/auto-ask.md`.
    **Show the files first** (`../../references/file-refs.md`): before the dialog run `bash "../../scripts/open-files.sh" show` and name the paths. Never ask the user to judge a file that was not shown. A relayed ask keeps its `--file`s.
-   **Data requests** (`NEED DATA`): only the user decides one (`data-rules.md`); with AFK on the lane works without the data
+   **Data requests** (`NEED DATA`): only the user decides one (`data-rules.md`); with AFK on the request waits under NEEDS YOU, and is allowed or denied only after AFK goes off
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand or let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.

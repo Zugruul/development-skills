@@ -17,7 +17,7 @@ export const AFK_INLINE_W = 20;
 /** The one-line card keeps at least this many columns beside the one-line form. */
 export const AFK_MIN_MAIN = 50;
 export const AFK_TITLE = 'AFK ON';
-/** The title with the number of digest lines that need the user; without one, the title alone. */
+/** The title with the number of digest lines for the user; without one, the title alone. */
 export const afkTitle = (digest = 0): string => (digest > 0 ? `${AFK_TITLE} · ${digest}` : AFK_TITLE);
 export const AFK_BUTTON = '[turn off]';
 const COLOR: ColorName = 'purple';

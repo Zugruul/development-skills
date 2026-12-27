@@ -1056,7 +1056,7 @@ view_build() {
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
              elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or $user_ask) then "needs"
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
-             elif $st == "done" and ($l | merge_asked) then "needs"
+             elif $st == "done" and ($l | merge_asked or person_asked != null) then "needs"
              elif $st == "done" or $st == "merged" then $st
              # a start that does not end is no work (src/state.sh start_late)
              elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"

@@ -451,7 +451,7 @@ afk_context() {
     [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
     # [turn off] on the AFK card: the user's own click, the same as the afk off command
     if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
-        printf '%s\n' 'herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen (the settings skill, afk, When the user is back).'
+        printf '%s\n' 'herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask each open NEEDS YOU item once (the settings skill, afk, When the user is back).'
         return 0
     fi
     # a close or a done confirmed in the graph panel: the confirm was the user's yes

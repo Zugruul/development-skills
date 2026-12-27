@@ -473,7 +473,8 @@ scan() { # session, full
               else del(.acked, .ack_note) end))
         | .open |= with_entries(.value |= if .acked then . else (
               (if .deliver then .delivered_at else .first_seen end) as $base
-              | if $base == null then . else
+              # what waits for the user under AFK (engine.sh around) reminds nobody
+              | if $base == null or .reason == "do-around" then . else
                   (if ($now - $base) >= $r2 then 2 elif ($now - $base) >= $r1 then 1 else 0 end) as $level
                   | (if $level > .reminders then .reminders = $level | .due = .deliver | .notify_due = true else . end)
                   # the second reminder is the last: with it the lane needs a hand (view.sh: the

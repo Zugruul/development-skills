@@ -484,15 +484,17 @@ migrate-queued)
 rename-lane)
     [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$to" ] || usage "session.sh rename-lane --repo R --lane OLD --to NEW"
     entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
-    repo="${entry#*$'\t'}"
+    repo="${entry#*$'\t'}" own="$session"
     for file in "$dir"/*.yaml; do
         [ -f "$file" ] || continue
         session="$(basename "$file" .yaml)"
-        read_json "$file" 2>/dev/null | jq -e --arg o "$repo|$lane" --arg r "$repo" --arg l "$lane" '([.[]? | objects | (.lanes // {}) | objects | has($o)] | any) or any((.needs // [])[]; .lane == $l and .repo == $r)' >/dev/null 2>&1 || continue
+        # a need that names no repository is of the lane only in the lane's own session (--session)
+        bare=0; [ "$session" != "$own" ] || bare=1
+        read_json "$file" 2>/dev/null | jq -e --argjson b "$bare" --arg o "$repo|$lane" --arg r "$repo" --arg l "$lane" '([.[]? | objects | (.lanes // {}) | objects | has($o)] | any) or any((.needs // [])[]; .lane == $l and (.repo == $r or ($b == 1 and (.repo // "") == "")))' >/dev/null 2>&1 || continue
         # its settings, and its open needs
         update 'map_values(if type == "object" and ((.lanes // null) | type) == "object" then .lanes |= with_entries(if .key == $o then .key = $n else . end) else . end)
-            | .needs |= map(if .lane == $l and .repo == $r then .lane = $t else . end)' \
-            --arg o "$repo|$lane" --arg n "$repo|$to" --arg r "$repo" --arg l "$lane" --arg t "$to"
+            | .needs |= map(if .lane == $l and (.repo == $r or ($b == 1 and (.repo // "") == "")) then .lane = $t else . end)' \
+            --arg o "$repo|$lane" --arg n "$repo|$to" --argjson b "$bare" --arg r "$repo" --arg l "$lane" --arg t "$to"
         printf 'RENAMED %s %s in session %s\n' "$lane" "$to" "$session"
     done ;;
 path) printf '%s\n' "$file" ;;

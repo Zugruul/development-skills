@@ -159,7 +159,8 @@
 #       create in the lane's workspace, recorded with lane.sh own); DO <lane> gate only when it cannot;
 #       a ready human node is DO <lane> decide <node>, with AFK on and off; only one with a reason of
 #       src/person.sh is DO <lane> ask <node>: <question>, which the engine has recorded in the lane (NEEDS
-#       YOU) once for each run of the node (ask_user), and says until lane.sh asked; DO <lane> ask-answered
+#       YOU) once for each run of the node (ask_user), and says until lane.sh asked; with AFK on it is DO <lane> around
+#       <node> in place of it: the question waits, and nobody is asked; DO <lane> ask-answered
 #       <node> when its answer is not recorded on the node. A running node whose agent finished with a RESULT line
 #       (pass, changes, fail) is recorded by the tick when it is an investigator's, planner's,
 #       task-checker's, task-reporter's or step-agent's pass and its report file exists (DID <lane> recorded <node>
@@ -4661,7 +4662,7 @@ start_step() {
         [ "${#held[@]}" -eq 0 ] || says="${what:+ (it opens when AFK goes off: $what)}"
         q="${ask:-Do what the window asks.}$says Never typed for you: answer done when it is done."
         # the digest line that an older release wrote for this step had another title
-        [ "${#held[@]}" -eq 0 ] || person_line_over access "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$r" "$node: ${ask:-$what}"
+        person_line_over access "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$r" "$node: ${ask:-$what}"
         lane_sh ask --repo "$r" --lane "$n" --person access --kind human ${held[@]+--by engine "${held[@]}"} --node "$node" --source "step:$node:$run" --title "$node" \
             --text "$q" --option "done" --option "not done" >/dev/null 2>&1 ||
             { printf 'DO %s step %s; why: the question to the user could not be recorded\n' "$n" "$node"; return 1; }
@@ -4680,7 +4681,7 @@ step_open() {
     if [ -n "$what" ] && ! out="$(bash "$HERE/step.sh" open --what "$what" --dir "${d:-$r}" 2>&1)"; then
         printf 'DO %s step %s; why: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 0
     fi
-    lane_sh ask --repo "$r" --lane "$n" --person access --kind human --node "$node" --title "$node" --option "done" --option "not done" \
+    lane_sh ask --opened --repo "$r" --lane "$n" --person access --kind human --node "$node" --title "$node" --option "done" --option "not done" \
         --text "${ask:-Do what the window asks.}${what:+ (opened: $what)} Never typed for you: answer done when it is done." >/dev/null 2>&1 || true
     printf 'DO %s ask %s: %s\n' "$n" "$node" "${ask:-Do what the window asks.}${what:+ (opened: $what)} Never typed for you: answer done when it is done."
 }
@@ -5049,14 +5050,16 @@ stuck() {
 }
 
 # stuck_held REPO LANE LANE-JSON LIMIT: 0 while a stuck lane is quiet: the orchestrator decided about it less than
-# LIMIT seconds ago, or it waits for the user: a question with a reason is open, or, with AFK on, a need of the lane or a
-# line of an older release
+# LIMIT seconds ago, or it waits for the user: a question with a reason is open, or, with AFK on, a need of the lane, and
+# no other node of it runs (an open item never hides an agent that hangs); or, with AFK on, a line of an older release
 stuck_held() {
-    local s
-    ! jq -e 'any((.questions // [])[]; .answer == null and (.person // "") != "")' >/dev/null 2>&1 <<<"$3" || return 0
+    local s runs
+    runs="$(jq -r '[(.questions // [])[] | select(.answer == null and (.person // "") != "") | .node // ""] as $q
+        | if any((.nodes // {}) | to_entries[]; .value.status == "running" and (.key | IN($q[]) | not)) then "yes" elif ($q | length) > 0 then "asked" else "no" end' <<<"$3" 2>/dev/null)"
+    [ "$runs" != asked ] || return 0
     s="$(lane_session "" "$(jq -r '.owner // ""' <<<"$3")")"
-    session_json "$s" | jq -e --arg r "$1" --arg l "$2" --argjson lim "$4" --argjson now "$(date +%s)" '(.afk.state // "off") as $afk
-        | ($afk == "on" and any((.needs // [])[]; .lane == $l and ((.repo // "") | IN("", $r)) and .stays != true)) or any((.decisions // [])[]; .lane == $l and .repo == $r and ((.at | try fromdate catch 0) as $at
+    session_json "$s" | jq -e --arg runs "$runs" --arg r "$1" --arg l "$2" --argjson lim "$4" --argjson now "$(date +%s)" '(.afk.state // "off") as $afk
+        | ($afk == "on" and $runs == "no" and any((.needs // [])[]; .lane == $l and ((.repo // "") | IN("", $r)) and .stays != true)) or any((.decisions // [])[]; .lane == $l and .repo == $r and ((.at | try fromdate catch 0) as $at
             | if .class == "needs-person" then $afk == "on" and .seen != true else $now - $at < $lim end))' >/dev/null 2>&1
 }
 
@@ -5664,7 +5667,9 @@ close_lane() {
         why="$(jq -r "$STATE_JQ$DONE_JQ"' if (.close_permission.by // "") | IN("user", "migrated") then "" else finish_hold end' <<<"$lj")"
         [ -z "$why" ] || die "NOT CLOSED: $why" 6
         # an item of the lane that only the user can settle goes with the lane: no setting takes it away unseen
-        why="$(lane_needs "$r" "$n" "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" | awk -F '\t' 'NR == 1 { print "#" $2 " (" $3 ")" }')"
+        why="$(jq -r "$STATE_JQ"'person_asked // empty | "question \(.id) (\((.title // .text) | split("\n")[0]))"' <<<"$lj")"
+        [ -z "$why" ] || die "NOT CLOSED: its $why waits under NEEDS YOU; next: the user" 6
+        why="$(lane_needs "$r" "$n" "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" waits | awk -F '\t' 'NR == 1 { print "#" $2 " (" $3 ")" }')"
         [ -z "$why" ] || die "NOT CLOSED: its item $why waits under NEEDS YOU; next: the user" 6
     fi
     # permission, recorded

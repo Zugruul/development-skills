@@ -56,7 +56,7 @@ Only five things need a person ([the one list](../references/needs-person.md)):
 - AFK is off until that command turns it on. The orchestrator never asks to turn it on. `until=<UTC time>` ends it by itself.
 - After `on`, one line names the repositories where auto-merge is off. Their finished lanes stop at "ready to merge".
 - While AFK is on, no question dialog opens, also not "still away?". The one exception is a click in the graph panel: you are there for that item.
-- You can answer an item in the panel at any time, also while AFK is on.
+- You can answer an item in the panel at any time, also while AFK is on. One exception: a request for protected data is allowed or denied only while AFK is off.
 - After `off`, each item that is still open is asked once.
 - The AFK card of the panel shows the number of notes for you in the digest, for example `AFK ON · 3`. A note is a folder that stays, or a split that a report suggests.
 - When you are back, the digest shows two parts: "Decided", with the undo of each one, and "Needs you", with these notes. A line of an older version stays there until you have seen it.

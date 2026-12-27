@@ -576,7 +576,7 @@ switch_running() {
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" cfrom="" cident="" old_id="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 typewords="" person="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
-pwithdraw=0 qheld=false planwait=0 live_ask=0
+pwithdraw=0 qheld=false qopened=false planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" verified=0
@@ -669,6 +669,7 @@ while [ $# -gt 0 ]; do
         --undo) undo=1; shift ;;
         --withdraw) pwithdraw=1; shift ;;
         --held) qheld=true; shift ;;
+        --opened) qopened=true; shift ;;
         --live) live_ask=1; shift ;;
         --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
@@ -1842,11 +1843,16 @@ ask)
         text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
         title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
-    # the same question of an agent or of the orchestrator again, still open: one item, one number
+    # the same question of an agent or of the orchestrator again, still open: one item, one number. With other options,
+    # files or another --ref these replace the old ones
     if [ -z "$over" ] && [ "$qprot" = false ]; then case "$kind" in '' | agent | human | failed)
-        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" '[(.questions // [])[]
-            | select(.answer == null and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s and (.title // "") == $t and .text == $q) | .id][0] // ""')"
-        [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; } ;;
+        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" --arg r "$qref" --argjson o "$options" --argjson f "$fj" '[(.questions // [])[]
+            | select(.answer == null and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s and (.title // "") == $t and .text == $q)
+            | "\(.id) \(($o == [] or $o == .options) and ($f == [] or $f == .files) and ($r == "" or $r == .ref))"][0] // ""')"
+        case "$had" in
+            *" true") printf 'QUESTION %s (already raised)\n' "${had% *}"; exit 0 ;;
+            *" false") over="${had% *}" ;;
+        esac ;;
     esac; fi
     # an older release wrote a digest line in place of this question: it goes once the question is there
     line_over() { person_line_over "$person" "$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")" "$lane" "$repo" "${title:-${text%%$'\n'*}}"; }
@@ -1867,7 +1873,7 @@ ask)
     esac
     if [ -n "$over" ]; then
         update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
-            | .person = $per | del(.held)
+            | .person = $per | (if $qo then del(.held) else . end)
             | (if $ti != "" then .title = $ti else . end)
             | (if $pu != "" then .purpose = $pu else . end)
             | (if $src != "" then .source = $src else . end)
@@ -1878,7 +1884,7 @@ ask)
             | (if $pw then .plan = true else . end)) | sync
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
-            --arg per "$person" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+            --arg per "$person" --argjson qo "$qopened" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
         line_over
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
@@ -2414,7 +2420,7 @@ rename)
     done
     unlock
     # its settings in each session (keyed by repository and lane name): session.sh writes them
-    bash "$HERE/session.sh" rename-lane --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
+    bash "$HERE/session.sh" rename-lane --session "$(lane_session "" "$(read_json "$dir/$to.yaml" | jq -r '.owner // ""')")" --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
     # and its servers in the graph panel
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the servers of %s keep the old lane name\n' "$lane" >&2
     # and its prepared terminals

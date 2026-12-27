@@ -55,13 +55,15 @@ person_line_over() {
 
 # lane_needs REPO LANE SESSION: the open session needs that end with the lane, "SESSION<tab>ID<tab>TITLE" a line: linked to
 # it (one that names no repository only in SESSION, the lane's own), not left by it for the user (--stays), and not the
-# item of a prepared terminal (terminal.sh lane-closed)
+# item of a prepared terminal (terminal.sh lane-closed). With "waits" as the fourth word also a terminal that still waits
+# for the user
 lane_needs() {
     local f
     for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] && grep -q '^needs:' "$f" || continue
-        read_json "$f" 2>/dev/null | jq -r --arg s "$(path_base "$f" .yaml)" --arg r "$1" --arg l "$2" --arg o "${3:-}" '(.needs // [])[]
-            | select(.lane == $l and ((.repo // "") | . == $r or (. == "" and $s == $o)) and .stays != true and .terminal == null)
+        grep -qs '^needs:' "$f" || continue
+        read_json "$f" 2>/dev/null | jq -r --arg s "$(path_base "$f" .yaml)" --arg r "$1" --arg l "$2" --arg o "${3:-}" --arg w "${4:-}" '(.needs // [])[]
+            | select(.lane == $l and ((.repo // "") | . == $r or (. == "" and $s == $o)) and .stays != true
+                and (.terminal == null or ($w == "waits" and ((.title // "") | startswith("Your turn: ")))))
             | [$s, (.id | tostring), ((.title // .text) | split("\n")[0] | gsub("\t"; " "))] | @tsv' 2>/dev/null
     done
     return 0

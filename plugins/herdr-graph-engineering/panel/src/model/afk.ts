@@ -24,7 +24,7 @@ export function afkTargets(lanes: readonly Lane[], panelTab: string, repos?: Rep
   return closedTargets(lanes, panelTab, repos).filter((name) => live.get(name)?.afk === true);
 }
 
-/** The digest lines that need the user, of the orchestrators `names` (afkTargets) together. */
+/** The digest lines for the user, of the orchestrators `names` (afkTargets) together. */
 export function afkDigest(lanes: readonly Lane[], names: readonly string[], repos?: RepoFacts): number {
   const live = liveOrchestrators(lanes, repos);
   return names.reduce((n, name) => n + (live.get(name)?.digest ?? 0), 0);

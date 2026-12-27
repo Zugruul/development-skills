@@ -11,6 +11,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 unset HERDR_GRAPH_AUTO_ASK
 answer() { ne lane answer --repo "$NE_REPO" --lane "$1" --id "$(nel "$1" '[.questions[] | select(.answer == null) | .id][0]')" --by user --text "$2"; }
 AE_OPENED="$NE_TMP/opened"; : >"$AE_OPENED"
+# shellcheck disable=SC2016  # the opener expands it
 printf '#!/bin/sh\nprintf "%%s\\n" "$1" >>"%s"\n' "$AE_OPENED" >"$NE_TMP/opener" && chmod +x "$NE_TMP/opener"
 export HERDR_GRAPH_OPENER="$NE_TMP/opener"
 printf '%s\n' 'when: "x"' 'nodes:' '  accept: {run: user, open: "https://example.org/accept", ask: "Accept the licence in the page."}' '  last: {agent: implementer, access: write, brief: "{idea}", needs: [accept]}' 'done: [draft-pr]' >"$NE_TMP/step.yaml"

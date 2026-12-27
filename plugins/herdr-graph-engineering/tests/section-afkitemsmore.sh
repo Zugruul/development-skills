@@ -18,7 +18,8 @@ for l in quest term; do
     ne session autoclose on --repo "$NE_REPO" --lane "$l" >/dev/null
 done
 ai_ask quest --person access --text "Sign in to the shop" >/dev/null
-ne terminal add --title "Trust it" --why "Only you can" --does "It asks for your password" --cwd "$NE_REPO" --cmd "sudo true" --repo "$NE_REPO" --lane term >/dev/null
+# the item of a prepared terminal that waits, as terminal.sh writes it
+R="$NE_REPO" yq -i '.next_id = 7 | .needs = [{"id": 6, "at": "2026-12-01T00:00:00Z", "title": "Your turn: Trust it", "text": "x", "person": "access", "lane": "term", "repo": strenv(R), "terminal": 1}]' "$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml"
 check "a done lane with an open question: not closed" "waits under NEEDS YOU" "$(ne engine close --repo "$NE_REPO" --lane quest --no-gh)"
 check_eq "and it shows under NEEDS YOU" "needs" "$(ai_view quest | jq -r .section)"
 check "a done lane with a prepared terminal that waits: not closed" "waits under NEEDS YOU" "$(ne engine close --repo "$NE_REPO" --lane term --no-gh)"
@@ -26,17 +27,21 @@ check_eq "the terminal keeps its item" 1 "$(ne session show --json | jq '[.needs
 
 echo "== afk items: an open item hides no agent that hangs =="
 printf '%s\n' 'when: "x"' 'nodes:' '  a: {agent: implementer, access: write, brief: "{idea}"}' '  b: {agent: reviewer, access: read, brief: "{idea}"}' 'done: [draft-pr]' >"$NE_TMP/two.yaml"
-jq '.agents.h = {name: "claude-h", pane_id: "w2:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "❯ "}' "$NE_TMP/state.json" >"$NE_TMP/s" && mv "$NE_TMP/s" "$NE_TMP/state.json"
+jq 'reduce ("ag-hangq", "ag-hangn") as $a (.; .agents[$a] = {name: $a, pane_id: ("p:" + $a), agent: "claude", agent_status: "idle", state_change_seq: 3, screen: ""})' "$NE_TMP/state.json" >"$NE_TMP/s" && mv "$NE_TMP/s" "$NE_TMP/state.json"
 for l in hangq hangn; do
     nelane "$l" two
-    nenode "$l" a --status running --agent claude-h
+    nenode "$l" a --status running --agent "ag-$l"
 done
 ai_ask hangq --node b --person access --text "The code of the shop" >/dev/null
 ne session add --list needs --person access --title Key --text x --lane hangn --repo "$NE_REPO" >/dev/null
+unset HERDR_GRAPH_IN_TICK
 for l in hangq hangn; do
-    yq -i '.state_since = "2019-01-01T00:00:00Z" | .history = ["2019-01-01T00:00:00Z created", "2020-01-01T00:00:00Z note: stuck: recovery (ping)"]' "$AM_D/$l.yaml"
+    netick "$l" >/dev/null # its first tick writes the history
+    yq -i '.state = "working" | .state_since = "2019-01-01T00:00:00Z" | .history = ["2019-01-01T00:00:00Z created", "2020-01-01T00:00:00Z note: stuck: recovery (ping)"]' "$AM_D/$l.yaml"
     check "$l: its other agent hangs, and the engine says so" "DO $l decide stuck" "$(netick "$l")"
 done
+
+export HERDR_GRAPH_IN_TICK=1
 
 echo "== afk items: a step of the user keeps its window =="
 printf '%s\n' 'when: "x"' 'nodes:' '  accept: {run: user, open: "https://example.org/accept", ask: "Accept the licence."}' 'done: [draft-pr]' >"$NE_TMP/step.yaml"

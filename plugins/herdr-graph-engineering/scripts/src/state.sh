@@ -186,6 +186,8 @@ STATE_JQ="$HISTORY_JQ"'
     def reopen_items: (.state // "") == "done" and (new_items | length) > 0;
     # the open question of a done lane whose own pull request is open: merge it, or keep it
     def merge_asked: any((.questions // [])[]; .kind == "merge" and .answer == null);
+    # an open question that only the user can settle, asked on a lane that was done already (never a quiet kind of the engine)
+    def person_asked: [(.questions // [])[] | select(.answer == null and (.person // "") != "" and ((.kind // "") | IN("close", "merge", "cleanup", "merged-early", "advice", "hold-release") | not))][0] // null;
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/), or back to an open state for new work: an open pull request (reopen_done), a
@@ -263,7 +265,7 @@ STATE_JQ="$HISTORY_JQ"'
         | if monitor_lane then
               (if $s == "closed" then $s elif needs or start_late != null then "needs" elif $s == "done" then $s
                elif (.paused // null) != null then "paused" else $s end)
-          elif $s == "done" and merge_asked then "needs"
+          elif $s == "done" and (merge_asked or person_asked != null) then "needs"
           elif $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)

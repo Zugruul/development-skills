@@ -14,7 +14,7 @@
 - **AFK on:** the same command makes the same item. It waits under NEEDS YOU with its number and its buttons. Open no dialog, and no event asks the user. Then work around it. When AFK goes off, ask each open item once.
 - **Never an item, with AFK on and off:** a decision. Without a reason the command refuses (`DECIDE IT`).
 
-The same item again keeps its number. An item goes when it is answered, or when its lane closes. An automatic close waits while the lane has an open need. What a lane leaves for the user after its end gets `--stays`.
+The same item again keeps its number. An item goes when it is answered, or when its lane closes. An automatic close waits while the lane has an open item. What a lane leaves for the user after its end gets `--stays`.
 
 ## Decide in this order
 
