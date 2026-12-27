@@ -199,7 +199,7 @@ test('its NEEDS YOU item: [focus], Enter, s and f show the pane below the chat; 
   assert.doesNotMatch(out, /\[start\]|You can start it/, 'no orchestrator can do it');
   const p = panel(snap);
   assert.equal(p.key('N'), null, 'address all leaves it to the user');
-  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', terminal: 7}, {id: 2, text: 't', terminal: '7'}]})).map((n) => n.terminal), [7, undefined]);
+  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, person: 'access', text: 't', terminal: 7}, {id: 2, person: 'access', text: 't', terminal: '7'}]})).map((n) => n.terminal), [7, undefined]);
 });
 
 test('the effects run terminal.sh: close, close --yes for a running one, restage; a refusal shows its reason', async () => {

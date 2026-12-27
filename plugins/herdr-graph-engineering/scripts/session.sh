@@ -23,10 +23,10 @@
 #                                         records a ready gate skipped by the setting ("gates off") and merge.sh
 #                                         counts that skip as passed; scopes as automerge
 #   session.sh setting NAME on|off|status|clear   the feedback loop for this session (off by default)
-#   session.sh afk on [--tiers 1|1,2] [--cleanup] [--lanes A,B] [--no-queued] [--until ISO-TIME]
-#   session.sh afk off | status           AFK (off by default; only the afk skill sets it). Default scope:
-#                                         tiers 1,2, all lanes, queued ideas (still only under a standing
-#                                         worktree approval), no worktree removal, until the user returns
+#   session.sh afk on [--until ISO-TIME]   nobody is here (references/needs-person.md): the way of work stays the same, and
+#                                         what needs a person is one digest line. --tiers, --lanes, --no-queued and
+#                                         --cleanup of an older call are taken with a note and do nothing
+#   session.sh afk off | status           AFK (off by default; only the afk skill sets it)
 #   session.sh automerge on|off|status [--repo DIR [--lane L]]
 #                                         auto-merge (off by default; only the auto-merge skill sets it), for
 #                                         the session, one repository or one lane; the narrowest wins. A plain
@@ -126,6 +126,8 @@
 #                                         the session or one repository (self-update.sh); a plain "off" turns
 #                                         every one off
 #   session.sh add --list standing|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
+#                                         standing also takes --limit CLASS[,CLASS] (or all): the user reserved these
+#                                         decisions in their own words; decide.sh add refuses them (src/person.sh)
 #                                         (--list queued is refused: queue a lane with lane.sh new --queued)
 #   session.sh migrate-queued [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] [--after COND]
 #                                         (--why, --words: as lane.sh new; pattern hotfix needs the user's words)
@@ -135,10 +137,11 @@
 #                                         moved entry leaves the file; one without a lane or whose lane.sh
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
-#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
+#   session.sh add --list needs --person access|money|secret|final|limit --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
 #                                         [--lane L --repo R] [--pane P] [--terminal N]
-#                                         the orchestrator itself needs the user (a slash command only
-#                                         the user can type, a restart, a decision): the graph panel shows
+#                                         what only the user can do, with its reason (references/needs-person.md; none:
+#                                         DECIDE IT, exit 6). Under AFK: one digest line, DIGEST <id>, no item.
+#                                         With AFK off the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
 #                                         words of the text) with [x], which removes it (del), then the
 #                                         text and one line per prompt (notify.sh prompt).
@@ -191,6 +194,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/prefs.sh"
 # shellcheck source=src/files.sh
 . "$HERE/src/files.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # shellcheck source=src/userpane.sh
 . "$HERE/src/userpane.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -199,7 +204,7 @@ epoch_guard
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 afkold="" until="" group=0 fresh=0 limit="" person=""
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -225,14 +230,15 @@ while [ $# -gt 0 ]; do
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
+        --limit) need_value "$1" $#; limit="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --pane) need_value "$1" $#; pane="$2"; shift 2 ;;
         --terminal) need_value "$1" $#; terminal="$2"; shift 2 ;;
         --json) as_json=1; shift ;;
-        --tiers) need_value "$1" $#; tiers="$2"; shift 2 ;;
-        --cleanup) cleanup=true; shift ;;
-        --lanes) need_value "$1" $#; lanes="$2"; shift 2 ;;
-        --no-queued) queued=false; shift ;;
+        --tiers) need_value "$1" $#; afkold="$afkold${afkold:+, }$1"; shift 2 ;;
+        --cleanup | --no-queued) afkold="$afkold${afkold:+, }$1"; shift ;;
+        --lanes) need_value "$1" $#; afkold="$afkold${afkold:+, }$1"; shift 2 ;;
         --until) need_value "$1" $#; until="$2"; shift 2 ;;
         --pattern) need_value "$1" $#; pattern="$2"; pattern_given=1; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
@@ -247,6 +253,16 @@ while [ $# -gt 0 ]; do
 done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
+# afk_unmerged: the repositories with an open lane where auto-merge is off, by folder name
+afk_unmerged() {
+    local r f
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue 2; break; done
+        case "$(automerge_state "$session" "$r" "")" in on*) ;; *) printf "%s\n" "${r##*/}" ;; esac
+    done < <(lane_repos 2>/dev/null) | sort -u
+}
+
 case "$cmd" in
     idea | chat-rules | afk | autoask | waitguard | sessionmonitor | closedkeep | prabbrev | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
@@ -327,6 +343,8 @@ add)
     [ "$list" = needs ] || [ "${#nfiles[@]}" -eq 0 ] || die "--file is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
+    [ "$list" = standing ] || [ -z "$limit" ] || die "--limit is only for --list standing" 2
+    case "$limit" in *[![:lower:],-]*) die "--limit takes decision classes, for example plan-approval,deploy (or all)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$pane" ] || die "--pane is only for --list needs" 2
     case "$pane" in -* | *[[:cntrl:]]* | *[[:space:]]*) die "--pane must be one pane id, as herdr names it (w1:p2)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$terminal" ] || die "--terminal is only for --list needs" 2
@@ -343,6 +361,13 @@ add)
     done
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
+    # an item for the user needs a reason of the list; under AFK it is one digest line (src/person.sh). Not the item of a
+    # prepared terminal whose pane is open, or that is there already: the item and its pane live and end together
+    [ "$list" = needs ] || [ -z "$person" ] || die "--person is only for --list needs" 2
+    if [ "$list" != needs ]; then :
+    elif [ -n "$terminal" ] && person_ok "$person" && { [ "${HERDR_GRAPH_TERMINAL_OPEN:-}" = 1 ] ||
+        session_json "$session" | jq -e --arg t "$terminal" 'any((.needs // [])[]; (.terminal // "" | tostring) == $t)' >/dev/null 2>&1; }; then :
+    else person_gate "$person" "$session" "$lane" "$repo" "$(if [ "$group" -eq 1 ] || [ -z "$title" ]; then printf '%s' "${text%%$'\n'*}"; else printf '%s' "$title"; fi)" "$text"; fi
     # the item of a prepared terminal keeps its number and its place when its text changes
     update '([.[$l][] | select($tm != "" and (.terminal | tostring) == $tm)][0]) as $o | ($o.id // .next_id) as $id | (if $o then . else .next_id += 1 end)
             | ({id: $id, text: $t, at: $now}
@@ -354,10 +379,12 @@ add)
                         + (if $ti != "" then {title: $ti} else {} end)
                         + (if $g == 1 then {group: true} else {} end)
                         + (if $pn != "" then {pane: $pn} else {} end)
+                        + (if $per != "" then {person: $per} else {} end)
+                        + (if $lim != "" then {limit: ($lim | split(",") | map(select(. != "")))} else {} end)
                         + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)) as $new
             | if $o then .[$l] |= map(if .id == $id then $new else . end) else .[$l] += [$new] end' \
         --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
-        --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
+        --arg per "$person" --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list
@@ -461,17 +488,19 @@ path) printf '%s\n' "$file" ;;
 afk)
     case "$sub" in
         on)
-            case "$tiers" in 1 | 1,2) ;; *) die "--tiers must be 1 or 1,2: tier 3 always waits for the user" 2 ;; esac
             case "$until" in '' | [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) die "--until must be a UTC time like 2026-11-27T22:00:00Z" 2 ;; esac
-            update '.afk = {state: "on", since: $now, until: $u, tiers: ($t | split(",") | map(tonumber)),
-                    lanes: ($ls | split(",") | map(select(. != ""))), queued: $q, cleanup: $c}' \
-                --arg t "$tiers" --arg ls "$lanes" --arg u "$until" --argjson q "$queued" --argjson c "$cleanup"
+            update '.afk = {state: "on", since: $now, until: $u}' --arg u "$until"
             afk_line "$session"
+            [ -z "$afkold" ] || printf 'NOTE: %s: gone, and ignored: AFK is one way of work for every lane (references/needs-person.md)\n' "$afkold"
+            printf 'Lanes work to their end without you.'
+            afk_unmerged | paste -s -d ',' - | sed 's/,/, /g; s/\(..*\)/ auto-merge is off for: \1: their finished lanes stop at "ready to merge"./'
             echo "AFK cannot answer this chat's own permission prompt: one of those stops everything until you answer it. Permission settings are not changed for AFK." ;;
         off)
             update '.afk = {state: "off", ended: $now}'
             echo "AFK off"
-            echo "Show what was decided (decide.sh digest), then ask what waited." ;;
+            # a prepared terminal that waits: its item comes back with the user
+            [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" back --session "$session" >/dev/null 2>&1 || true
+            echo "Show the digest (decide.sh digest), then run decide.sh seen. What only you can do is in it, under Needs you." ;;
         status) afk_line "$session" ;;
         *) usage "session.sh afk on|off|status" ;;
     esac ;;

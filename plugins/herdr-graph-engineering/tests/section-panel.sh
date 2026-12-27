@@ -41,7 +41,7 @@ echo "== panel: lanes =="
 pg lane new --repo "$PREPO" --lane task-x --pattern solo --idea x --gate "npm test" >/dev/null
 pg lane new --repo "$PREPO" --lane task-y --pattern solo --idea z --gate "npm test" >/dev/null
 pg lane new --repo "$PREPO" --lane why-slow --pattern investigate --idea y >/dev/null
-pg lane ask --repo "$PREPO" --lane why-slow --node investigate --text "Staging or production?" >/dev/null
+pg lane ask --person access --repo "$PREPO" --lane why-slow --node investigate --text "Staging or production?" >/dev/null
 RED="${E}[38;2;248;81;73m"
 pr() { jq -cn --argjson n "$1" --arg s "$2" --argjson d "$3" --arg r "$4" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: $d, reviewDecision: $r}'; }
 
@@ -594,7 +594,7 @@ git init -q -b main "$VC_REPO" && git -C "$VC_REPO" -c user.name=t -c user.email
 VC_D="$(git -C "$VC_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 pst '{}'
 pg lane new --repo "$VC_REPO" --lane vc-task --pattern solo --idea "contract" --gate "npm test" >/dev/null
-pg lane ask --repo "$VC_REPO" --lane vc-task --node impl --text "Which one?" --option yes --option no >/dev/null
+pg lane ask --person access --repo "$VC_REPO" --lane vc-task --node impl --text "Which one?" --option yes --option no >/dev/null
 pg lane new --repo "$VC_REPO" --lane vc-held --pattern investigate --idea "held" >/dev/null
 pg lane pause --repo "$VC_REPO" --lane vc-held --value pause --text "held for the test" >/dev/null
 pg lane set --repo "$VC_REPO" --lane vc-held --key priority --value emergency >/dev/null

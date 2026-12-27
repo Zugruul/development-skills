@@ -114,7 +114,7 @@ su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "started: one entry, a PR seen later adds none" "1" "$(sul e '[.standup.entries[] | select(.type == "started")] | length')"
 # a node blocked on a question: one blocker entry, kept once over ticks
-su lane ask --repo "$SU_REPO" --lane e --node impl --kind human --title "which name" --text "which name do we use?" >/dev/null 2>&1
+su lane ask --person access --repo "$SU_REPO" --lane e --node impl --kind human --title "which name" --text "which name do we use?" >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "blocker: one entry for one blocked node" "1" "$(sul e '[.standup.entries[] | select(.type == "blocker")] | length')"
@@ -159,7 +159,7 @@ check_eq "started: a paused lane whose node runs" "1" "$(sul a '[.standup.entrie
 n0="$(sul a '.standup.entries | length')"
 su lane note --repo "$SU_REPO" --lane a --text "tab opened" >/dev/null 2>&1
 su lane facts --repo "$SU_REPO" --lane a --key mentioned --value '[]' >/dev/null 2>&1
-su lane ask --repo "$SU_REPO" --lane a --kind stuck --text "still working?" >/dev/null 2>&1
+su lane ask --person access --repo "$SU_REPO" --lane a --kind stuck --text "still working?" >/dev/null 2>&1
 su lane node --repo "$SU_REPO" --lane a --node impl --status failed --result fail >/dev/null 2>&1
 su lane retry --repo "$SU_REPO" --lane a --node impl >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1

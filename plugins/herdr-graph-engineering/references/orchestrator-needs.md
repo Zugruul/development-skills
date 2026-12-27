@@ -2,11 +2,13 @@
 
 <!-- Read by the orchestrator when the orchestrate skill points here, section "When you need the user yourself". Paths are written ../../scripts/ as in the skills. -->
 
-You cannot type your own client's slash commands (`/reload-plugins`, `/compact`) or restart yourself, and a line in this chat is easy to miss. Whenever you need the user for such a thing, or for a decision that belongs to no lane, **record it as well as saying it**:
+You cannot type your own client's slash commands (`/reload-plugins`, `/compact`) or restart yourself, and a line in this chat is easy to miss. Whenever you need the user for such a thing, and a reason of [needs-person.md](needs-person.md) fits, **record it as well as saying it**:
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --title "Reload the plugins" --text "Reload the plugins so the new version runs" --prompt "/reload-plugins"
+bash "../../scripts/session.sh" add --list needs --person access --title "Reload the plugins" --text "Reload the plugins so the new version runs" --prompt "/reload-plugins"
 ```
+
+Name the reason before you add a need (`--person`). No reason fits: decide it yourself. With AFK on the script writes a digest line in place of the item.
 
 Say it TL;DR first: one line with what to do and why; the long reason goes in `--text` only if the user needs it to decide.
 
@@ -81,20 +83,18 @@ With no Node 20, a guided set-up does not open (exit code 4): [the plain way](gu
 
 For every other entry, when the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
-While AFK is on, resolve it yourself first when it is simple and non-destructive, and record it with `decide.sh` (the `settings` skill, `afk`, the tier 1 tables). Add a need only for what you cannot resolve: a destructive action, an approval the user keeps, spending, installs or secrets, or a decision that cannot be undone (all of tier 3). A choice that can be undone (a split of work into lanes, a choice between plan options, a choice inside the lane checkout) is tier 2: decide it with a fresh second opinion; it does not wait. Never block on it yourself: send the work to the lane's agent or to a new agent.
-
-**Link an item to its lane.** When the item is about a lane (a merge, a review, a check on a preview of its pull request), pass `--lane L --repo R`:
+**Link an item to its lane.** When the item is about a lane (a release the user keeps, a check on a device), pass `--lane L --repo R`:
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --title "Merge pull request #12" --text "Review it on the preview, then merge it" --lane L --repo R
+bash "../../scripts/session.sh" add --list needs --person limit --title "Release 2.0" --text "You keep each release for yourself. The preview is ready" --lane L --repo R
 ```
 
 While the lane is not settled (an agent of it works, or a node or gate runs), the item is not under NEEDS YOU: the panel and `status.sh --text` show it under the lane as `waiting for the lane: <title>` (view.json `waiting_needs`). When the lane settles again (no working agent, no running node), it is back under NEEDS YOU, with no new write. An item without `--lane` stays under NEEDS YOU as before.
 
-**An agent that waits in its own pane** (a permission prompt, a refused action, a startup dialog, a sign-in of its client) is a different case: its pane is a tab of the lane, and it stays when the user is done. The engine shows it with `[focus]` by itself (view.json `blocks`), so it needs no item of yours. When you want to say more, add an item with `--lane L --repo R` and no `--pane`:
+**An agent that waits in its own pane** (a permission prompt, a startup dialog, a sign-in of its client) is a different case: its pane is a tab of the lane, and it stays when the user is done. The engine shows it with `[focus]` by itself (view.json `blocks`), so it needs no item of yours. When you want to say more, add an item with `--lane L --repo R` and no `--pane`:
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --title "Sign in to the client" --text "Sign in to the client of the impl agent, in its tab" --lane L --repo R
+bash "../../scripts/session.sh" add --list needs --person access --title "Sign in to the client" --text "Sign in to the client of the impl agent, in its tab" --lane L --repo R
 ```
 
 `f` or a click on `[focus]` switches Herdr to the pane (its workspace and tab). A gone pane says so and does nothing else. `[focus]` only focuses: never approve the prompt or type into that pane yourself.

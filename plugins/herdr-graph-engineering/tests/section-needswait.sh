@@ -23,8 +23,8 @@ w_agents working
 wx session set --key pane --value w1:p1 >/dev/null
 wx lane new --repo "$W_REPO" --lane fix --pattern investigate --idea "a fix" --owner graph >/dev/null
 wx lane node --repo "$W_REPO" --lane fix --node investigate --status running --agent claude-fix >/dev/null
-check "a linked need is added" "ADDED needs 1" "$(wx session add --list needs --title "Merge the fix" --text "Review the preview and merge it" --lane fix --repo "$W_REPO")"
-wx session add --list needs --title "Reload the plugins" --text "Type /reload-plugins" >/dev/null
+check "a linked need is added" "ADDED needs 1" "$(wx session add --list needs --person access --title "Merge the fix" --text "Review the preview and merge it" --lane fix --repo "$W_REPO")"
+wx session add --list needs --person access --title "Reload the plugins" --text "Type /reload-plugins" >/dev/null
 W_V="$(w_view)"
 check "the lane names the linked need while its agent works" '[{"session":"graph","id":1,"title":"Merge the fix"}]' "$(jq -c '.waiting_needs' <<<"$W_V")"
 check "the unlinked need is never held" "1" "$(jq -c '.waiting_needs | length' <<<"$W_V")"

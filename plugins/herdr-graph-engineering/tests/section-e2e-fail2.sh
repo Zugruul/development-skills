@@ -13,7 +13,7 @@ e2e_lane x-hum preview >/dev/null
 e2e_tick x-hum >/dev/null
 e2e_finish x-hum plan pass >/dev/null
 out="$(e2e_finish x-hum review pass)"
-check "human: the approval is asked" "DO x-hum ask approve" "$out"
+check "human: the approval is a decision" "DO x-hum decide approve" "$out"
 e2e lane node --repo "$E_REPO" --lane x-hum --node approve --status "done" --result changes >/dev/null 2>&1
 out="$(e2e_tick x-hum)"
 check "human: changes take the retry edge to the plan" "DO x-hum retry approve: lane.sh retry --lane x-hum --node approve (reruns plan)" "$out"

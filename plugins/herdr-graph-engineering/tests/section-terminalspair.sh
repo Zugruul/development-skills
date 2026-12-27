@@ -16,7 +16,7 @@ T_SHELL=$!
 T_SCRIPT=$!
 # told_need TITLE PANE: an item as an older version stored it, for a pane that was made by hand
 told_need() {
-    ex session add --list needs --title "$1" --text "Type YES there" >/dev/null
+    ex session add --list needs --person access --title "$1" --text "Type YES there" >/dev/null
     yq -i '.needs[-1].pane = "'"$2"'"' "$E_TMP/state/herdr-graph/sessions/graph.yaml"
     ex session add --list notes --text "a write makes the mirror again" >/dev/null
 }
@@ -99,8 +99,28 @@ estub '.pane_list += [{pane_id: "w1:p90", tab_id: "w1:t1", label: "Your turn: Ol
 ex terminal check >/dev/null
 check_eq "a program runs there, or it is no pane of the plugin: it stays" "0 0" "$(closed w1:p90) $(closed w1:p91)"
 
+echo "== terminals pair: with AFK on, a digest line until a pane is open =="
+edig() { ex decide list --session graph --json | jq '[.[] | select(.class == "needs-person")] | length'; }
+ex session afk on --session graph >/dev/null
+eadd "Away" "sudo true" >/dev/null
+ID="$(ef '.terminals[-1].id')"
+ex terminal check >/dev/null
+ex terminal check >/dev/null
+check_eq "no pane: one digest line and no item, also after two checks" "1 0" "$(edig) $(eneeds | jq length)"
+ex terminal show --id "$ID" --panel >/dev/null
+eset '.terminals[-1].pid = '"$$"
+ex terminal check >/dev/null
+check_eq "the user opened its pane: the pane has its item, and no second line" "1 [$ID]" "$(edig) $(eneeds | jq -c 'map(.terminal)')"
+eset '.terminals[-1] += {state: "failed", exit: 2}'
+HERDR_GRAPH_TERMINAL_ITEM=1 ex session del --list needs --terminal "$ID" >/dev/null
+ex terminal check >/dev/null
+check "it failed and its pane is open: the item says so, with AFK on too" "Failed: Away (exit 2)" "$(eneeds | jq -r '.[-1].title')"
+ex session afk off --session graph >/dev/null
+eset '.terminals = []'
+ex terminal check >/dev/null
+
 echo "== terminals pair: no second way =="
-out="$(ex session add --list needs --title "Say YES" --text "Type YES" --pane w1:p91)"; rc=$?
+out="$(ex session add --list needs --person access --title "Say YES" --text "Type YES" --pane w1:p91)"; rc=$?
 check "an item for a pane made by hand: refused, with the right command" "terminal.sh add" "$out"
 check "and the guided set-up" "setup.sh open" "$out"
 check_eq "it is one line" 1 "$(wc -l <<<"$out" | tr -d ' ')"
@@ -109,10 +129,10 @@ check_eq "no item" 0 "$(eneeds | jq length)"
 eadd "Three" "sudo true" >/dev/null
 P="$(ef '.terminals[-1].pane')"
 eset '.terminals[-1].pid = '"$$"
-check "a pane that terminal.sh opened: taken" "ADDED needs" "$(ex session add --list needs --text "Look there" --pane "$P")"
+check "a pane that terminal.sh opened: taken" "ADDED needs" "$(ex session add --list needs --person access --text "Look there" --pane "$P")"
 mkdir -p "$E_TMP/state/herdr-graph/setups/one"
 echo '{"id": "one", "session": "graph", "state": "running", "pane": "w1:p95", "title": "x", "pid": 0}' >"$E_TMP/state/herdr-graph/setups/one/run.json"
-check "a pane of a guided set-up: taken" "ADDED needs" "$(ex session add --list needs --text "Look there" --pane w1:p95)"
+check "a pane of a guided set-up: taken" "ADDED needs" "$(ex session add --list needs --person access --text "Look there" --pane w1:p95)"
 rm -rf "${E_TMP:?}/state/herdr-graph/setups"
 
 mkdir -p "$E_TMP/state/herdr-graph/panes"

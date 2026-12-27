@@ -22,24 +22,24 @@ nsent() { jq -r '.sent // [] | .[] | "\(.pane) \(if .keys then "keys \(.keys)" e
 echo "== orchestrator needs: the session list =="
 nstate idle
 ng session set --key pane --value w1:p1 >/dev/null
-out="$(ng session add --list needs --text "Reload the plugins" --prompt "/reload-plugins" --prompt "go on with the lanes")"
+out="$(ng session add --list needs --person access --text "Reload the plugins" --prompt "/reload-plugins" --prompt "go on with the lanes")"
 check "an entry is added" "ADDED needs 1" "$out"
 check "with its prompts, in order" '["/reload-plugins","go on with the lanes"]' "$(ng session show --json | jq -c '.needs[0].prompts')"
-ng session add --list needs --text x --prompt $'two\nlines' >/dev/null 2>&1
+ng session add --list needs --person access --text x --prompt $'two\nlines' >/dev/null 2>&1
 check_rc "a prompt with a newline is refused (it would submit itself)" 2 $?
-ng session add --list needs --text x --prompt "-flag" >/dev/null 2>&1
+ng session add --list needs --person access --text x --prompt "-flag" >/dev/null 2>&1
 check_rc "a prompt starting with - is refused (herdr would read a flag)" 2 $?
 ng session add --list notes --text x --prompt y >/dev/null 2>&1
 check_rc "--prompt is only for the needs list" 2 $?
 mkdir -p "$XDG_STATE_HOME/herdr-graph"
 echo '{"v": 1, "next_id": 2, "declined": [], "terminals": [{"id": 1, "session": "graph", "pane": "w9:p3", "state": "waiting", "pid": 0}]}' >"$XDG_STATE_HOME/herdr-graph/terminals.json"
-out="$(ng session add --list needs --title "Look at the step" --text "the step in pane w9:p3" --pane w9:p3)"
+out="$(ng session add --list needs --person access --title "Look at the step" --text "the step in pane w9:p3" --pane w9:p3)"
 check "an entry with a pane that terminal.sh opened is added" "ADDED needs 2" "$out"
 check "it keeps the pane the user must act in ([focus] in the panel)" "w9:p3" "$(ng session show --json | jq -r '.needs[1].pane')"
 check "an entry without --pane has no pane" "null" "$(ng session show --json | jq -c '.needs[0].pane')"
 ng session add --list notes --text x --pane w9:p3 >/dev/null 2>&1
 check_rc "--pane is only for the needs list" 2 $?
-ng session add --list needs --text x --pane $'w9\np3' >/dev/null 2>&1
+ng session add --list needs --person access --text x --pane $'w9\np3' >/dev/null 2>&1
 check_rc "a pane id with a newline is refused" 2 $?
 rm -f "${XDG_STATE_HOME:?}/herdr-graph/terminals.json"
 ng session add --list needs --text x --pane w9:p3 >/dev/null 2>&1
@@ -109,27 +109,27 @@ check "a box that does not clear gets no text" "0" "$(nsent | grep -c ' text ')"
 NREPO="$N_TMP/repo"
 git init -q -b main "$NREPO" && git -C "$NREPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 ng lane new --repo "$NREPO" --lane why-slow --pattern investigate --idea y >/dev/null
-ng lane ask --repo "$NREPO" --lane why-slow --node investigate --text "Staging or production?" >/dev/null
+ng lane ask --person access --repo "$NREPO" --lane why-slow --node investigate --text "Staging or production?" >/dev/null
 nstate idle
 check "next-needs-me goes to the orchestrator when only it needs you" "FOCUSED graph" "$(cd "$N_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" XDG_STATE_HOME="$XDG_STATE_HOME" HERDR_PLUGIN_STATE_DIR="$N_TMP/plugin" bash -c 'bash "$1/panel-action.sh" next-needs-me' _ "$NSC")"
 
 echo "== orchestrator needs: it leaves =="
 ng session del --list needs --id 1 >/dev/null
 check "session.sh del removes it" "0" "$(ng session show --json | jq '.needs | length')"
-check "the orchestrate skill records such entries" "session.sh add --list needs" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "the orchestrate skill records such entries" "session.sh add --list needs --person REASON" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 
 echo "== orchestrator needs: no test writes to the real state folder (Item 5) =="
 check "the suite names the real state folder" "/herdr-graph" "${HERDR_GRAPH_TEST_REAL_STATE:-}"
 check_absent "and this section's state is not it" "$HERDR_GRAPH_TEST_REAL_STATE" "$XDG_STATE_HOME/herdr-graph"
 # a stand-in for the real folder (never the real one): a script run against it is refused
-out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" XDG_STATE_HOME="$N_TMP/real" ng session add --list needs --title t --text x --prompt p1 --prompt p2 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" XDG_STATE_HOME="$N_TMP/real" ng session add --list needs --person access --title t --text x --prompt p1 --prompt p2 2>&1)"; rc=$?
 check_rc "session.sh against the real state folder under the suite: refused" 97 "$rc"
 check "it says why" "TEST GUARD: session.sh runs under the test suite against the real state folder" "$out"
 check "and writes nothing there" "empty" "$([ -e "$N_TMP/real/herdr-graph" ] && echo written || echo empty)"
 out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" XDG_STATE_HOME="$N_TMP/real" ng brief send --agent a --file /nonexistent 2>&1)"; rc=$?
 check_rc "brief.sh too (src/herdr.sh)" 97 "$rc"
-out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" ng session add --list needs --title t --text x --prompt p1 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" ng session add --list needs --person access --title t --text x --prompt p1 2>&1)"; rc=$?
 check_rc "a scratch state folder runs as before" 0 "$rc"
 
 rm -rf "$N_TMP"

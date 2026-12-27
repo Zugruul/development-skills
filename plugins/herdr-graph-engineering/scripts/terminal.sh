@@ -11,8 +11,8 @@
 #   terminal.sh add --title T --why W --does TEXT --cwd DIR (--cmd C [--watch FILE]... | --script FILE) [--types TEXT]
 #                   [--on HOST] [--confirm WORD] [--keep-output] [--repo R --lane L [--node N]] [--session S] [--again]
 #                                one step. Prints OPENED N (its pane is open, with the focus), QUEUED N (another one
-#                                is open first) or HELD N (AFK is on, or no pane could open: only the NEEDS YOU
-#                                item, and [focus] opens it).
+#                                is open first) or HELD N (no pane could open: only the NEEDS YOU item, and [focus]
+#                                opens it; AFK is on: a digest line, and that item when the user is back).
 #                                --does: in simple words, what will happen. --types: what the user types ("your
 #                                password"). --watch: a file that C runs, so a change of it is shown first.
 #                                --script: a bash file of at most 32 KiB; the text that the pane shows is the text
@@ -40,6 +40,7 @@
 #   terminal.sh check                  (engine loop) one whose program is gone becomes lost; an item and a pane that are not
 #                                together any more are repaired; one whose event is acknowledged closes; then the next
 #                                one that is queued opens
+#   terminal.sh back --session S       (session.sh afk off) the NEEDS YOU item of each one that waits comes back
 #   terminal.sh lane-running --repo R --lane L   (engine.sh close) the running ones, one a line; exit 1: none
 #   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run; one whose
 #                                result is not handled yet stays as it is
@@ -196,6 +197,7 @@ need_off() {
     HERDR_GRAPH_TERMINAL_ITEM=1 bash "$HERE/session.sh" del --session "$(get session)" --list needs --terminal "$(get id)" </dev/null >/dev/null 2>&1
 }
 # need_on: the one NEEDS YOU item of E: it says the state of E, and it is there as long as the pane
+# With AFK on, one that waits with no pane is a digest line (session.sh add), and its item comes when AFK goes off (back)
 need_on() {
     local types title text file=()
     [ -z "$(get setup)$(side_mark)" ] || return 0
@@ -207,12 +209,14 @@ need_on() {
         *) title="Your turn: $(get title)" text="$(get why | sed 's/[.]*$//'). $(get does | sed 's/[.]*$//'). [focus] opens it below the chat, and only you start it${types:+. You type: $types}" ;;
     esac
     [ -z "$(get script)" ] || file=(--file "the script | $(get script)")
-    HERDR_GRAPH_TERMINAL_ITEM=1 bash "$HERE/session.sh" add --session "$(get session)" --list needs --terminal "$(get id)" --title "$title" --text "$text" \
+    HERDR_GRAPH_TERMINAL_ITEM=1 HERDR_GRAPH_TERMINAL_OPEN="$([ -z "$(get opened_at)" ] || echo 1)" bash "$HERE/session.sh" add --session "$(get session)" --list needs --person access --terminal "$(get id)" --title "$title" --text "$text" \
         --repo "$(get repo)" --lane "$(get lane)" ${file[@]+"${file[@]}"} >/dev/null ||
         printf 'WARNING: no NEEDS YOU item for terminal %s; tell the user about it\n' "$(get id)" >&2
 }
 # paired: E waits, or its program still has the pane: then it has an item
 paired() { [ "$(get state)" = waiting ] || pid_is "$(get pid)" "$(get ident)"; }
+# away: E waits with no pane and AFK is on, so it has its digest line in place of an item
+away() { [ "$(get state)" = waiting ] && [ -z "$(get opened_at)" ] && [ "$(afk_json "$(get session)" | jq -r '.state')" = on ]; }
 # need_now: the item of E as the file has E now: there with the pane, gone with it. It looks again after the write, as the
 # program can end in that moment
 need_now() {
@@ -276,7 +280,7 @@ present() {
     local id
     id="$(get id)"
     if [ "$PANEL" -eq 0 ] && [ "$(afk_json "$(get session)" | jq -r '.state')" = on ]; then
-        printf 'HELD %s: AFK is on, so nothing opens. It waits under NEEDS YOU, and [focus] there opens it below the chat\n' "$id"
+        printf 'HELD %s: AFK is on, so nothing opens. It is a digest line; when the user is back its item comes under NEEDS YOU, and [focus] there opens it below the chat\n' "$id"
     elif open_pane; then printf 'OPENED %s %s\n' "$id" "$OPEN_SAY"
     elif [[ "$OPEN_WHY" == *"is open first"* ]]; then
         change '.terminals[at($id)].queued = true' --argjson id "$id"
@@ -362,7 +366,7 @@ pairs() {
         # a terminal with a pane and no item
         for id in $(jq -r --arg s "$s" --argjson n "$needs" '.terminals[] | select(.session == $s and (.setup // "") == "" and .side != true and (.state == "waiting" or .pid != 0)) | .id | select(. as $i | any($n[]; .terminal == $i) | not)' <<<"$DOC"); do
             E="$(jq -c --argjson id "$id" '[.terminals[] | select(.id == $id)][0]' <<<"$DOC")"
-            [ "$E" = null ] || (need_now) 2>/dev/null
+            [ "$E" = null ] || away || (need_now) 2>/dev/null
         done
         # an item for a pane that is gone. While the pane of the chat is not there, Herdr starts again: nothing is known
         while IFS=$'\037' read -r id p lane repo; do
@@ -920,7 +924,7 @@ no_step() { [ -z "$(get setup)" ] || die "terminal $ID belongs to the set-up $(g
 main() {
     local setup="" step="" round=0 plain_way=0 only_check=0 side=0 cmd="${1:-}" title="" why="" does="" cwd="" text="" script="" types="" host="" confirm="" repo="" lane="" node="" to="" id="" timeout="" watch=() serve=() ARGS=() yes=0 again=false keep=false as_json=0 output=1
     local f root out key lf agent="" w='[]' stop types_set=0 confirm_set=0
-    case "$cmd" in add | side | set | restage | wait | result | close | list | show | check | exec | taken | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
+    case "$cmd" in add | side | set | restage | wait | result | close | list | show | check | exec | taken | back | lane-running | lane-closed | lane-renamed) shift ;; *) usage "$USAGE" ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
             --title) need_value "$1" $#; title="$2"; shift 2 ;;
@@ -1209,6 +1213,12 @@ main() {
         if [ "$as_json" -eq 1 ]; then jq '{v, terminals}' <<<"$DOC"; exit 0; fi
         jq -r '"TERMINALS \(.terminals | length)", (.terminals[] | "\(.id)  \(.state)\(if .exit != null then " \(.exit)" else "" end)  \(.title)\(if .lane != "" then "  (lane \(.lane))" else "" end)")' <<<"$DOC" ;;
     check) check_all >/dev/null ;;
+    back)
+        [ -e "$FILE" ] || exit 0
+        read_doc
+        for ID in $(jq -r --arg s "$SESSION" '.terminals[] | select(.session == $s and .state == "waiting" and (.setup // "") == "" and .side != true) | .id' <<<"$DOC"); do
+            entry "$ID"; need_on
+        done ;;
     exec)
         entry "$ID"
         run_exec ;;

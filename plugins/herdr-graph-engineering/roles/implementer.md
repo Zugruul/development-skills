@@ -56,7 +56,7 @@ Commits on this branch. When something needs explaining (a decision, a limit, wh
 1. Fix every blocking finding (critical or major) first, with the smallest change.
 2. A non-blocking finding (minor) is optional. Fix it only when it is cheap and fits the repository's conventions; else name it as deferred in its thread reply and in your output.
 3. When a finding is factually wrong, outside the brief, or a style alternative while your code meets the brief, the repository's rules and the tests, do not rewrite working code. Reply in its thread: `Declined: <evidence: file:line, the brief, a repository rule or a test output>.`
-4. Never flip back and forth on one design point across rounds. When a reviewer raises a declined point again without a concrete failure mode, keep the code, reply with a pointer to your earlier decline, and name the point as disputed (a deadlock for a human) in your output.
+4. Never flip back and forth on one design point across rounds. When a reviewer raises a declined point again without a concrete failure mode, keep the code, reply with a pointer to your earlier decline, and name the point as disputed (a deadlock: the orchestrator decides it) in your output.
 
 ## Before you finish
 Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.
@@ -65,8 +65,8 @@ Write this checklist to `{output_path}`, always. Give one line for each numbered
 Name the `not done` asks above your last line too.
 
 ## Ask
-When you need a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

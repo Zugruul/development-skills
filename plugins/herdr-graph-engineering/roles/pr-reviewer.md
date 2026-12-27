@@ -31,8 +31,8 @@ Write the draft to `{output_path}` in the draft format pasted below this brief (
 **Sweep each finding's class.** A review round that finds one instance and stops makes the next round find the next one, and the loop does not converge. For each finding, name its class (for example "an input the plan does not handle", "a state the preview does not show", "a caller that still uses the old name") and search the whole change for every other instance of that class in this same round: report them all, not the first one. Then list the classes you checked and found clean, so the next round does not search them again.
 
 ## Ask
-When you need a decision, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

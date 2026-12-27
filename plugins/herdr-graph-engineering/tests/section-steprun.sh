@@ -130,8 +130,7 @@ for _ in 1 2 3; do rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh >/d
 hist="$(rl chk '.history | join("\n")')"
 check "the check fails" "make check fail: file never.txt does not exist" "$hist"
 check "the engine retried the step itself, once (its max)" "1" "$(rl chk '.nodes.make.retries')"
-rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1
-check "at its max the user is asked" "retry-limit make" "$(rl chk '(.questions // [])[0] | .kind + " " + .node')"
+check "at its max the orchestrator decides" "DO chk decide make" "$(rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh 2>&1)"
 
 echo "== step run: a wait step past its timeout fails =="
 rlane wto "$(rpat wto '  slow:
@@ -144,7 +143,7 @@ sleep 5
 out="$(rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh 2>&1)"
 check "past its timeout it failed" "slow failed fail" "$(rl wto '.history | join("\n")')"
 check "with why" "wait timed out after 4s: file never.txt does not exist" "$(rl wto '.history | join("\n")')"
-check "with no retry edge the user is asked" "ask slow" "$out$(rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh 2>&1)"
+check "with no retry edge the orchestrator decides" "DO wto decide slow" "$out$(rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh 2>&1)"
 
 echo "== step run: a user step opens its window and waits for the user's word =="
 : >"$R_OPENED"

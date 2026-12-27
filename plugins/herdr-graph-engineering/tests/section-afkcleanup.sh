@@ -45,14 +45,13 @@ kwait() { # name lane condition-text
 
 echo "== afkcleanup: each of the nine conditions holds the removal =="
 klane c
-kwait "AFK off" c "1. AFK is on with worktree removal for this lane"
-k session afk on --tiers 1 >/dev/null
-kwait "AFK on without worktree removal" c "1. AFK is on with worktree removal for this lane"
+kwait "auto-close off" c "1. auto-close is on for this lane"
+k session afk on >/dev/null
+kwait "AFK on alone" c "1. auto-close is on for this lane"
 k session afk off >/dev/null
-k session afk on --tiers 1 --cleanup --lanes other >/dev/null
-kwait "AFK for other lanes only" c "1. AFK is on with worktree removal for this lane"
-k session afk off >/dev/null
-k session afk on --tiers 1 --cleanup >/dev/null
+k session autoclose on --repo "$K_REPO" --lane other >/dev/null
+kwait "auto-close on for another lane only" c "1. auto-close is on for this lane"
+k session autoclose on >/dev/null
 yq -i '.state = "working"' "$K_DIR/c.yaml"
 kwait "a lane that is not done" c "2. the lane is done"
 lane_done "$K_DIR/c.yaml"
@@ -101,7 +100,7 @@ check_absent "9. herdr worktree remove runs without --force" "--force" "$(grep '
 check_absent "the engine never removes a worktree with --force" "worktree remove --force" "$(grep -v '^ *#' "$PLUGIN/scripts/engine.sh")"
 
 echo "== afkcleanup: the skill text names what the script does =="
-check "the settings skill names cleanup.sh run --afk" "cleanup.sh\" run --afk" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "the settings doc names cleanup.sh run --afk" "cleanup.sh run --afk" "$(cat "$PLUGIN/docs/settings.md")"
 check_absent "the settings doc no longer says the checks are missing" "does not check them today" "$(cat "$PLUGIN/docs/settings.md")"
 
 for w in c rv me; do git -C "$K_REPO" worktree remove --force "$K_TMP/wt-$w" >/dev/null 2>&1; done

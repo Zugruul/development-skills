@@ -30,7 +30,7 @@ Leads to verify (claims, not facts): <the user's words, or leave out>
 <the three steps, the proof standard, the shared-checkout rules and the draft format from this file>
 
 Write your draft to <draft file path>. When it is complete, say so and stop.
-If you need a decision, stop and ask in your own pane, on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`) and holds the whole ask; the orchestrator relays it to the user.
+When you must choose, take the option you recommend, write it under "Decisions" in your draft, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set, on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`) and holds the whole ask. First do all work that does not depend on it.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 ```
 

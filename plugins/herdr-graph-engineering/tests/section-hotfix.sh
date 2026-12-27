@@ -4,7 +4,7 @@
 # self-review, then the draft pull request), no gate node, no review node. With auto-merge on,
 # merge.sh merges it without a gate pass (hotfix lanes only; the other conditions stay); input
 # merge=off ends the lane at the open pull request. After the merge its assert node (after_merge)
-# checks the fix on the base; a failed assert asks the user. The lane has priority emergency.
+# checks the fix on the base; a failed assert is decided. The lane has priority emergency.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 echo "== hotfix: the pattern and its after_merge nodes pass the pattern check =="
@@ -111,9 +111,9 @@ cp "$H_TMP/state.keep.json" "$H_TMP/state.json"
 
 echo "== hotfix: a failed assert asks the user =="
 hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result fail --ref /tmp/assert.md >/dev/null 2>&1
-hd engine tick --repo "$H_REPO" >/dev/null 2>&1
-check "the user is asked" "assert failed" "$(hl on '[.questions[] | select(.kind == "failed" and .answer == null) | .text] | join(" ")')"
-check "one open question of kind failed" "1" "$(hl on '[.questions[] | select(.kind == "failed" and .answer == null)] | length')"
+out="$(hd engine tick --repo "$H_REPO" 2>&1)"
+check "the tick says what to decide" "DO on decide assert" "$out"
+check "no question" "0" "$(hl on '[(.questions // [])[] | select(.answer == null)] | length')"
 check "the lane stays merged, not done" "merged" "$(hl on .state)"
 
 echo "== hotfix: after the merge no node commits to or pushes the lane branch =="

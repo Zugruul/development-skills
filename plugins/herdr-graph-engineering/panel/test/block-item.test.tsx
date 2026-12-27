@@ -45,9 +45,9 @@ const inputs = {row: undefined, pending: new Map(), outcomes: new Map(), real: n
 
 test('the words of each item', () => {
   const text = (b: Block): string[] => { const r = openRequests(laneOf(b))[0]; return [r?.title ?? '', ...(r?.text ?? '').split('\n')]; };
-  assert.deepEqual(text(REFUSED), ['impl: an action was refused', 'Last refused action, 14:02 (1 of 1):', 'Run a command: git push origin HEAD', 'Rule: [Destructive or Unwanted Actions]', 'Go there. Tell the agent what you decide.']);
+  assert.deepEqual(text(REFUSED), ['impl: an action was refused', 'Last refused action, 14:02 (1 of 1):', 'Run a command: git push origin HEAD', 'Rule: [Destructive or Unwanted Actions]', 'The engine tells the agent to leave it out.']);
   assert.equal(text({...REFUSED, count: 3})[1], 'Last refused action, 14:02 (3 of 3):');
-  assert.deepEqual(text({...REFUSED, judged: false, reason: 'Classifier unavailable'}).slice(3), ['The check gave no answer. Nobody judged the action.', 'Go there. Tell the agent what you decide.']);
+  assert.deepEqual(text({...REFUSED, judged: false, reason: 'Classifier unavailable'}).slice(3), ['The check gave no answer. Nobody judged the action.', 'The engine tells the agent to leave it out.']);
   assert.deepEqual(text(PERMISSION), ['impl: waits for your approval', 'Run a command: npm publish --dry-run', 'Go there. Answer the prompt yourself.']);
   assert.deepEqual(text(DIALOG), ['impl: waits on its screen', 'Go there. Read the dialog.']);
 });
@@ -101,12 +101,12 @@ const titleRowAt = (l: Lane, columns: number): Title => rowsOf(l, columns).find(
 test('the list shows every line of the item, and not the engine line that says the same', () => {
   const l = laneOf(REFUSED, {attention: [`impl: ${AG}: an action was refused (Run a command: git push origin HEAD); waits for you`, 'PR #1 conflicts with main']});
   const text = rowsOf(l, 200).map((r) => ('text' in r ? r.text : '')).join('\n');
-  for (const s of ['Last refused action, 14:02 (1 of 1):', 'Rule: [Destructive or Unwanted Actions]', 'Go there. Tell the agent what you decide.', 'PR #1 conflicts']) assert.ok(text.includes(s), s);
+  for (const s of ['Last refused action, 14:02 (1 of 1):', 'Rule: [Destructive or Unwanted Actions]', 'The engine tells the agent to leave it out.', 'PR #1 conflicts']) assert.ok(text.includes(s), s);
   assert.ok(!text.includes('waits for you'), 'said once');
 });
 
 test('the card says it in its Reason, and one line keeps [focus]', () => {
-  assert.match(reasonOf(moveOf(laneOf(REFUSED))).text, /Last refused action, 14:02 \(1 of 1\): Run a command: git push origin HEAD\. Rule: \[Destructive or Unwanted Actions\]\. Go there\. Tell the agent what you decide\./);
+  assert.match(reasonOf(moveOf(laneOf(REFUSED))).text, /Last refused action, 14:02 \(1 of 1\): Run a command: git push origin HEAD\. Rule: \[Destructive or Unwanted Actions\]\. The engine tells the agent to leave it out\./);
   assert.match(reasonOf(moveOf(laneOf(PERMISSION))).text, /Answer the prompt yourself/);
   assert.equal(typeof cardLines, 'function');
 });
@@ -128,10 +128,12 @@ test('[address all] and the answer box leave it out; a question of the same lane
   assert.equal(update(on, {type: 'answer'}, ctxFor(on, snapOf([q])))[0].popup?.kind, 'answer');
 });
 
-test('an answered question does not take the lane out of NEEDS YOU while an action of it is refused', () => {
-  const l = laneOf(REFUSED, {asks: [{node: 'plan', agent: 'claude-a-plan', text: 'Which port?', gen: 'g'}]});
-  const key = `live-ask:${laneKey(l)}:plan:claude-a-plan:g`;
-  assert.equal(applyAddressed(snapOf([l]), new Map([[key, {at: 1000, how: 'answered'}]]), 2000).lanes[0]?.section, 'needs');
+test('an answered question takes the lane out of NEEDS YOU with a refused action, not with an open permission prompt', () => {
+  for (const [b, section] of [[REFUSED, 'working'], [PERMISSION, 'needs']] as const) {
+    const l = laneOf(b, {asks: [{node: 'plan', agent: 'claude-a-plan', text: 'Which port?', gen: 'g'}]});
+    const key = `live-ask:${laneKey(l)}:plan:claude-a-plan:g`;
+    assert.equal(applyAddressed(snapOf([l]), new Map([[key, {at: 1000, how: 'answered'}]]), 2000).lanes[0]?.section, section);
+  }
 });
 
 test('view.json: blocks are read; an entry without the field loads as before', () => {

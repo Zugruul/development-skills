@@ -12,12 +12,13 @@ mwlane ans 10
 mwlane keep 11
 mwlane shut 12
 mwtick >/dev/null
+# the merge question of an older release: its answer still counts
+for l in ans keep shut; do yq -i '.questions = [{"id": 1, "kind": "merge", "text": "Merge it?", "at": "2026-01-01T00:00:00Z", "asked_at": null, "answer": null, "options": ["Merge it", "Keep it open"]}]' "$MW_DIR/$l.yaml"; done
 
-echo "== mergeanswer: AFK never answers it =="
+echo "== mergeanswer: only the user answers it, with AFK on too =="
 mw session afk on >/dev/null 2>&1
 id="$(mwl ans '.questions[] | select(.kind == "merge") | .id')"
-check "an AFK answer" "no AFK answer" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --by afk --text "Merge it" 2>&1)"
-check "the merge answer under AFK" "REFUSED: never under AFK" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --text "Merge it" 2>&1)"
+check "an answer of the orchestrator" "the merge follows auto-merge; recorded as ready to merge" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --by orchestrator --text "Merge it" 2>&1)"
 mw session afk off >/dev/null 2>&1
 check "the question stays open" "1" "$(mwq ans merge)"
 

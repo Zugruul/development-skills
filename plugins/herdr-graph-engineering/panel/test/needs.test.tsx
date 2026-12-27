@@ -205,7 +205,8 @@ test('mounted: down then Enter on the first NEEDS YOU item runs its action', asy
 });
 
 test('sessionNeeds keeps the title of an entry', () => {
-  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, title: 'Reload', text: 't'}, {id: 2, text: 'old'}]}));
+  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 9, text: 'an item of an older release: no reason'}]})), [], 'the orchestrator decides it');
+  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, person: 'access', title: 'Reload', text: 't'}, {id: 2, person: 'access', text: 'old'}]}));
   assert.deepEqual(needs.map((n) => n.title ?? null), ['Reload', null]);
 });
 
@@ -257,7 +258,7 @@ test('mounted: an unfolded group draws [send] on each item line', async () => {
 });
 
 test('sessionNeeds keeps the group flag', () => {
-  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', group: true, prompts: ['a']}, {id: 2, text: 'u'}]}));
+  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, person: 'access', text: 't', group: true, prompts: ['a']}, {id: 2, person: 'access', text: 'u'}]}));
   assert.deepEqual(needs.map((n) => n.group ?? false), [true, false]);
 });
 

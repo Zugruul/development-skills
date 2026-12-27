@@ -122,7 +122,7 @@ test('the view: files are checked; a bad entry is dropped; an old question has n
   assert.deepEqual(lane?.questions[0]?.files, [file('a.png')]);
   assert.equal('files' in (lane?.questions[1] ?? {}), false);
   assert.deepEqual(lane?.asks?.[0]?.files, [folder('/art')]);
-  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', files: [file('a.png')]}]}))[0]?.files, [file('a.png')]);
+  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, person: 'access', text: 't', files: [file('a.png')]}]}))[0]?.files, [file('a.png')]);
 });
 
 test('NEEDS YOU: a question, a live ask and a session need show their buttons under the title', () => {

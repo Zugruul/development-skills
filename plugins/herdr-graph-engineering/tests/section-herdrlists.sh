@@ -551,7 +551,7 @@ hl lane set --repo "$HL_TMP/shop" --lane pay-button --key workspace --value wS1 
 { space wS shop shop false unknown; space wS1 pay-button shop true idle; } | jq -cs '{workspaces: ., agents: {}}' >"$HL_TMP/state.json"
 hl engine tick --repo "$HL_TMP/shop" --no-gh >/dev/null
 check "a pass of the engine writes the list" "▾ Quick checkout" "$(draw 36)"
-HL_TICK="" hl lane ask --repo "$HL_TMP/shop" --lane pay-button --text "Which card?" >/dev/null
+HL_TICK="" hl lane ask --person access --repo "$HL_TMP/shop" --lane pay-button --text "Which card?" >/dev/null
 check "a question for the user, with a quiet agent: the icon comes with the engine, not a minute later" "●! pay-button" "$(draw 36)"
 HL_TICK="" hl lane set --repo "$HL_TMP/shop" --lane pay-button --key epic --value new-search >/dev/null
 check "a move of a lane: at once" "▾ New search !1" "$(draw 36)"

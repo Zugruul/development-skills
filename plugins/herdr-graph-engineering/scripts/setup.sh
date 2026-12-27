@@ -12,7 +12,7 @@
 #                                --screen: the interactive screen itself, in this terminal, as a trial
 #   setup.sh open --file DEFINITION [--session S] [--repo R --lane L]
 #                                only from the pane of the orchestrator: OPENED ID (the pane has the focus), or
-#                                HELD ID (AFK is on, or no pane could open: an item under NEEDS YOU)
+#                                HELD ID (AFK is on: a digest line; no pane could open: an item under NEEDS YOU)
 #   setup.sh result --id ID [--json]        the state of each step and the sentences, never a value
 #   setup.sh list
 #   setup.sh close --id ID [--yes]          closes its pane; one that still runs only with --yes, on the user's word.
@@ -243,10 +243,10 @@ cmd_open() { # file repo lane
         printf 'Go on with other work, or end your turn. Never read that pane. Its end comes as an event: setup-done or setup-stopped %s.\n' "$id"
         return 0
     fi
-    out="$(bash "$HERE/session.sh" add --session "$SESSION" --list needs --title "Your turn: $title" --text "$(jq -r '.steps | length' <<<"$DEF") steps that only you can do. Say in the chat when you have time for it: then it opens below the chat." --repo "$2" --lane "$3" 2>&1)" && need="${out##* }"
+    out="$(bash "$HERE/session.sh" add --session "$SESSION" --list needs --person access --title "Your turn: $title" --text "$(jq -r '.steps | length' <<<"$DEF") steps that only you can do. Say in the chat when you have time for it: then it opens below the chat." --repo "$2" --lane "$3" 2>&1)" && case "$out" in ADDED*) need="${out##* }" ;; esac
     case "$need" in *[!0-9]*) need="" ;; esac
     record "$id" '. + {state: "held", need: $n, pane: ""}' --arg n "$need"
-    printf 'HELD %s: %s. It waits under NEEDS YOU. When the user is there, run the same setup.sh open again\n' "$id" "$SAY"
+    printf 'HELD %s: %s. %s. When the user is there, run the same setup.sh open again\n' "$id" "$SAY" "$([ -n "$need" ] && echo "It waits under NEEDS YOU" || echo "It is a digest line")"
 }
 
 # run_step N: the plain program of the command step N, in this pane (terminal.sh exec). HOW: how it ended, for the screen

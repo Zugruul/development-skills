@@ -291,12 +291,12 @@ CONDITIONS_JQ='
                       ref: (if .drift.kind == "gate-stalled" then "" elif .drift.kind == "refused" then .drift.stamp else (.drift.ref // "") end)}),
           ( (.questions // [])[]
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
-               + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
+               + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
                   # a plan that waits for the user (purpose plan-approval) always wakes the orchestrator: ask-plan
-                  elif .asked_at == null and .purpose == "plan-approval" and $l.paused == null then {deliver: true, reason: "ask-plan"}
+                  elif .asked_at == null and .purpose == "plan-approval" and (.person // "") != "" and $l.paused == null then {deliver: true, reason: "ask-plan"}
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
-                  elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
+                  elif .asked_at == null and $ask and $l.paused == null and (.person // "") != "" then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)
              # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
              | select(.waits != false) | del(.waits)
@@ -364,14 +364,14 @@ scan() { # session, full
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
     index_panes "$view"
     ot_step scan-panes
-    # auto-ask (AFK off): each question never put to the user, and each session need, is an event
-    local ask=false needs='[]'
-    if autoask_active "$s"; then
-        ask=true
-        # not the item of a prepared terminal: the user acts in its pane, and a dialog would only stop the chat
-        needs="$(session_json "$s" | jq -c '[(.needs // [])[] | select(.terminal == null) | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
-            node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
-    fi
+    # auto-ask (AFK off): each question that only the user can settle, and each session need, is an event
+    local ask=false needs
+    ! autoask_active "$s" || ask=true
+    # not the item of a prepared terminal: the user acts in its pane, and a dialog would only stop the chat. An item
+    # of an older release names no reason (src/person.sh): the orchestrator decides it, in both modes; nothing is deleted
+    needs="$(session_json "$s" | jq -c --argjson ask "$ask" '[(.needs // [])[] | select(.terminal == null) | (if (.person // "") == "" then "decide-need" else "ask-need" end) as $why
+        | select($ask or $why == "decide-need") | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
+        node: "", run: "", rev: 0, ref: "n\(.id)", reason: $why, deliver: true}]' 2>/dev/null)" || needs='[]'
     # feedback due is a cause of its own, read each scan (full ones too) for each merged lane of the
     # view and each lane of the view with an open feedback-due event: while feedback.sh due names the
     # lane, its event is open, also when an earlier one closed; the note written, or the loop turned
@@ -517,13 +517,13 @@ pending() { # session: reminders brought up to date from the stored times
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
 # codes only. How to handle it is the orchestrate skill's, not the message's.
-# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
+# An ask-user, ask-need or decide-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
 # an ask-ui item ends with the hub card id.
 message() { # pending JSON
     jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
              + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
-                elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+                elif (.reason | (startswith("ask-") or . == "decide-need")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason == "monitor-finding" then " \(.ref | safe)" elif (.reason | startswith("terminal-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason | startswith("setup-") then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"

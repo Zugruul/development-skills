@@ -14,7 +14,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 - Work only in this checkout and on this branch. Change only files under `docs/`: the docs gate fails the lane for any other file. No code.
 - Do not push and do not open a pull request. Do not bump versions.
 - Follow the repository's own rules for commit messages. No AI attribution or co-author lines.
-- **Follow the design system** of the findings. Every mini-mock uses its tokens and components. A mock that breaks it says so in its summary, as an explicit deviation. When the findings name no design system and no answer of the user, stop and ask (the `NEED DECISION:` line of the Ask section).
+- **Follow the design system** of the findings. Every mini-mock uses its tokens and components. A mock that breaks it says so in its summary, as an explicit deviation. When the findings name none, use the one that the code of the repository uses most, else a free design, and write it under "Decisions".
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
@@ -48,8 +48,9 @@ In `{output_path}`, write: the taste profile path, the research findings path fr
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
 ## Ask
-When you need a decision (an ambiguous requirement, a missing plugin, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+The taste questions on the hub stay the user's. When the orchestrator says that nobody is here (AFK), take the recommended design and record it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

@@ -194,7 +194,7 @@ export function statItems(snap: ViewSnapshot): StatLine[] {
     value: !some ? TOO_OLD : incomplete ? 'n/a (incomplete)' : med === null ? 'n/a (under 3 values)' : seconds(Math.round(med)),
     notes: [`from asked_at (else the question's at) to answered_at, ${plural(waits.length, 'answer')}`],
   });
-  items.push({label: 'AFK answers today', value: some ? `${sum('answered_afk')}${partOf(ans, total)}` : TOO_OLD, notes: ['lane.sh answer --by afk']});
+  items.push({label: 'orchestrator answers today', value: some ? `${sum('answered_afk')}${partOf(ans, total)}` : TOO_OLD, notes: ['lane.sh answer --by orchestrator']});
   items.push({label: 'withdrawn or dismissed today', value: some ? `${sum('withdrawn')}${partOf(ans, total)}` : TOO_OLD, notes: ['lane.sh withdraw, [x] in the panel, a merge']});
 
   // 6. the longest-running node now (the current state: complete for the lanes in view)

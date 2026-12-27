@@ -95,7 +95,7 @@ function blockWords(b: Block): {readonly title: string; readonly lines: readonly
   if (b.kind === 'dialog') return {title: `${b.node}: waits on its screen`, lines: ['Go there. Read the dialog.']};
   if (b.kind === 'permission') return {title: `${b.node}: waits for your approval`, lines: [...(action ? [action] : []), 'Go there. Answer the prompt yourself.']};
   const why = !b.judged ? ['The check gave no answer. Nobody judged the action.'] : !reason ? [] : [`${reason.startsWith('[') ? 'Rule' : 'Reason'}: ${reason}`];
-  return {title: `${b.node}: an action was refused`, lines: [`Last refused action${b.at ? `, ${clockText(b.at, false)}` : ''} (${b.count} of ${b.count}):`, action, ...why, 'Go there. Tell the agent what you decide.']};
+  return {title: `${b.node}: an action was refused`, lines: [`Last refused action${b.at ? `, ${clockText(b.at, false)}` : ''} (${b.count} of ${b.count}):`, action, ...why, 'The engine tells the agent to leave it out.']};
 }
 
 /** Whether an engine line (view.json attention) says what an item of blocks says already. */

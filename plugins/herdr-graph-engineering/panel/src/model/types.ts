@@ -515,6 +515,8 @@ export interface Orchestrator {
   readonly tab: string;
   /** Its session's AFK is on (src/afk.sh afk_json): the AFK card shows (model/afk.ts). Missing in an older view: off. */
   readonly afk?: boolean;
+  /** Its unseen digest lines that need the user (decide.sh, class needs-person): the number on the AFK card. Missing in an older view: 0. */
+  readonly digest?: number;
 }
 
 /** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */
@@ -711,7 +713,7 @@ export interface LaneCosts {
     readonly withOrchestrator: {readonly tokens: Tokens; readonly cost: number}};
 }
 
-/** One decide.sh record: tier 1 or 2 is an AFK decision; merge, lane-close, auto-record, agent-dispose are the engine's own. */
+/** One decide.sh record: tier orchestrator (older: 1 or 2) is a decision of the orchestrator; merge, lane-close, auto-record, agent-dispose are the engine's own. */
 export interface Decision {
   readonly id: number | null;
   readonly at: string;

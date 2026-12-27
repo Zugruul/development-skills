@@ -24,7 +24,7 @@ check "and the lane beside it" "lane small " "$out"
 check_absent "with no argument error there" "Argument list too long" "$out"
 og session set --key pane --value w1:p1 >/dev/null 2>&1; og session set --key orchestrator --value graph >/dev/null 2>&1
 for l in big small; do og lane set --repo "$O_REPO" --lane "$l" --key owner --value graph >/dev/null; done
-og lane ask --repo "$O_REPO" --lane small --node impl --kind agent --text "which one?" >/dev/null
+og lane ask --person access --repo "$O_REPO" --lane small --node impl --kind agent --text "which one?" >/dev/null
 out="$(HERDR_GRAPH_NO_SIGNAL=1 og notify reconcile --session graph --full 2>&1)"; rc=$?
 check_rc "the notify.sh event pass takes a large view" 0 "$rc"
 check_absent "with no argument error in it" "Argument list too long" "$out"

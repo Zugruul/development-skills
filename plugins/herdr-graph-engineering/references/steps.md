@@ -11,7 +11,7 @@ A step is a named node of any pattern. It does one action. The validator is `scr
 | `run` | `agent`, `command`, `wait` or `user`. |
 | `needs` | The nodes that come before it, as for every node. In a written graph, a step with no `needs` comes after `approve`, and exactly one step (the root step) has no `needs`. |
 | `check` | A condition (see below). It is checked when the step is done. A fail makes the step `failed`, and its `retry` runs. The next nodes start only after the check passes. |
-| `retry` | `{to: <node>, max: N}`. A failed step (or a failed check) runs `to` again, up to `max` times. Then the lane asks you. |
+| `retry` | `{to: <node>, max: N}`. A failed step (or a failed check) runs `to` again, up to `max` times. Then the orchestrator decides what comes next. |
 | `timeout` | Seconds, a whole number. A command step stops after it, with every process it started (`STEP <node>: timed out after N s`, exit 124; no `timeout` command is needed, so a stock macOS works). A wait step fails after it (default 3600). |
 
 Each run mode has its own fields:

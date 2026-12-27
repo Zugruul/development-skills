@@ -21,20 +21,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 epoch_guard
 
 # afk_checks REPO LANE: 0 when all nine conditions of an AFK worktree removal hold, else the first
-# that does not as one AFK WAIT line (the lane then waits for the user). engine.sh close checks the
+# that does not as one AFK WAIT line (the folder stays). engine.sh close checks the
 # checkout again (clean, ignored files, pushed, another lane's record) and removes it with herdr
 # worktree remove, never --force (condition 9).
 afk_checks() {
     local r="$1" n="$2" f lj sess wt head br gd cd n_ahead other agents st
-    wait_on() { printf 'AFK WAIT %s: %s; the lane waits for the user\n' "$n" "$1"; return 1; }
+    wait_on() { printf 'AFK WAIT %s: %s; the folder stays\n' "$n" "$1"; return 1; }
     [ -n "$n" ] || usage "cleanup.sh run --afk --lane L [--repo DIR]"
     f="$(lane_file "$r" "$n")"
     [ -f "$f" ] || die "NO LANE: $n" 6
     lj="$(read_json "$f")" || die "could not read lane $n" 1
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
-    # 1. AFK is on with worktree removal (cleanup), for this lane
-    afk_json "$sess" | jq -e --arg l "$n" '.state == "on" and (.cleanup // false) and ((.lanes // []) | length == 0 or index($l) != null)' >/dev/null 2>&1 ||
-        { wait_on "1. AFK is on with worktree removal for this lane: it is not"; return 1; }
+    # 1. auto-close is on for this lane: AFK has no switch of its own for it
+    case "$(toggle_state autoclose "$sess" "$r" "$n")" in on*) ;; *) wait_on "1. auto-close is on for this lane: it is off"; return 1 ;; esac
     # never a review or report lane; never a merged-early, blocked, kept or dismissed one
     case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | plan | review | monitor | adopt | task)
         wait_on "never for a review or report lane: AFK does not remove its worktree"; return 1 ;; esac

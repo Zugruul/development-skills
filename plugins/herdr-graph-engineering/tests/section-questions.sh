@@ -16,9 +16,9 @@ echo "== questions: two questions both survive =="
 qst "$qlive"
 qs lane new --repo "$Q_REPO" --lane q --pattern solo --idea x --gate true >/dev/null
 qs lane node --repo "$Q_REPO" --lane q --node impl --status running --agent claude-q-impl >/dev/null
-out="$(qs lane ask --repo "$Q_REPO" --lane q --node impl --text "UTC or local time?")"
+out="$(qs lane ask --person access --repo "$Q_REPO" --lane q --node impl --text "UTC or local time?")"
 check "ask prints the question's id" "QUESTION 1" "$out"
-out="$(qs lane ask --repo "$Q_REPO" --lane q --text "Which branch?")"
+out="$(qs lane ask --person access --repo "$Q_REPO" --lane q --text "Which branch?")"
 check "a second question gets its own id" "QUESTION 2" "$out"
 check "both questions are kept" "2" "$(ql q '[.questions[] | select(.answer == null)] | length')"
 check "the lane's question line shows the first" "UTC or local time?" "$(ql q .question)"
@@ -42,7 +42,7 @@ check_absent "ready.sh offers no second writer" "READY impl" "$out"
 check "it says the node is running" "running: impl" "$out"
 
 echo "== questions: a gone agent's node returns to waiting =="
-qs lane ask --repo "$Q_REPO" --lane q --node impl --text "again?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane q --node impl --text "again?" >/dev/null
 qst '{"agents": {}}'
 qs lane answer --repo "$Q_REPO" --lane q --text "yes" >/dev/null
 check "a gone agent's node waits to be started" "waiting" "$(ql q .nodes.impl.status)"
@@ -50,15 +50,15 @@ check "ready.sh offers it" "READY impl" "$(qs ready --repo "$Q_REPO" --lane q)"
 
 echo "== questions: without a herdr answer a recorded agent counts as live =="
 qs lane node --repo "$Q_REPO" --lane q --node impl --status running --agent claude-q-impl >/dev/null
-qs lane ask --repo "$Q_REPO" --lane q --node impl --text "one more?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane q --node impl --text "one more?" >/dev/null
 qst 'not json'
 qs lane answer --repo "$Q_REPO" --lane q --text "no" >/dev/null
 check "liveness unknown: running, never a second writer" "running" "$(ql q .nodes.impl.status)"
 
 echo "== questions: a node with two questions stays blocked until both are answered =="
 qst "$qlive"
-qs lane ask --repo "$Q_REPO" --lane q --node impl --text "first?" >/dev/null
-qs lane ask --repo "$Q_REPO" --lane q --node impl --text "second?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane q --node impl --text "first?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane q --node impl --text "second?" >/dev/null
 qs lane answer --repo "$Q_REPO" --lane q --id "$(ql q '[.questions[] | select(.answer == null)][0].id')" --text a >/dev/null
 check "still blocked" "blocked" "$(ql q .nodes.impl.status)"
 qs lane answer --repo "$Q_REPO" --lane q --text b >/dev/null
@@ -66,14 +66,14 @@ check "running after the last" "running" "$(ql q .nodes.impl.status)"
 
 echo "== questions: a human node waits again, and other blocked nodes are left alone =="
 qs lane new --repo "$Q_REPO" --lane h --pattern solo --idea x --gate true >/dev/null
-qs lane ask --repo "$Q_REPO" --lane h --node impl --text "go?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane h --node impl --text "go?" >/dev/null
 qs lane node --repo "$Q_REPO" --lane h --node tests --status blocked >/dev/null
 qs lane answer --repo "$Q_REPO" --lane h --text "go" >/dev/null
 check "a node without an agent waits again" "waiting" "$(ql h .nodes.impl.status)"
 check "a node the question was not about is untouched" "blocked" "$(ql h .nodes.tests.status)"
 
 echo "== questions: asked marks a question as shown to the user =="
-qs lane ask --repo "$Q_REPO" --lane h --text "merge order?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane h --text "merge order?" >/dev/null
 id="$(ql h '[.questions[] | select(.answer == null)][0].id')"
 check "a new question is not asked yet" "null" "$(ql h '[.questions[] | select(.answer == null)][0].asked_at')"
 qs lane asked --repo "$Q_REPO" --lane h --id "$id" >/dev/null
@@ -82,7 +82,7 @@ check "asked records when" "T" "$(ql h '[.questions[] | select(.answer == null)]
 echo "== questions: an old lane file with one question string still works =="
 f="$(git -C "$Q_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/h.yaml"
 yq -i 'del(.questions) | .question = "old style?"' "$f"
-out="$(qs lane ask --repo "$Q_REPO" --lane h --text "new style?")"
+out="$(qs lane ask --person access --repo "$Q_REPO" --lane h --text "new style?")"
 check "the old question is kept" "old style?" "$(ql h .question)"
 check "beside the new one" "new style?" "$(ql h .question)"
 qs lane answer --repo "$Q_REPO" --lane h --id 1 --text ok >/dev/null
@@ -92,16 +92,16 @@ qs lane answer --repo "$Q_REPO" --lane h --text ok >/dev/null
 check "an old lane's answer clears it" "" "$(ql h .question)"
 check "and unblocks as before" "waiting" "$(ql h .nodes.impl.status)"
 
-echo "== questions: the retry limit adds a question and keeps others =="
+echo "== questions: the retry limit adds no question and keeps others =="
 qs lane new --repo "$Q_REPO" --lane r --pattern solo --idea x --gate true >/dev/null
 yq -i '.graph.tests.retry.max = 3' "$(git -C "$Q_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/r.yaml"  # the lane sets the limit (G.7)
-qs lane ask --repo "$Q_REPO" --lane r --text "unrelated?" >/dev/null
+qs lane ask --person access --repo "$Q_REPO" --lane r --text "unrelated?" >/dev/null
 for _ in 1 2 3 4; do
     # the tick held: since #834 each tick retries a failed gate itself (as #849)
     HERDR_GRAPH_IN_TICK=1 qs lane node --repo "$Q_REPO" --lane r --node tests --status failed >/dev/null
     qs lane retry --repo "$Q_REPO" --lane r --node tests >/dev/null 2>&1 || break
 done
-check "the retry limit question is added" "Retry limit reached" "$(ql r .question)"
+check "the retry limit adds no question: the orchestrator decides" "1" "$(ql r "[.questions[] | select(.answer == null)] | length")"
 check "the earlier question survives" "unrelated?" "$(ql r .question)"
 
 rm -rf "$Q_TMP"

@@ -118,7 +118,7 @@ W_DIR="$W_REPO/.git/herdr-graph"
 # another tick holds the lock: a write's own tick is refused, so view.json is behind
 sleep 2 & holder=$!
 mkdir -p "$W_DIR/.tick"; echo "$holder" >"$W_DIR/.tick/pid"
-wr lane ask --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
+wr lane ask --person access --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
 check "while the lock is held the write's tick is refused" "0" "$(jq '[.[] | select(.lane == "w") | .questions[]] | length' "$W_DIR/view.json")"
 check "status.sh --wait waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh --wait | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
 wait "$holder" 2>/dev/null

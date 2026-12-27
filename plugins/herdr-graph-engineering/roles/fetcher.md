@@ -32,8 +32,9 @@ Run `pwd`. Read this brief. Read the section "Data requests" of `{scripts}/../re
 3. Write a short report to `{output_path}`: the inbox file, the count of records, and what you did. Ids and counts only, never a raw value.
 
 ## Ask
-When you cannot fetch (no access, the source does not answer, the request is not clear), stop and ask it in this pane, then wait. The question names ids and fields only, never client data.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED DECISION:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+No access, or a source that does not answer: `NEED ACCESS:`. The ask names ids and fields only, never client data.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

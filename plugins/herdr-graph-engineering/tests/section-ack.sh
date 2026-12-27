@@ -116,7 +116,7 @@ qrun="$(ks lane show --repo "$K_REPO" --lane q --json | jq -r .nodes.investigate
 qfile() { jq -cn --arg r "$qrun" '{node: "investigate", run: $r, result: "question", ref: "q.md", final: true}' >"$K_TMP/q.md.result.json"; touch -t "$1" "$K_TMP/q.md.result.json"; }
 qanswer() { # ask the user, record their answer
     local id
-    id="$(ks lane ask --repo "$K_REPO" --lane q --node investigate --text "$1" | awk '{print $2}')"
+    id="$(ks lane ask --person access --repo "$K_REPO" --lane q --node investigate --text "$1" | awk '{print $2}')"
     ks lane asked --repo "$K_REPO" --lane q --id "$id" >/dev/null
     ks lane answer --repo "$K_REPO" --lane q --id "$id" --text yes >/dev/null
 }
@@ -137,7 +137,7 @@ echo "== ack: an answered question on the screen =="
 klane r
 kagent r idle 'NODE investigate RESULT: question r.md'
 check "a screen question" "r/investigate question" "$(kat 2004000)"
-id="$(ks lane ask --repo "$K_REPO" --lane r --node investigate --text "which?" | awk '{print $2}')"; krec
+id="$(ks lane ask --person access --repo "$K_REPO" --lane r --node investigate --text "which?" | awk '{print $2}')"; krec
 ks lane asked --repo "$K_REPO" --lane r --id "$id" >/dev/null
 ks lane answer --repo "$K_REPO" --lane r --id "$id" --text this >/dev/null
 kquiet "answered before the agent was told: quiet" 2004100
@@ -159,14 +159,14 @@ lane_close_fixture ks "$K_REPO" h >/dev/null; krec
 
 echo "== ack: merged early, kept open =="
 klane m; kagent m working ''
-ks lane ask --repo "$K_REPO" --lane m --kind merged-early --text "PR 1 merged early. Keep the lane?" >/dev/null
+ks lane ask --person access --repo "$K_REPO" --lane m --kind merged-early --text "PR 1 merged early. Keep the lane?" >/dev/null
 check "merged-early is sent" "m/- merged-early" "$(kat 2006000)"
 check "ack takes it" "ACKED m/- merged-early" "$(kack --lane m --reason merged-early)"
 ks lane note --repo "$K_REPO" --lane m --text "kept open" >/dev/null
 kquiet "no reminder" 2006400
 kquiet "nor the second" 2007000
 ks lane withdraw --repo "$K_REPO" --lane m --kind merged-early >/dev/null; krec
-ks lane ask --repo "$K_REPO" --lane m --kind merged-early --text "PR 2 merged early. Keep the lane?" >/dev/null
+ks lane ask --person access --repo "$K_REPO" --lane m --kind merged-early --text "PR 2 merged early. Keep the lane?" >/dev/null
 check "a new question is a new event" "m/- merged-early" "$(kat 2007100)"
 lane_close_fixture ks "$K_REPO" m >/dev/null; krec
 

@@ -97,6 +97,8 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
   const needs: OrchestratorNeed[] = [];
   for (const n of raw) {
     if (!isObject(n) || typeof n['id'] !== 'number') continue;
+    // no reason that needs a person: the orchestrator decides it (an item of an older release)
+    if (typeof n['terminal'] !== 'number' && (typeof n['person'] !== 'string' || n['person'] === '')) continue;
     const prompts = Array.isArray(n['prompts']) ? n['prompts'].filter((p): p is string => typeof p === 'string') : [];
     const title = typeof n['title'] === 'string' && n['title'] !== '' ? {title: n['title']} : {};
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});

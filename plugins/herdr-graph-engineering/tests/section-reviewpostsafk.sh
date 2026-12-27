@@ -6,6 +6,10 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 # shellcheck source=plugins/herdr-graph-engineering/tests/_reviewposts.sh
 . "$HERE/_reviewposts.sh"
 
+rpold() { # lane: the question to post that an older release left open (it names no reason)
+    Q="Post the round of review to $RP_PR?" yq -i '.questions = [{"id": 1, "kind": "human", "node": "review-post", "by": "engine", "source": "afk-waits", "text": strenv(Q), "answer": null}] | .question = strenv(Q)' "$RP_DIR/$1.yaml"
+}
+
 echo "== reviewposts: no open pull request, no post =="
 rplane np pair
 rpround np pass
@@ -80,7 +84,7 @@ check "the tick starts the poster, as with AFK off" "STARTED ap review-post" "$o
 check_absent "it does not decline the post" "no-post review-post" "$out"
 check_absent "nor ask" "ask review-post" "$out"
 check "no question waits (NEEDS YOU)" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
-check "the post is recorded as a tier-1 start-node decision" "1 start-node review-post yes posted round 1 of review" "$(rp decide list --json | jq -r '[.[] | select(.lane == "ap")][-1] | "\(.tier) \(.class) \(.node) \(.reversible) \(.what)"')"
+check "the post is recorded as a start-node decision" "orchestrator start-node review-post yes posted round 1 of review" "$(rp decide list --json | jq -r '[.[] | select(.lane == "ap")][-1] | "\(.tier) \(.class) \(.node) \(.reversible) \(.what)"')"
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 check "once per round" "1" "$(rp decide list --json | jq '[.[] | select(.lane == "ap" and .class == "start-node")] | length')"
 rp session automerge off >/dev/null
@@ -91,12 +95,12 @@ check_absent "AFK alone: the post does not wait for the user" "posting waits for
 out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
 check "AFK alone: the tick starts the poster" "STARTED aa review-post" "$out"
 check "AFK alone: no question waits" "0" "$(rpl aa '[(.questions // [])[] | select(.answer == null)] | length')"
-check "AFK alone: the post is recorded" "1 start-node review-post" "$(rp decide list --json | jq -r '[.[] | select(.lane == "aa")][-1] | "\(.tier) \(.class) \(.node)"')"
+check "AFK alone: the post is recorded" "orchestrator start-node review-post" "$(rp decide list --json | jq -r '[.[] | select(.lane == "aa")][-1] | "\(.tier) \(.class) \(.node)"')"
 # a question to post from the older AFK rule: withdrawn at the next tick, then the poster starts
 rplane aw pair "$RP_PR"
 rpround aw pass
 rpown aw
-rp lane ask --repo "$RP_REPO" --lane aw --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
+rpold aw
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 check "AFK on: the old question is withdrawn" "0" "$(rpl aw '[(.questions // [])[] | select(.answer == null)] | length')"
 check "with the reason" "a lane's own review round needs no word of the user" "$(rpl aw '.questions[0].withdrawn_reason')"
@@ -107,7 +111,7 @@ rp session automerge on >/dev/null
 # skipped with its reason: neither holds the merge
 rplane am pair "$RP_PR"
 rpround am pass
-rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
+rp decide add --repo "$RP_REPO" --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
 rpn --lane am --node review-post --status skipped --by setting --text no-post
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 check "the declined post is a skip by the setting" "skipped|setting|no-post" "$(rpl am '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
@@ -129,13 +133,14 @@ check "while its first node is ready" "READY impl agent implementer" "$(rpready 
 rplane pv preview "$RP_PR"
 rpnq --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
-check "a plan approval before a post step is no posting node" "AFK approve: decide now, do not wait: second opinion" "$(rpready pv)"
+check "a plan approval before a post step is no posting node" "DECIDE approve" "$(rpready pv)"
 rp session automerge off >/dev/null
 rplane ao pair "$RP_PR"
 rpround ao pass
-rp lane ask --repo "$RP_REPO" --lane ao --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
+rpold ao
 rp session afk off >/dev/null
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ao '[(.questions // [])[] | select(.answer == null)] | length')"
 
+unset -f rpold
 rp_end

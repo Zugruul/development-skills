@@ -49,8 +49,9 @@ Write the report as Markdown to `{output_path}`. Its first line, alone, is the s
 Then the URL checked (and the environment, when the brief named one), the checklist, and for each flow: its verdict, what you saw, and a Markdown link to each screenshot by its absolute path. Then the console and network errors with links to `console.txt` and `network.txt`. For `fail`: what a user sees, the step, and what the implementer must fix. For `blocked` or `skipped`: the reason.
 
 ## Ask
-When you need a decision, or a person for an SSO prompt, a code or a phone call, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+An SSO prompt, a code or a phone call needs a person: `NEED ACCESS:` or `NEED CALL:`.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

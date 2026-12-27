@@ -4,7 +4,7 @@
 # the tick and the chat: claim, kind, cap, the G.6 creates, the raw-text brief, the node running),
 # a gate of "true" passing at once, a gate through gate.sh --detach in its gate pane (opened by the
 # engine when the lane has none), and under AFK
-# with auto-merge a human node gets a second-opinion DO line instead of a wait.
+# a human node gets a decide DO line instead of a wait.
 # test_engine_starts_agent, test_node_start_claim, test_gate_start_modes.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -266,12 +266,12 @@ YAML
 es lane new --repo "$E_REPO" --lane h1 --pattern-file "$E_TMP/hp.yaml" --idea x --gate true >/dev/null
 for n in impl tests; do es lane node --repo "$E_REPO" --lane h1 --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 out="$(es engine tick --repo "$E_REPO" 2>&1)"
-check "AFK off: the chat asks the question" "DO h1 ask ok: Ship it?" "$out"
+check "AFK off: the orchestrator decides it" "DO h1 decide ok: Ship it?" "$out"
 es lane new --repo "$E_REPO" --lane h2 --pattern-file "$E_TMP/hp.yaml" --idea x --gate true >/dev/null
 es session afk on >/dev/null 2>&1; es session automerge on --repo "$E_REPO" --lane h2 >/dev/null 2>&1
 for n in impl tests; do es lane node --repo "$E_REPO" --lane h2 --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 out="$(es engine tick --repo "$E_REPO" 2>&1)"
-check "AFK and auto-merge on: a second opinion decides" "DO h2 second-opinion ok" "$out"
+check "AFK on: the same line" "DO h2 decide ok: Ship it?" "$out"
 check "never a question" "0" "$(el h2 '.questions | length')"
 es session afk off >/dev/null 2>&1
 

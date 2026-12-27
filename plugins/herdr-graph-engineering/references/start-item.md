@@ -16,8 +16,8 @@ The first button of a failed or landable lane's card (`[fix]`, `[approve merge]`
      - `no-pull-request`: find the lane's pull request and record it (`lane.sh set --repo <root> --lane <lane> --key pr --value <url>`), or let the implementer open it.
      - `stale-facts`: `ghfacts.sh request`. When the read fails again, tell the user the error.
      - `conflict`, `changes-requested`, `old-pass`, `not-pushed`, `uncommitted`, `request-not-done`: send it to the implementer, with the link.
-     - `review-required`: ask the user who reviews it, or for their own review on GitHub.
-     - `step-<node>`: the step waits for a decision of the user: ask them as section 2 says.
+     - `review-required`: only a person can approve on GitHub (`access`): name the pull request to the user.
+     - `step-<node>`: decide the step (`needs-person.md`); one with a reason of the list: ask the user as section 2 says.
      - Another id: the `waits for` line says what is missing.
    - `merge`: the user approved the merge of the pull request at `head`, and confirmed it in the panel. Do not ask again. A newer head than `head` is not approved: tell the user and stop. Else turn auto-merge on for this lane only (`session.sh automerge on --repo <root> --lane <lane>`) and run `merge.sh run --repo <root> --lane <lane>`, which makes every check. When it refuses, turn auto-merge off for the lane again and tell the user the reason. Never `gh pr merge`, and never `--bypass-checks`: the press is not the user's word to skip a check.
    - `ready`: the user approved that the pull request at `link` is marked ready, and confirmed it in the panel: `gh pr ready <url>`. It is no approval of the merge.
@@ -52,6 +52,8 @@ A stale item is cleared, with no question: `lane.sh withdraw --repo <root> --lan
 
 ## 2. Ask the user one question
 
+An item with no reason of [needs-person.md](needs-person.md): decide it, record it, and ask nothing.
+
 Ask with your client's question tool:
 
 | Client | Tool |
@@ -74,7 +76,7 @@ When the user answers, act on it and record it in the same step, before any othe
 - A `lane-question`: `lane.sh answer --repo <root> --lane <lane> --id <id> --text "<the user's words>"`, then send the answer to the node's agent.
 - A `session-need`: do what it asks (or what the user decided), then `session.sh del --session <session> --list needs --id <id>`.
 - A `live-ask`: send the answer to that agent only (`herdr:prompt`, the `relay` line), then `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`. It is no recorded question: never `lane.sh answer` another question with it.
-- A `lane-needs`: send the user's answer to the agent whose question it is (`herdr:prompt`). A permission prompt or a refused action is no such question: only the user acts, in the pane of the agent ("A permission prompt is only the user's" in `running.md`); say which pane, and send nothing. Then record it: `lane.sh answer --repo <root> --lane <lane> --id <id>` when a question exists, else `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`.
+- A `lane-needs`: send the user's answer to the agent whose question it is (`herdr:prompt`). A permission prompt is no such question: only the user acts, in the pane of the agent ("A permission prompt is only the user's" in `running.md`); say which pane, and send nothing. Then record it: `lane.sh answer --repo <root> --lane <lane> --id <id>` when a question exists, else `lane.sh note --repo <root> --lane <lane> --node <node> --text "<the answer>"`.
 
 A `lane-needs` with an event that nobody handled asks no question: handle the event as `running.md` says for its kind, then record what you did with `lane.sh note`.
 

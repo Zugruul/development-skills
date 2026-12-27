@@ -167,7 +167,7 @@ test('LiveSource: the orchestrator needs come from the session files and follow 
     mkdirSync(lane);
     mkdirSync(sessions);
     put(join(lane, 'view.json'), JSON.stringify(lanes(['x'])));
-    put(join(sessions, 'orch-1.yaml'), JSON.stringify({needs: [{id: 4, text: 'pick a name', prompts: ['use foo', 'use bar']}]}));
+    put(join(sessions, 'orch-1.yaml'), JSON.stringify({needs: [{id: 4, person: 'access', text: 'pick a name', prompts: ['use foo', 'use bar']}]}));
     put(join(sessions, 'orch-2.yaml'), JSON.stringify({needs: []}));
     let reads = 0;
     const source = new LiveSource(options(root, {
@@ -182,7 +182,7 @@ test('LiveSource: the orchestrator needs come from the session files and follow 
     assert.equal(settled, 2);
     await sleep(350);
     assert.equal(reads, settled, 'an unchanged session file is not read again');
-    put(join(sessions, 'orch-2.yaml'), JSON.stringify({needs: [{id: 1, text: 'approve the plan'}]}));
+    put(join(sessions, 'orch-2.yaml'), JSON.stringify({needs: [{id: 1, person: 'access', text: 'approve the plan'}]}));
     snap = await until(source, (s) => s.needs.length === 2, 1000, 'a changed session file is read again');
     assert.deepEqual(snap.needs.map((n) => `${n.session}:${n.id}:${n.prompts.length}`).sort(), ['orch-1:4:2', 'orch-2:1:0']);
     unlinkSync(join(sessions, 'orch-1.yaml'));
@@ -204,7 +204,7 @@ test('LiveSource: a session need linked to a lane that works waits under the lan
     mkdirSync(sessions);
     const [busy] = lanes(['fix']) as Record<string, unknown>[];
     put(join(lane, 'view.json'), JSON.stringify([{...busy, waiting_needs: [{session: 'orch-1', id: 2, title: 'Merge the fix'}]}]));
-    put(join(sessions, 'orch-1.yaml'), JSON.stringify({needs: [{id: 1, text: 'reload the plugins'}, {id: 2, title: 'Merge the fix', text: 'merge it', lane: 'fix', repo: '/r'}]}));
+    put(join(sessions, 'orch-1.yaml'), JSON.stringify({needs: [{id: 1, person: 'access', text: 'reload the plugins'}, {id: 2, person: 'access', title: 'Merge the fix', text: 'merge it', lane: 'fix', repo: '/r'}]}));
     const source = new LiveSource(options(root, {laneDirs: [lane]}));
     let snap = await until(source, (s) => s.needs.length === 1 && s.lanes.length === 1, 1000, 'the unlinked need is read, the held one is left out');
     assert.deepEqual(snap.needs.map((n) => n.id), [1], 'only the unlinked need is under NEEDS YOU');

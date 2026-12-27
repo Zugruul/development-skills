@@ -56,7 +56,8 @@ M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
 check "the orchestrator routes each finding" "monitor.sh finding route --monitor M --id F --to act|user|dismiss" "$M_ORCH"
 check "the orchestrator acks what it did" "monitor.sh finding ack" "$M_ORCH"
-check "under AFK a user-tier finding goes to NEEDS YOU" "Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog" "$M_ORCH"
+# shellcheck disable=SC2016  # literal backticks of the skill text
+check "a finding for the user needs a reason" '`--to user` needs `--person REASON`' "$M_ORCH"
 M_REF="$(cat "$PLUGIN/references/monitor.md")"
 check "the reference states the guard" "Read only, enforced (the guard)" "$M_REF"
 check "the reference states the approval rule" "monitor_allow" "$M_REF"
@@ -72,7 +73,7 @@ check "the monitor node runs with its agent" "running" "$(ml mon .nodes.monitor.
 # between checks Herdr shows the agent done, its screen holds no RESULT line
 mstub ".agents[\"$M_AG\"].agent_status = \"done\" | .agents[\"$M_AG\"].state_change_seq += 1 | .agents[\"$M_AG\"].screen = \"Waiting 5 minutes for the next check.\""
 ms drift --repo "$M_REPO" >/dev/null 2>&1
-mw ask --lane mon --kind stuck --text "stuck in working 2 min: old"
+mw ask --person access --lane mon --kind stuck --text "stuck in working 2 min: old"
 mw answer --lane mon --text "it watches"
 : >"$M_TMP/calls.log"
 M_OUT="$(HERDR_GRAPH_STUCK="working=1" ms engine tick --repo "$M_REPO" --lane mon --wait 2>&1)"
@@ -141,7 +142,7 @@ check "read once" "NO MESSAGES" "$(ms monitor inbox --repo "$M_REPO" --monitor m
 M_OUT="$(mf_raise F1 safe)"
 check "raised again: a new round" "RERAISED F1 round 2" "$M_OUT"
 check "a new event for the new round" "monitor-finding F1" "$(ms notify list --session graph 2>&1 | grep -v acknowledged)"
-M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
+M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --person access --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
 check "routed to the user: a NEEDS YOU question" "ROUTED F1 to user: question" "$M_OUT"
 check "in the orchestrator's words, with the finding" "I recommend a rerun" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
 M_QT="$(ml mon '.questions[] | select(.kind == "finding") | .text')"
@@ -151,7 +152,7 @@ check_eq "the sections in order: what is wrong, why it matters, options, details
 check_absent "no raw joined record in the question" "| evidence:" "$M_QT"
 check "the options are answer choices too" '["fix it (recommended)","watch it longer","dismiss"]' "$(yq -o=json -I=0 '.questions[] | select(.kind == "finding") | .options' "$M_DIR/mon.yaml")"
 ms monitor finding raise --repo "$M_REPO" --monitor mon --id F17 --symptom "the build waits" --evidence "$(printf 'p95 812 ms; loops 2; tick 9 s; rss 300 MB | %0300d' 0)" --action none --tier user --confidence medium --undo none >/dev/null 2>&1
-ms monitor finding route --repo "$M_REPO" --monitor mon --id F17 --to user --note "your call" >/dev/null 2>&1
+ms monitor finding route --repo "$M_REPO" --monitor mon --id F17 --to user --person access --note "your call" >/dev/null 2>&1
 M_QT="$(ml mon '.questions[] | select(.source == "F17") | .text')"
 check "no proposed action: the 2 default options" "1. start a fix lane: a lane finds and fixes the cause
 2. dismiss: close the finding, nothing changes" "$M_QT"
@@ -163,15 +164,17 @@ check "it points to the full evidence" "Full evidence: $M_FF (finding F17, round
 check "the full evidence stays in the finding record" "rss 300 MB" "$(jq -r '.findings.F17.evidence' "$M_SF")"
 check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
 M_OUT="$(mf_raise F2 user)"
-check_rc "a user-tier finding is never acted on" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+check_rc "a user-tier finding is acted on only with a decide.sh class" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+echo "it is right" >"$M_TMP/opinion.md"
+check "an opinion file with no --opinion is never taken as a yes" "say what the second opinion says" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --class retry --note "retry" --second-opinion "$M_TMP/opinion.md" 2>&1)"
 mf_raise F3 safe >/dev/null
-check "act with AFK off: recorded" "ROUTED F3 to act (AFK off" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
-ms session afk on --tiers 1 >/dev/null 2>&1
+check "act with AFK off: recorded with decide.sh too" "ROUTED F3 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
+ms session afk on >/dev/null 2>&1
 mf_raise F4 safe >/dev/null
-check_rc "under AFK an action needs its decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --note "retry" >/dev/null 2>&1; echo $?)"
 check "under AFK it is recorded with decide.sh" "ROUTED F4 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --class retry --note "retry impl" 2>&1)"
 check "the decision names the finding" "finding F4: retry impl" "$(ms decide list 2>&1)"
-check "under AFK a user-tier finding goes to NEEDS YOU" "ROUTED F2 to user: question" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" 2>&1)"
+check_rc "to the user with no reason: refused" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" >/dev/null 2>&1; echo $?)"
+check "with a reason, under AFK: one digest line" "ROUTED F2 to user: a digest line" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --person access --note "needs your login" 2>&1)"
 ms session afk off >/dev/null 2>&1
 
 echo "== monitor: ack and tell from the orchestrator; the monitor clears or raises again =="
@@ -302,14 +305,14 @@ check "it names the change" "CHANGED: lane mo2 is done now, not monitoring" "$M_
 # orchestrator routes it to the user: one NEEDS YOU question of kind finding
 mraise() {
     ms monitor finding raise --repo "$M_REPO" --monitor "$1" --id "$2" --symptom "$3" --evidence "a check line" --action "none" --tier user --confidence high --undo "none" >/dev/null 2>&1
-    [ "${4:-}" != user ] || ms monitor finding route --repo "$M_REPO" --monitor "$1" --id "$2" --to user --note "$3: your call" >/dev/null 2>&1
+    [ "${4:-}" != user ] || ms monitor finding route --repo "$M_REPO" --monitor "$1" --id "$2" --to user --person access --note "$3: your call" >/dev/null 2>&1
 }
 echo "== monitoring: STOP moves it to DONE with its final report; open questions stay =="
 mlane mst monitor --input targets="mt1"
 ms engine start --repo "$M_REPO" --lane mst --node monitor >/dev/null 2>&1
 M_AG2="$(ml mst .nodes.monitor.agent)"
 mraise mst F9 "mt1 waits" user
-mw ask --lane mst --kind stuck --text "stuck in monitoring 61 min: monitor monitor wrote no check line"
+mw ask --person access --lane mst --kind stuck --text "stuck in monitoring 61 min: monitor monitor wrote no check line"
 M_OUT="$(ms monitor stop --repo "$M_REPO" --monitor mst 2>&1)"
 check "stop says what stays" "STOPPED mst (1 open questions stay under NEEDS YOU)" "$M_OUT"
 check "the stop is the user's" "user" "$(ml mst .stop.by)"
@@ -353,7 +356,7 @@ check_eq "a route --to dismiss ends it" "1" "$(ms monitor findings --repo "$M_RE
 # an older monitor: the finding only in the findings file, ended by its lane question
 printf -- '- %s RAISED F12 (question 1): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"
 check_eq "an older monitor's finding counts" "2" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
-mw ask --lane mst --kind finding --source F12 --title "finding F12" --text "old style"
+mw ask --person access --lane mst --kind finding --source F12 --title "finding F12" --text "old style"
 mw answer --lane mst --id "$(ml mst '[.questions[] | select(.source == "F12")][0].id')" --text "fixed"
 check_eq "its answered lane question ends it" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
 printf -- '- %s RAISED F13 (question 9): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"
@@ -577,12 +580,8 @@ check_eq "win_path: on WSL the Windows form" 'F:\a\b.yaml' "$(env WSL_DISTRO_NAM
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"
-echo "== monitor: AFK dismisses a duplicate finding with the settings skill's command (review round 2) =="
-# the command is read from the settings skill's tier 1 table and run as written
-# shellcheck disable=SC2016  # literal backticks
-M_DCMD="$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$PLUGIN/skills/settings/SKILL.md" | grep -F 'a duplicate monitor finding' | grep -o '`monitor.sh finding route [^`]*`' | head -1 | tr -d '`')"
-check "the dismissal names the monitor lane" "--monitor <monitor lane>" "$M_DCMD"
-check "and the duplicate finding" "--id <duplicate id>" "$M_DCMD"
+echo "== monitor: a duplicate finding is dismissed with a note =="
+M_DCMD='monitor.sh finding route --repo <root> --monitor <monitor lane> --id <duplicate id> --to dismiss --note "dismissed duplicate of <first id>"'
 mf_raise F7 safe >/dev/null; mf_raise F8 safe >/dev/null
 M_DCMD="${M_DCMD//<root>/\"$M_REPO\"}"; M_DCMD="${M_DCMD//<monitor lane>/mon}"; M_DCMD="${M_DCMD//<duplicate id>/F8}"; M_DCMD="${M_DCMD//<first id>/F7}"
 M_OUT="$(eval "ms monitor ${M_DCMD#monitor.sh }" 2>&1)"; M_RC=$?

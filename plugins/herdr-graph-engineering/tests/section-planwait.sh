@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # section-planwait.sh -- sourced by run-tests.sh; do not run standalone.
-# A plan that waits for the user (lane.sh plan): any lane, with or without a plan approval node, records
+# A plan that waits for the user (lane.sh plan) because they reserved the plans (--limit plan-approval): any lane, with or without a plan approval node, records
 # its plan file (.md or .html) as the plan approval question with the options Approve, Decline, Steer
 # and Fix. view.json says approval_ok, so NEEDS YOU shows it with its buttons and its open link. It is an
 # ask-plan event for the orchestrator (with or without auto-ask). A new revision replaces the open item;
@@ -19,6 +19,16 @@ printf '{}' >"$W_TMP/gh.json"
 printf '%s' '{"agents": {"o": {"name": "graph", "pane_id": "w1:p1", "agent": "claude", "agent_status": "idle"}}}' >"$W_TMP/state.json"
 pw session set --key pane --value w1:p1 >/dev/null
 pw session set --key orchestrator --value graph >/dev/null
+# nobody reserved the plans: the orchestrator decides it, and auto-open-plans still shows it
+printf '# Plan\n\n## TL;DR\n- a\n' >"$W_TMP/dc-plan-r1.md"
+pw lane new --repo "$W_REPO" --lane dc --pattern investigate --idea x --owner graph >/dev/null
+pw session setting auto-open-plans on --session graph >/dev/null
+out="$(pw lane plan --repo "$W_REPO" --lane dc --ref "$W_TMP/dc-plan-r1.md")"
+check "a plan that nobody reserved is decided" "PLAN dc decide revision 1" "$out"
+check "auto-open-plans opens it" "OPENED $W_TMP/dc-plan-r1.html" "$out"
+check "no question" "0" "$(wl dc '(.questions // []) | length')"
+pw session setting auto-open-plans clear --session graph >/dev/null; rm -f "$W_TMP/opened.log"
+pw session add --list standing --text "I approve each plan myself" --limit plan-approval >/dev/null
 D="$W_TMP/reports"
 mkdir -p "$D"
 printf '<html><body>credits plan</body></html>\n' >"$D/credits-plan.html"
@@ -110,8 +120,7 @@ check "nor when its item is recorded again" "1" "$(opened)"
 pw session afk on --session graph >/dev/null
 out="$(pw lane plan --repo "$W_REPO" --lane ao --ref "$D/ao-plan-r3.md")"
 check "AFK on: nothing opens" "1" "$(opened)"
-check "and it says why" "NOT OPENED: AFK is on" "$out"
-check "the item still waits in NEEDS YOU" "Plan r3 waits for you" "$(wl ao '[.questions[] | select(.answer == null)][0].title')"
+check "it is one digest line" "DIGEST" "$out"
 pw session afk off --session graph >/dev/null
 pw session setting auto-open-plans off --repo "$W_REPO" --session graph >/dev/null
 pw session setting auto-open-plans on --session graph >/dev/null
@@ -147,7 +156,7 @@ check "its approval node recorded done clears the item" "0" "$(wl pv '[.question
 pw lane new --repo "$W_REPO" --lane pa --pattern preview --idea x --gate true --owner graph >/dev/null
 for n in plan review; do pw lane node --repo "$W_REPO" --lane pa --node "$n" --status "done" --result pass --ref "$D/pv-plan-r1.md" >/dev/null; done
 pw engine tick --repo "$W_REPO" --lane pa --no-gh >/dev/null
-pw lane ask --repo "$W_REPO" --lane pa --node approve --kind human --text "Approve it?" >/dev/null
+pw lane ask --person access --repo "$W_REPO" --lane pa --node approve --kind human --text "Approve it?" >/dev/null
 check "the orchestrator's text replaces the item's, which stays the approval question" "1 Approve it? plan-approval $D/pv-plan-r1.md" "$(wl pa '"\(.questions | length) \(.questions[0].text) \(.questions[0].purpose) \(.questions[0].ref)"')"
 pw lane answer --repo "$W_REPO" --lane pa --id 1 --text approve >/dev/null
 pw engine tick --repo "$W_REPO" --lane pa --no-gh >/dev/null
@@ -155,7 +164,7 @@ check "an answered plan is not asked a second time" "1" "$(wl pa '.questions | l
 
 echo "== plan waits: no plan waiting, no plan item =="
 pw lane new --repo "$W_REPO" --lane np --pattern investigate --idea x --owner graph >/dev/null
-pw lane ask --repo "$W_REPO" --lane np --node investigate --kind agent --text "which order?" >/dev/null
+pw lane ask --person access --repo "$W_REPO" --lane np --node investigate --kind agent --text "which order?" >/dev/null
 pw lane node --repo "$W_REPO" --lane np --node investigate --status "done" --result pass --ref "$D/pw-plan-r1.md" >/dev/null
 pw engine tick --repo "$W_REPO" --lane np --no-gh >/dev/null
 check "a finished agent with a report is no plan item" "0" "$(wl np '[.questions[] | select(.purpose == "plan-approval")] | length')"
@@ -172,7 +181,6 @@ check "the planner's role brief records it" "lane.sh plan" "$(cat "$PLUGIN/roles
 check "the investigator's role brief records it" "lane.sh plan" "$(cat "$PLUGIN/roles/investigator.md")"
 check "running.md names lane.sh plan" "lane.sh plan" "$(cat "$PLUGIN/references/running.md")"
 check "running.md names the ask-plan event" "ask-plan" "$(cat "$PLUGIN/references/running.md")"
-check "the orchestrate skill names it" "lane.sh plan" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 stop_loops 2>/dev/null || true
 export XDG_STATE_HOME="$W_STATE_OLD"

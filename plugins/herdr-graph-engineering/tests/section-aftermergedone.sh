@@ -44,13 +44,12 @@ nx engine "done" --repo "$N_REPO" --lane h --yes --text "drop the second part" >
 ntick h >/dev/null
 check_eq "done on the user's word: auto-close goes on" "closed" "$(nl h .state)"
 
-# done on the user's word, with no pull request, while a node still counts as running (its work stopped): the close question
-# comes as before; a node started again after that holds it
+# done on the user's word, with no pull request, while a node still counts as running (its work stopped): no question
+# comes; a node started again after that holds it
 nq lane new --repo "$N_REPO" --lane j --pattern pair --idea x --gate true --branch feat/j >/dev/null
 nq lane node --repo "$N_REPO" --lane j --node impl --status running --agent claude-j >/dev/null 2>&1
 nx engine "done" --repo "$N_REPO" --lane j --yes --text "stop here" >/dev/null 2>&1
-ntick j >/dev/null
-check_eq "done on the user's word with an old running node: the close question is asked" "1" "$(nl j '[.questions[] | select(.kind == "close")] | length')"
+check "done on the user's word with an old running node: it waits for the user's close, with no question" "stays until the user closes it" "$(ntick j)"
 nq lane node --repo "$N_REPO" --lane j --node impl --status running --agent claude-j >/dev/null 2>&1
 ntick j >/dev/null
 check_eq "a node that starts after the done opens it again" "working running" "$(nl j '.state + " " + .nodes.impl.status')"

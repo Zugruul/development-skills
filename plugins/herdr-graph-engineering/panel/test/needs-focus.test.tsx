@@ -32,7 +32,7 @@ const titles = (snap: ViewSnapshot): Title[] => ctxFor(INITIAL, snap).rows.filte
 const frame = (row: Title, width: number): string => render(<RowView row={row} selected={false} width={width} />).lastFrame() ?? '';
 
 test('session file: a need keeps its pane; one without has none', () => {
-  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 'a', pane: 'w9:p3'}, {id: 2, text: 'b'}]}));
+  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, person: 'access', text: 'a', pane: 'w9:p3'}, {id: 2, person: 'access', text: 'b'}]}));
   assert.equal(needs[0]?.pane, 'w9:p3');
   assert.equal(needs[1]?.pane, undefined);
 });

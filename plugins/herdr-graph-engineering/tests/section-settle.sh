@@ -32,7 +32,7 @@ slane m 5
 check "the implementer is an owned entry" "agent owned claude-m p-m" "$(sl m '.owned[] | [.kind, .status, .name, .pane] | join(" ")')"
 
 echo "== settle: a manual merge with waiting gates reaches merged, then done (M1, M7, M8) =="
-st_ lane ask --repo "$S_REPO" --lane m --kind human --text "which name?" >/dev/null
+st_ lane ask --person access --repo "$S_REPO" --lane m --kind human --text "which name?" >/dev/null
 sgh "{\"https://github.com/o/r/pull/5\": $(spr 5 feat/m MERGED)}"
 st_ engine tick --repo "$S_REPO" >/dev/null
 check "own PR merged: merged, though tests and review wait" "merged" "$(sl m .state)"
@@ -162,8 +162,8 @@ check "an unconfirmed creation blocks the close" "creation not confirmed: tab" "
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --entry 1 --failed "not made" >/dev/null
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --id t-inv --workspace w1 >/dev/null
 sagents '{"tabs": {"t-inv": {"tab_id": "t-inv", "workspace_id": "w1"}}}'
-st_ lane ask --repo "$S_REPO" --lane inv --kind cleanup --text "Cleanup inv: remove its worktree?" >/dev/null 2>&1
-st_ lane ask --repo "$S_REPO" --lane inv --kind close --text "Close inv?" >/dev/null 2>&1
+st_ lane ask --person access --repo "$S_REPO" --lane inv --kind cleanup --text "Cleanup inv: remove its worktree?" >/dev/null 2>&1
+st_ lane ask --person access --repo "$S_REPO" --lane inv --kind close --text "Close inv?" >/dev/null 2>&1
 out="$(st_ engine close --repo "$S_REPO" --lane inv --yes 2>&1)"; rc=$?
 check_rc "the user's yes: closed" 0 "$rc"
 check "its owned tab was closed" "tab close t-inv" "$(cat "$S_TMP/calls.log")"
@@ -199,7 +199,7 @@ st_ engine close --repo "$S_REPO" --lane tf --yes >/dev/null 2>&1
 check "a tab now in another workspace is not the lane's: left alone, the lane closes" "not-ours" "$(sl tf '.owned[0].status')"
 check_absent "and never closed" "tab close t-tf" "$(cat "$S_TMP/calls.log")"
 
-echo "== settle: test_old_resources_one_question (J.5) =="
+echo "== settle: old resources are one decision (J.5) =="
 O_REPO="$S_TMP/orepo"
 git init -q -b main "$O_REPO" && git -C "$O_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 mkdir -p "$O_REPO/.git/herdr-graph/closed"
@@ -213,14 +213,13 @@ printf '%s' "{\"agents\": {\"a\": {\"name\": \"claude-o1\", \"pane_id\": \"w-o1:
   \"workspaces\": [{\"workspace_id\": \"w-o2\", \"worktree\": {\"checkout_path\": \"/y\", \"branch\": \"feat/o2\"}}]}" >"$S_TMP/o/state.json"
 ot engine migrate --repo "$O_REPO" >/dev/null
 check "migrate: the old ids are unconfirmed entries" "agent tab workspace" "$(yq -r '[.owned[].kind] | sort | unique | join(" ")' "$O_REPO/.git/herdr-graph/o1.yaml")"
-ot engine tick --repo "$O_REPO" >/dev/null 2>&1
-q="$(yq -r '[.questions[] | select(.source == "old-resources") | .text] | join("")' "$O_REPO/.git/herdr-graph/o1.yaml")"
-check "one question lists the live agent of the open lane" "o1 (open)" "$q"
+q="$(ot engine tick --repo "$O_REPO" 2>&1 | grep 'decide old-resources')"
+check "one line lists the live agent of the open lane" "o1 (open)" "$q"
 check "and the closed lane's agent and workspace, with path and branch" "branch feat/o2" "$q"
 check "a tab no longer live is dropped" "released" "$(yq -r '.owned[] | select(.kind == "tab") | .status' "$O_REPO/.git/herdr-graph/o1.yaml")"
-check "nothing is released before the answer" "unconfirmed" "$(yq -r '.owned[] | select(.kind == "agent") | .status' "$O_REPO/.git/herdr-graph/o1.yaml")"
+check "nothing is released before the decision" "unconfirmed" "$(yq -r '.owned[] | select(.kind == "agent") | .status' "$O_REPO/.git/herdr-graph/o1.yaml")"
 ot engine tick --repo "$O_REPO" >/dev/null 2>&1
-check "a second tick asks nothing" "1" "$(yq -r '[.questions[] | select(.source == "old-resources")] | length' "$O_REPO/.git/herdr-graph/o1.yaml")"
+check "no question" "0" "$(yq -r '[.questions[]? | select(.source == "old-resources")] | length' "$O_REPO/.git/herdr-graph/o1.yaml")"
 lane_done "$O_REPO/.git/herdr-graph/o1.yaml"
 check "an unconfirmed entry blocks the close" "unconfirmed" "$(HERDR_GRAPH_ENGINE_CLOSE=1 ot lane close --repo "$O_REPO" --lane o1 --permission "the user said yes" 2>&1)"
 

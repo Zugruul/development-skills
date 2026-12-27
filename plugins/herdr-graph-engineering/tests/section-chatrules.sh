@@ -39,7 +39,7 @@ check_eq "one time" "" "$(chook w1:p1 prompt '{"prompt":"graph: c/investigate bl
 cold; cs session afk on >/dev/null
 out="$(chook w1:p1 prompt '{"prompt":"hi"}' | jq -r .hookSpecificOutput.additionalContext)"
 check "under AFK: the rules" "Answer the user first" "$out"
-check "and the AFK text, in one answer" "Open no question dialog" "$out"
+check "and the AFK text, in one answer" "Open no dialog" "$out"
 cs session afk off >/dev/null
 check_eq "a lane agent gets no rules" "" "$(chook w1:p2 prompt '{"prompt":"hi"}')"
 check_eq "a pane of neither gets none" "" "$(chook w9:p9 prompt '{"prompt":"hi"}')"

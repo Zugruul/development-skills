@@ -1,34 +1,33 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
-# decide.sh -- the record of what the orchestrator decided without the user, and the "decided
-# while you were away" list. Kept in the session file.
+# decide.sh -- the record of what the orchestrator decided, and the digest of it. Kept in the session file.
 # Usage:
-#   decide.sh add --tier 1|2 --class C --lane L [--repo DIR] [--node N] --what T --why T
-#                 [--source T] [--second-opinion FILE] --reversible yes|no|partly --undo T [--session S]
-#       record a decision made while AFK, BEFORE acting on it. Refuses (exit 6) while AFK is off,
-#       outside its scope, and every class that is not tier 1 or tier 2 (tier 3 always waits).
-#       tier 1: start-node retry record-result answer prompt-finish close-tab push-branch draft-pr
-#               rerun-stale-gate (a pass merge.sh calls stale, the same approved command) start-queued
-#               withdraw-stale (a stale question, need or advice item) advice (the retry clock's advice:
-#               the lane moves on) startup-answer (a startup dialog a standing answer covers) merge-main
-#               (a merge-main follow-up for a pull request conflict) dismiss-duplicate (a duplicate monitor finding)
-#               lane-type (the type of a new lane, chosen with the router table; never hotfix on its own:
-#               lane.sh new refuses that without the user's words)
-#                           (answer needs --source: the user's words it follows from)
-#       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
-#               opinion of a fresh read-only agent that agrees; any kind, also the orchestrator's own)
-#       no-post (tier 1) and human-node decide a human node (human-node without --node: a {human:}
-#               done check). Both need auto-merge on for the lane and --reversible yes; no-post is
-#               only for a node a poster needs, and human-node never is (posting is tier 3).
-#               no-post also takes a post step itself (a poster that needs a reviewer: a lane's own review round).
-#       merge, lane-close, auto-record and agent-dispose are recorded only by merge.sh, engine.sh (close,
-#       and a finished RESULT it recorded on its evidence) and dispose.sh (--by), which check their own
-#       conditions; recorded whether or not AFK is on. data-request is recorded only by data-rules.sh
-#       and fetch.sh (--by data-rules): each data request, the user's allow or deny (with their words),
-#       the fetch and the hand-off, ids only; it is an audit line, never a decision without the user.
+#   decide.sh add --class C --lane L [--repo DIR] [--node N] --what T --why T [--source T]
+#                 --reversible yes|no|partly --undo T [--second-opinion FILE --opinion agrees|disagrees
+#                 [--safer "<option>"]] [--session S]
+#       record a decision of the orchestrator BEFORE it acts, with AFK on and off (references/needs-person.md).
+#       Any class: start-node retry answer choice human-node retry-limit lane-type stuck ... --source: what
+#       settles it (the user's words, a document); without it the record says "recommended option".
+#       --reversible yes: --undo names the undo, never none. --reversible no: a fresh agent's opinion in a
+#       file (--second-opinion), and what it says (--opinion); one that disagrees needs --safer, the option
+#       that is taken then. Refused (exit 6), in both modes: a class that needs a person (NEEDS A PERSON:
+#       src/person.sh person_class), a class that a standing answer reserves (session.sh add --list standing
+#       --limit), a question of a lane with a data mark, startup-answer with no --source, and, with every
+#       class, a human node held for a person (src/person.sh node_person); one whose yes posts on a pull
+#       request that the lane does not own is decided only with --class no-post. A split of a lane (class split)
+#       needs --source "the user: <their words>"; "one lane, not split" does not.
+#   decide.sh add --class needs-person --person access|money|secret|final|limit --lane L --what T --why T
+#       one digest line for what only the user can do (session.sh and lane.sh ask write it under AFK):
+#       DIGEST <id>; the same open line again prints its id and adds nothing
+#       merge, lane-close, auto-record, agent-dispose and ready-to-merge are recorded only by merge.sh, engine.sh
+#       and dispose.sh (--by), which check their own conditions. data-request only by data-rules.sh and
+#       fetch.sh (--by data-rules): an audit line, ids only, never a decision without the user.
 #   decide.sh list [--unseen] [--json]     the decisions
-#   decide.sh digest                       the unseen ones as a table, then what waits for the user
+#   decide.sh over --by engine --lane L [--repo DIR]   (engine.sh) the unseen "ready to merge" line of a lane that is
+#       not ready any more, or merged, goes: the digest never says what no longer holds
+#   decide.sh digest                       the unseen ones: "Decided" (hard to undo first), then "Needs you"
 #   decide.sh seen                         mark them shown
+#   --tier N of an older call is accepted and does nothing.
 # The session file keeps the newest HERDR_GRAPH_DECISIONS_KEEP (200) decisions and every unseen one.
 # Each write moves the older seen ones to <session>.decisions-archive.jsonl beside it, one JSON line
 # each, never rewritten; .decisions_archive_top keeps the highest id moved, so ids never repeat. list
@@ -42,16 +41,23 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="decide.sh add|list|digest|seen [options] (see the header of decide.sh)"
+USAGE="decide.sh add|over|list|digest|seen [options] (see the header of decide.sh)"
 cmd="${1:-}"
-case "$cmd" in add | list | digest | seen) shift ;; *) usage "$USAGE" ;; esac
-tier="" class="" lane="" repo="$(pwd)" node="" what="" why="" source="" opinion="" reversible="" undo="" session="" by="" unseen=0 as_json=0
+case "$cmd" in add | over | list | digest | seen) shift ;; *) usage "$USAGE" ;; esac
+class="" person="" says="" safer="" lane="" repo="$(pwd)" node="" what="" why="" source="" opinion="" reversible="" undo="" session="" by="" unseen=0 as_json=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --tier) need_value "$1" $#; tier="$2"; shift 2 ;;
+        --tier) need_value "$1" $#; echo "NOTE: --tier is gone and does nothing" >&2; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
+        --opinion) need_value "$1" $#; says="$2"; shift 2 ;;
+        --safer) need_value "$1" $#; safer="$2"; shift 2 ;;
         --class) need_value "$1" $#; class="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -110,82 +116,113 @@ update() { # jq program, jq args...
 
 case "$cmd" in
 add)
-    if [ -z "$class" ] || [ -z "$lane" ] || [ -z "$what" ] || [ -z "$why" ] || [ -z "$undo" ]; then usage "$USAGE"; fi
-    case "$reversible" in yes | no | partly) ;; *) die "--reversible must be yes, no or partly" 2 ;; esac
-    # a marked lane (data rules, phase 6): no decision on its questions without the user; they park
-    case "$class" in answer | choice | human-node | no-post | startup-answer)
-        mf="$( (lane_file "${repo:-$(pwd)}" "$lane") 2>/dev/null)" || mf=""
-        if [ -n "$mf" ] && [ -f "$mf" ] && [ -n "$(yq -r '(.data.tags // []) | join(",")' "$mf" 2>/dev/null)" ]; then
-            die "PROTECTED LANE: lane $lane has a data mark; its questions and choices wait for the user (no AFK decision)" 6
-        fi ;;
-    esac
-    for t in "$what" "$why" "$source" "$undo"; do
+    if [ -z "$class" ] || [ -z "$lane" ] || [ -z "$what" ] || [ -z "$why" ]; then usage "$USAGE"; fi
+    for t in "$what" "$why" "$source" "$undo" "$safer"; do
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done
+    entry="$(repo_entry "$repo")" && root="${entry#*$'\t'}" || root="$repo"
+    tier=orchestrator
     case "$class" in
-        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post | \
-            withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate | lane-type) need=1 ;;
-        choice | replace-agent | rerun-gate | human-node) need=2 ;;
-        merge | lane-close | agent-dispose | auto-record | data-request)
-            want=merge
-            [ "$class" != lane-close ] && [ "$class" != auto-record ] || want=engine
-            [ "$class" != agent-dispose ] || want=dispose
-            [ "$class" != data-request ] || want=data-rules
-            [ "$by" = "$want" ] || die "TIER 3: $class always waits for the user; only $want.sh does it, after its own checks" 6
-            need=0 ;;
-        *) die "TIER 3: $class always waits for the user, in every mode" 6 ;;
-    esac
-    afk="$(afk_json "$session")"
-    if [ "$need" -ne 0 ]; then
-        [ "$(jq -r .state <<<"$afk")" = on ] || die "NOT DECIDED: AFK is off; ask the user" 6
-        [ "$tier" = "$need" ] || die "NOT DECIDED: $class is tier $need, not tier ${tier:-?}" 6
-        jq -e --argjson t "$need" '.tiers | index($t) != null' >/dev/null <<<"$afk" || die "NOT DECIDED: tier $need is not in the AFK scope; ask the user" 6
-        jq -e --arg l "$lane" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || die "NOT DECIDED: lane $lane is not in the AFK scope" 6
-        [ "$class" != start-queued ] || [ "$(jq -r .queued <<<"$afk")" = true ] || die "NOT DECIDED: queued ideas are not in the AFK scope" 6
-        [ "$class" != answer ] || [ -n "$source" ] || die "NOT DECIDED: an answer must follow from the user's recorded words or a standing answer: quote them with --source" 6
-        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent (any kind that preferred-agents allows), as a file (--second-opinion)" 6
-    else
-        tier="$class"
-    fi
-    case "$class" in
-        no-post | human-node)
-            lfile="$(lane_file "$repo" "$lane")"
-            [ -f "$lfile" ] || die "NO LANE: $lane" 6
-            case "$(automerge_state "$session" "$repo" "$lane")" in on*) ;; *) die "NOT DECIDED: auto-merge is off for lane $lane; the human node waits for the user" 6 ;; esac
-            [ "$reversible" = yes ] || die "NOT DECIDED: a human node is decided only when the decision can be undone or does no harm; it waits for the user" 6
-            lj="$(read_json "$lfile")" || die "could not read $lfile"
+    needs-person | ready-to-merge)
+        if [ "$class" = needs-person ]; then
+            person_ok "$person" || { person_refusal >&2; exit 6; }
+        else [ "$by" = engine ] || die "NOT RECORDED: $class is written only by engine.sh" 6; fi
+        tier="$class" reversible="${reversible:-no}" undo="${undo:-none}"
+        # the same line again (not shown yet, or of this AFK period): one line, one id
+        since="$(afk_json "$session" | jq -r '.since // ""')"
+        had="$(session_json "$session" | jq -r --arg c "$class" --arg p "$person" --arg l "$lane" --arg r "$root" --arg w "$what" --arg s "$since" '[(.decisions // [])[]
+            | select(.class == $c and (.person // "") == $p and .lane == $l and .repo == $r and .what == $w and (.seen != true or ($s != "" and .at >= $s))) | .id][-1] // empty')"
+        [ -z "$had" ] || { printf 'DIGEST %s\n' "$had"; exit 0; } ;;
+    merge | lane-close | agent-dispose | auto-record | data-request)
+        want=merge
+        [ "$class" != lane-close ] && [ "$class" != auto-record ] || want=engine
+        [ "$class" != agent-dispose ] || want=dispose
+        [ "$class" != data-request ] || want=data-rules
+        [ "$by" = "$want" ] || die "NOT DECIDED: only $want.sh does $class, after its own checks" 6
+        [ -n "$undo" ] || usage "$USAGE"
+        tier="$class" ;;
+    *)
+        [ -n "$undo" ] || usage "$USAGE"
+        case "$reversible" in yes | no | partly) ;; *) die "--reversible must be yes, no or partly" 2 ;; esac
+        needs_person() { die "NEEDS A PERSON ($1): $2; it is never decided, with AFK on or off: --person $1 (references/needs-person.md)" 6; }
+        r="$(person_class "$class")"
+        [ -z "$r" ] || needs_person "$r" "$class"
+        # one idea is one lane: only the user splits it; what is decided here is "one lane, not split"
+        if [ "$class" = split ]; then
+            case "$what" in "one lane"*) ;; *)
+                case "$source" in "the user: "?*) ;; *) needs_person limit "only the user splits a lane (--source \"the user: <their words>\"); without their yes record \"one lane, not split\" and go on in one lane" ;; esac ;;
+            esac
+        fi
+        lfile="$(lane_file "$repo" "$lane" 2>/dev/null)" lj='{}'
+        [ -z "$lfile" ] || [ ! -f "$lfile" ] || lj="$(read_json "$lfile")" || die "could not read $lfile"
+        # what holds a human node (src/person.sh node_person) holds it for every class, not for the class word alone
+        also=()
+        if [ -n "$node" ] && jq -e --arg n "$node" '.graph[$n].human != null' >/dev/null 2>&1 <<<"$lj"; then
+            also=(human-node)
+            ! jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null 2>&1 <<<"$lj" || also+=(plan-approval)
+        fi
+        # a marked lane (data rules, phase 6): no decision on its questions without the user
+        case "$class${also[0]:+ human}" in answer | choice | human-node | no-post | startup-answer | plan-approval | *" human")
+            [ -z "$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")" ] || needs_person secret "lane $lane has a data mark" ;;
+        esac
+        # the user's own limit wins over every rule here
+        r="$(person_limit "$(session_json "$session")" "$root" "$lane" "$class" ${also[@]+"${also[@]}"})"
+        [ -z "$r" ] || needs_person limit "the user said \"$r\""
+        # a yes that posts for another person: only not to post is a decision
+        [ -z "${also[0]:-}" ] || [ "$class" = no-post ] ||
+            [ -z "$(jq -r --arg n "$node" "$STATE_JQ$HUMAN_JQ$PERSON_JQ"' node_person($n; [])' <<<"$lj")" ] ||
+            needs_person final "a yes at $node posts on a pull request; decide not to post (--class no-post)"
+        [ "$class" != startup-answer ] || [ -n "$source" ] || needs_person access "a startup dialog with no standing answer (--source)"
+        if [ "$reversible" = yes ]; then
+            case "$undo" in none | no | -) die "NOT DECIDED: --reversible yes needs the command that undoes it (--undo)" 6 ;; esac
+        elif [ "$reversible" = no ] && [ "$by" != engine ]; then
+            [ -s "$opinion" ] || die "NOT DECIDED: it cannot be undone, so it needs the opinion of a fresh read-only agent, as a file (--second-opinion FILE --opinion agrees|disagrees)" 6
+            case "$says" in
+                agrees) ;;
+                disagrees) [ -n "$safer" ] || die "NOT DECIDED: the second opinion disagrees: take the option that can be undone, else the one that changes the least (--safer \"<option>\"), and go on" 6
+                    why="$why (the second opinion disagrees with: $what)" what="$safer" ;;
+                *) die "NOT DECIDED: say what the second opinion says: --opinion agrees or disagrees" 6 ;;
+            esac
+        fi
+        case "$class" in no-post | human-node)
+            [ "$lj" != '{}' ] || die "NO LANE: $lane" 6
             [ -z "$node" ] || jq -e --arg n "$node" "$HUMAN_JQ"' .graph[$n].human != null or ($c == "no-post" and post_step(.graph; $n))' --arg c "$class" >/dev/null <<<"$lj" || die "NOT DECIDED: $node is no human node (nor, for no-post, a post step) of lane $lane" 6
             posts=0
-            ! jq -e --arg n "$node" "$HUMAN_JQ"' posting(.graph; $n)' >/dev/null <<<"$lj" || posts=1
-            ! jq -e --arg n "$node" "$HUMAN_JQ"' post_step(.graph; $n)' >/dev/null <<<"$lj" || posts=1
-            [ "$class" != human-node ] || [ "$posts" -eq 0 ] || die "TIER 3: a yes at $node posts; under AFK its only answer is not to post (--class no-post)" 6
+            ! jq -e --arg n "$node" "$HUMAN_JQ"' posting(.graph; $n) or post_step(.graph; $n)' >/dev/null <<<"$lj" || posts=1
+            [ "$class" != human-node ] || [ "$posts" -eq 0 ] || needs_person final "a yes at $node posts on a pull request; decide not to post (--class no-post)"
             [ "$class" != no-post ] || [ "$posts" -eq 1 ] || die "NOT DECIDED: no poster needs ${node:-a done check}; decide it with --class human-node" 6 ;;
+        esac
+        source="${source:-recommended option}" ;;
     esac
-    entry="$(repo_entry "$repo")" && repo="${entry#*$'\t'}"
+    [ "$class" = needs-person ] || person=""
     update '.decisions = (.decisions // []) | .decisions += [{id: (([.decisions[].id, .decisions_archive_top // 0] | max) + 1), at: $now, tier: $tier, class: $c,
-            lane: $l, repo: $r, node: $n, what: $w, why: $y, source: $src, second_opinion: $op, reversible: $rv, undo: $u, seen: false}]' \
-        --arg tier "$tier" --arg c "$class" --arg l "$lane" --arg r "$repo" --arg n "$node" --arg w "$what" --arg y "$why" \
+            lane: $l, repo: $r, node: $n, what: $w, why: $y, source: $src, second_opinion: $op, reversible: $rv, undo: $u, seen: false}
+            + (if $p != "" then {person: $p} else {} end)]' \
+        --arg tier "$tier" --arg c "$class" --arg l "$lane" --arg r "$root" --arg n "$node" --arg w "$what" --arg y "$why" --arg p "$person" \
         --arg src "$source" --arg op "$opinion" --arg rv "$reversible" --arg u "$undo"
-    printf 'DECIDED %s %s\n' "$(jq -r '.decisions[-1].id' <<<"$OUT")" "$class" ;;
+    id="$(jq -r '.decisions[-1].id' <<<"$OUT")"
+    case "$class" in needs-person | ready-to-merge) printf 'DIGEST %s\n' "$id" ;; *) printf 'DECIDED %s %s\n' "$id" "$class" ;; esac ;;
+over)
+    [ "$by" = engine ] && [ -n "$lane" ] || die "NOT REMOVED: over is run only by engine.sh" 6
+    entry="$(repo_entry "$repo")" && root="${entry#*$'\t'}" || root="$repo"
+    update '.decisions = [(.decisions // [])[] | select((.class == "ready-to-merge" and .lane == $l and .repo == $r and .seen != true) | not)]' --arg l "$lane" --arg r "$root"
+    echo OVER ;;
 list)
     # the archived ones first (all seen, older), then the session file's
     session_json "$session" | jq -r --argjson u "$unseen" --argjson j "$as_json" --slurpfile a <(cat "$archive" 2>/dev/null) \
-        '[($a + (.decisions // []))[] | select($u == 0 or .seen != true)] | if $j == 1 then tojson else .[] | "#\(.id) \(.at) tier \(.tier) \(.class) \(.lane)\(if .node != "" then "/" + .node else "" end): \(.what)" end' ;;
+        '[($a + (.decisions // []))[] | select($u == 0 or .seen != true)] | if $j == 1 then tojson else .[] | "#\(.id) \(.at) \(.class) \(.lane)\(if .node != "" then "/" + .node else "" end): \(.what)" end' ;;
 digest)
     session_json "$session" | jq -r '
-        def cell: gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|");
-        [(.decisions // [])[] | select(.seen != true)]
-        | if length == 0 then "Nothing was decided while you were away." else
-            "Decided while you were away:", "",
-            "| # | Lane/node | Decision | Why, source | Tier | Undo |", "|---|---|---|---|---|---|",
-            (.[] | "| \(.id) | \(.lane)\(if .node != "" then "/" + .node else "" end) | \(.what | cell) | \(.why | cell)"
-                + (if .source != "" then "; " + (.source | cell) else "" end)
-                + (if .second_opinion != "" then "; second opinion: " + (.second_opinion | cell) else "" end)
-                + " | \(.tier) | " + (if .reversible == "yes" then "yes" elif .reversible == "partly" then "partly" else "**no**" end) + ": \(.undo | cell) |")
-          end'
-    # what waited: every open question of the open lanes
-    waiting="$(bash "$HERE/status.sh" --json --wait 2>/dev/null | jq -r '.[] | select(.section != "closed" and .question != "") | "- \(.lane): \(.question | gsub("[\r\n]+"; " "))"')"
-    [ -z "$waiting" ] || printf '\nWaiting for you:\n%s\n' "$waiting" ;;
+        def cell: gsub("[\r\n]+"; " ");
+        def at: .lane + (if .node != "" then "/" + .node else "" end);
+        def person: .class | IN("needs-person", "ready-to-merge");
+        [(.decisions // [])[] | select(.seen != true)] as $d
+        | [$d[] | select(person | not)] as $done | [$d[] | select(person)] as $you
+        | if ($d | length) == 0 then "Nothing was decided, and nothing needs you." else
+            (if ($done | length) > 0 then "Decided", ($done | sort_by(if .reversible == "no" then 0 elif .reversible == "partly" then 1 else 2 end)[]
+                | "- #\(.id) \(at): \(.what | cell). Why: \(.why | cell) (\(.source | cell)). Undo: \(if .reversible == "no" then "**not possible**" else (.undo | cell) end)") else empty end),
+            (if ($you | length) > 0 then "Needs you", ($you[] | if .class == "ready-to-merge" then "- #\(.id) ready to merge: \(.lane): \(.what | cell)"
+                else "- #\(.id) (\(.person)) \(at): \(.what | cell)" end) else empty end) end' ;;
 seen)
     update '.decisions = [(.decisions // [])[] | .seen = true]'
     echo SEEN ;;

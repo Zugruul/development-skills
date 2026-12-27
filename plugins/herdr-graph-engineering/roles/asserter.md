@@ -25,13 +25,14 @@ Run `pwd`. Read the implementer's output file in your inputs: it names the focus
 Write as Markdown to `{output_path}`: the base commit you checked, the command, its exit code and the relevant output lines, then the verdict. A fail names what still breaks.
 
 ## Ask
-When you cannot run the check (no test named, no repro, a missing tool), stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+No way to run the check (no test named, no repro, a missing tool) is an ask too: `NEED DECISION:`.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|fail|question> {output_path}`
-`pass` = the check passed on the base. `fail` = it failed there: the orchestrator asks the user what now. `question` = you are waiting for an answer.
+`pass` = the check passed on the base. `fail` = it failed there: the orchestrator decides what now. `question` = you are waiting for an answer.
 Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "{output_path}", "final": true}`.
 Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.

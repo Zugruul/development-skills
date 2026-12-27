@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # section-afk.sh -- sourced by run-tests.sh; do not run standalone.
-# AFK and auto-merge: off until a command sets them, decisions by tier with their evidence, the
-# "decided while you were away" list, a merge only when auto-merge is on for the lane and its gate
-# and reviews passed on the pull request's head, and the nine checks of an AFK worktree removal.
+# AFK and auto-merge: off until a command sets them, the record of the decisions and its archive, a merge only when
+# auto-merge is on for the lane and its gate and reviews passed on the pull request's head.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 A_TMP="$(mktemp -d)"
@@ -20,93 +19,48 @@ a session set --key pane --value w1:p1 >/dev/null
 
 echo "== afk: off until a command turns it on =="
 check "a new session is off" "AFK off" "$(a session afk status)"
-out="$(a decide add --tier 1 --class retry --lane x --what "retry" --why "gate failed" --reversible no --undo none 2>&1)"; rc=$?
-check_rc "nothing is decided while off" 6 "$rc"
-check "and says so" "AFK is off" "$out"
 out="$(a session afk on)"
-check "on: tiers 1 and 2 by default" "AFK on, tiers 1,2" "$out"
-check "for all lanes, queued ideas included" "lanes all, queued ideas yes" "$out"
-check "without worktree removal" "worktree removal no" "$out"
+check "on, until you return" "AFK on, until you return" "$out"
 check "it says its own permission prompts still stop it" "permission prompt" "$out"
 check "the state is kept in the session" "on" "$(asj .afk.state)"
 check "resume.sh prints it" "AFK on" "$(a resume)"
 a session afk off >/dev/null
 check "off again" "AFK off" "$(a session afk status)"
-out="$(a session afk on --tiers 1 --cleanup --lanes alpha,beta --no-queued)"
-check "a narrower scope" "AFK on, tiers 1, lanes alpha,beta, queued ideas no, worktree removal yes" "$out"
-a session afk off >/dev/null
-out="$(a session afk on --tiers 3 2>&1)"; rc=$?
-check_rc "there is no tier 3 scope" 2 "$rc"
 a session afk on --until 2000-01-01T00:00:00Z >/dev/null
 check "a passed time limit means off" "AFK off" "$(a session afk status)"
 a session afk off >/dev/null
 
-echo "== afk: tiers =="
+dec() { a decide add --lane x --class retry --what "w" --why "because" --reversible yes --undo "lane.sh retry" "$@" 2>&1; }
+check "a decision is recorded with AFK off" "DECIDED 1 retry" "$(dec)"
 a session afk on >/dev/null
-dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
-check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
-check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
-# simple, non-destructive situations the orchestrator resolves itself under AFK
-for c in withdraw-stale advice startup-answer merge-main dismiss-duplicate; do
-    check "tier 1 resolves it alone: $c" "DECIDED" "$(dec --tier 1 --class "$c")"
-done
-out="$(dec --tier 2 --class merge-main)"; rc=$?
-check_rc "a tier 1 situation is tier 1 only" 6 "$rc"
-for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
-    out="$(dec --tier 1 --class "$c")"; rc=$?
-    check_rc "tier 3 is refused: $c" 6 "$rc"
-done
-check "the refusal says it waits for the user" "TIER 3" "$out"
-out="$(dec --tier 1 --class answer)"; rc=$?
-check_rc "an answer needs the user's words it follows from" 6 "$rc"
-check "with a source it is recorded" "DECIDED" "$(dec --tier 1 --class answer --source 'the idea says "use UTC"')"
-out="$(dec --tier 2 --class choice)"; rc=$?
-check_rc "tier 2 needs a second opinion file" 6 "$rc"
-echo "agree: option b" >"$A_TMP/opinion.md"
-check "with one it is recorded" "DECIDED" "$(dec --tier 2 --class choice --second-opinion "$A_TMP/opinion.md")"
-out="$(dec --tier 1 --class choice)"; rc=$?
-check_rc "a tier 2 class is never tier 1" 6 "$rc"
-out="$(a decide add --tier 1 --class retry --lane x --what "set token=abcdef123" --why y --reversible no --undo none 2>&1)"; rc=$?
+check "and with AFK on" "DECIDED 2 retry" "$(dec)"
+out="$(dec --what "set token=abcdef123")"; rc=$?
 check_rc "a secret is never stored" 2 "$rc"
-a session afk off >/dev/null; a session afk on --tiers 1 --lanes x --no-queued >/dev/null
-out="$(dec --tier 2 --class choice --second-opinion "$A_TMP/opinion.md")"; rc=$?
-check_rc "tier 2 outside the scope is refused" 6 "$rc"
-out="$(a decide add --tier 1 --class retry --lane other --what w --why y --reversible no --undo none 2>&1)"; rc=$?
-check_rc "a lane outside the scope is refused" 6 "$rc"
-out="$(dec --tier 1 --class start-queued)"; rc=$?
-check_rc "queued ideas outside the scope are refused" 6 "$rc"
-
-echo "== afk: decided while you were away =="
-out="$(a decide digest)"
-check "the digest is a table" "| # | Lane/node | Decision | Why, source | Tier | Undo |" "$out"
-check "with what was decided" "because" "$out"
-check "and says when something cannot be undone" "**no**" "$out"
 a decide seen >/dev/null
-check "seen decisions leave the list" "Nothing was decided" "$(a decide digest)"
 
 echo "== afk: older seen decisions move to the archive; ids stay unique =="
 A_SF="$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml"
 A_AR="$XDG_STATE_HOME/herdr-graph/sessions/graph.decisions-archive.jsonl"
 A_ALL="$(a decide list --json | jq -c 'map(.id)')"
 export HERDR_GRAPH_DECISIONS_KEEP=3
-for w in r1 r2 r3; do dec --tier 1 --class retry --what "$w" >/dev/null; done
+for w in r1 r2 r3; do dec --what "$w" >/dev/null; done
 a decide seen >/dev/null
-out="$(dec --tier 1 --class retry --what "u1")"
-dec --tier 1 --class retry --what "u2" >/dev/null
-dec --tier 1 --class retry --what "u3" >/dev/null
-dec --tier 1 --class retry --what "u4" >/dev/null
+out="$(dec --what "u1")"
+dec --what "u2" >/dev/null
+dec --what "u3" >/dev/null
+dec --what "u4" >/dev/null
 check "the new id is printed" "DECIDED $(jq '(max // 0) + 4' <<<"$A_ALL") retry" "$out"
 check "the newest 3 and every unseen one stay in the session file" "u1 u2 u3 u4" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
 check "the older seen ones are in the archive, one line each" "r1 r2 r3" "$(jq -rs '[.[-3:][].what] | join(" ")' "$A_AR")"
 check "the session file keeps the highest archived id" "$(jq -s 'map(.id) | max' "$A_AR")" "$(yq -r '.decisions_archive_top' "$A_SF")"
 a decide seen >/dev/null
-dec --tier 1 --class retry --what "n1" >/dev/null
+dec --what "n1" >/dev/null
 check "the session file holds the newest 3 after the next write" "u3 u4 n1" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
 ids="$(a decide list --json | jq -c 'map(.id)')"
 check "list holds every decision, archived ones first" "$(jq -c '. + [range(((max // 0) + 1); ((max // 0) + 9))]' <<<"$A_ALL")" "$ids"
 check "ids are unique and increasing across the archive" "true" "$(jq '. == (unique | sort) and length == (unique | length)' <<<"$ids")"
 yq -i '.decisions_archive_top = 999' "$A_SF"
-check "a new id is above the highest archived one" "DECIDED 1000 retry" "$(dec --tier 1 --class retry --what "n2")"
+check "a new id is above the highest archived one" "DECIDED 1000 retry" "$(dec --what "n2")"
 check "the digest shows the unseen one" "n2" "$(a decide digest)"
 check_absent "and no archived one" "| r1 |" "$(a decide digest)"
 a decide seen >/dev/null
@@ -258,7 +212,7 @@ echo 'version = "0.2.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
 git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -am bump
 agh "$(apr m 1 OPEN)"
 check "a version-only commit after the gate does not block it" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
-a lane ask --repo "$A_REPO" --lane m --text "still open?" >/dev/null
+a lane ask --person access --repo "$A_REPO" --lane m --text "still open?" >/dev/null
 agh "$(apr m 1 OPEN)"
 check "an open question blocks it" "open question" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
 a lane answer --repo "$A_REPO" --lane m --text no >/dev/null
@@ -276,7 +230,7 @@ check_absent "never forced past protection" "--admin" "$log"
 check_absent "the branch is kept" "--delete-branch" "$log"
 check_absent "never approves" "pr review" "$log"
 check "the merge is reported" "MERGED m https://github.com/o/r/pull/1" "$out"
-check "and recorded like an AFK decision" "merge" "$(asj '[.decisions[] | .class] | last')"
+check "and recorded like any decision" "merge" "$(asj '[.decisions[] | .class] | last')"
 check "listed for the user" "pull/1" "$(a decide digest)"
 
 echo "== auto-merge: bump-at-merge.sh, then merge.sh run, in one go =="
@@ -343,45 +297,6 @@ check "no fetch, no merge" "could not fetch main from origin" "$(a merge run --l
 check_absent "remote base: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
 git -C "$A_REPO" remote remove origin
 check "run merges the redone bump" "MERGED u https://github.com/o/r/pull/5" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
-
-echo "== afk: the tier 1 commands of the settings skill name the question (review round 1) =="
-# the commands are read from the settings skill's tier 1 table and run as written
-A_ST="$PLUGIN/skills/settings/SKILL.md"
-arow() { sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$A_ST" | grep -F "$1"; }
-acmd() { arow "$1" | grep -o "\`lane.sh $2 [^\`]*\`" | head -1 | tr -d '\`'; }
-arun() { # documented command, question id: run it on lane st
-    local c="$1"
-    c="${c//<root>/\"$A_REPO\"}"; c="${c//<lane>/st}"; c="${c//<n>/$2}"; c="${c//<why>/its cause is gone}"
-    eval "a lane ${c#lane.sh }" 2>&1
-}
-A_WCMD="$(acmd 'a stale question or advice item' withdraw)"
-A_ACMD="$(acmd "the retry clock's advice" answer)"
-check "stale: the withdraw names one question" "--id <n>" "$A_WCMD"
-check "advice: the answer names one question" "--id <n>" "$A_ACMD"
-A_AJQ='select(.kind == "advice" and .answer == null)'
-check "advice: its id is read fresh from the lane" "$A_AJQ" "$(arow "the retry clock's advice")"
-a lane new --repo "$A_REPO" --lane st --pattern solo --idea x --gate true --branch feat/st >/dev/null
-a lane ask --repo "$A_REPO" --lane st --node impl --kind agent --text "Which port?" >/dev/null
-a lane ask --repo "$A_REPO" --lane st --kind advice --text "retried 3 times in 90 min: x" >/dev/null
-out="$(a lane answer --repo "$A_REPO" --lane st --by afk --text "keep going" 2>&1)"; rc=$?
-check_rc "without --id, two open questions refuse an answer" 2 "$rc"
-A_AID="$(a lane show --repo "$A_REPO" --lane st --json | jq -r "[.questions[] | $A_AJQ | .id][0]")"
-out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
-check_rc "advice: the documented answer runs" 0 "$rc"
-check "advice: only the advice question is answered" "keep going afk" "$(al st "(.questions[] | select(.id == $A_AID)) | .answer + \" \" + .answered_by")"
-check "advice: the agent's question stays open" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
-out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
-check_rc "stale advice: the answer is refused" 6 "$rc"
-check "stale advice: no other question is answered" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
-out="$(a lane withdraw --repo "$A_REPO" --lane st --reason "stale: x" 2>&1)"; rc=$?
-check_rc "a withdraw without --id or --kind is refused" 2 "$rc"
-A_QID="$(al st '.questions[] | select(.kind == "agent") | .id')"
-out="$(arun "$A_WCMD" "$A_QID")"; rc=$?
-check_rc "stale: the documented withdraw runs" 0 "$rc"
-check "stale: the question is withdrawn with its reason" "true stale: its cause is gone" "$(al st "(.questions[] | select(.id == $A_QID)) | (.withdrawn | tostring) + \" \" + .withdrawn_reason")"
-
-echo "== afk: AFK never closes a lane by itself =="
-check "engine.sh close takes only auto-close or the user's yes" "auto-close on" "$(grep -o 'auto-close on' "$PLUGIN/scripts/engine.sh" | head -1)"
 
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME

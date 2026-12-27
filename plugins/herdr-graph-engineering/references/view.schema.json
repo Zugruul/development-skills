@@ -129,7 +129,7 @@
         "entered_today": {"type": "array", "items": {"$ref": "#/$defs/entered"}},
         "questions": {"description": "The open questions (no answer yet).", "type": "array", "items": {"$ref": "#/$defs/question"}},
         "asks": {"description": "The live asks of agents, beside the recorded questions.", "type": "array", "items": {"$ref": "#/$defs/ask"}},
-        "blocks": {"description": "The agents that wait for the user in their own pane: a refused action, an open permission prompt, another open dialog. Not in older views.", "type": "array", "items": {"$ref": "#/$defs/block"}},
+        "blocks": {"description": "The agents that stopped in their own pane: an open permission prompt or another open dialog (they wait for the user), or a refused action (the engine tells the agent to leave it out). Not in older views.", "type": "array", "items": {"$ref": "#/$defs/block"}},
         "ui_asks": {"description": "The ui-design hub decisions an agent of the lane waits on (src/uiasks.sh); absent when none. The lane is under NEEDS YOU while one is open.", "type": "array", "items": {"$ref": "#/$defs/uiAsk"}},
         "open_criteria": {"$ref": "#/$defs/texts"},
         "closed": {"description": "The close time; empty while the lane is open.", "$ref": "#/$defs/text"},
@@ -377,7 +377,8 @@
         "asked_at": {"description": "When it was put to the user.", "$ref": "#/$defs/time"},
         "title": {"description": "A few words for a title line.", "type": "string"},
         "text": {"description": "The whole question: its first line is the question, the lines after it its detail.", "type": "string"},
-        "afk": {"description": "AFK decides it: it waits for nobody.", "type": "boolean"},
+        "person": {"description": "Why only the user can settle it (src/person.sh): access, money, secret, final or limit. Empty: the orchestrator decides it, with AFK on and off. Not in older views.", "type": "string", "enum": ["", "access", "money", "secret", "final", "limit"]},
+        "afk": {"description": "The orchestrator decides it (person is empty): it waits for nobody.", "type": "boolean"},
         "waits": {"description": "It waits for the user (the engine's one rule).", "type": "boolean"},
         "purpose": {"description": "plan-approval for the plan approval question; missing on any other.", "type": "string"},
         "approval_ok": {"type": "boolean"},
@@ -1011,10 +1012,11 @@
       "type": "object",
       "required": ["name", "session", "status", "pane", "tab"],
       "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"},
-        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"}}
+        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"},
+        "digest": {"description": "The digest lines of its session that name what needs the user (decide.sh, class needs-person) and that the user has not seen yet: the number on the AFK card. Not in older views: 0.", "type": "integer", "minimum": 0}}
     },
     "decision": {
-      "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",
+      "description": "One decide.sh record. tier: orchestrator for a decision of the orchestrator (1 or 2 in an older record); the other values are the engine's own records.",
       "type": "object",
       "required": ["id", "at", "tier", "class", "node", "what", "why", "source"],
       "properties": {

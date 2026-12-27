@@ -13,7 +13,7 @@ The table [Which screen](orchestrator-needs.md#which-screen) says when this pane
 | A password at a prompt (`sudo`) | All that you or an agent may do: run it in your own shell |
 | A program that asks for its own YES | A pane that you make by hand (`herdr pane split`, `herdr pane run`): refused. `add` is the only way |
 | A secret that the program of the step asks for itself: say so with `--plain` | A decision: ask it as a question |
-| A sign-in that continues in a terminal | A slash command of your client (`session.sh add --list needs --prompt`) |
+| A sign-in that continues in a terminal | A slash command of your client (`session.sh add --list needs --person access --prompt`) |
 | A change that cannot be undone and needs the user's own YES | **An action that a check or the user refused. This is never a way around a refusal** |
 
 `add` refuses a `--types` with a token, a secret or a key that must go into a file, and names the guided set-up.
@@ -75,7 +75,7 @@ bash "../../scripts/terminal.sh" add --title "Check the live accounts" --why "On
 | --- | --- |
 | `OPENED N below the chat` | The user is present. The pane opens, and its program takes the focus when it runs. With no room: `in a tab` |
 | `QUEUED N` | Another one is open first, or a guided set-up. This one opens by itself after it |
-| `HELD N` | AFK is on, or no pane could open. It waits under NEEDS YOU, and `[focus]` opens it. AFK never starts one |
+| `HELD N` | No pane could open: it waits under NEEDS YOU, and `[focus]` opens it. Or AFK is on: it is a digest line, and the NEEDS YOU item comes when AFK goes off. AFK never starts one |
 
 The focus moves only when the program has the terminal, never while a shell has the pane. So text that the user types for you cannot run in a shell. Text that comes after that moment starts nothing. The pane then says that text was typed there, and the user presses Enter once to go on.
 

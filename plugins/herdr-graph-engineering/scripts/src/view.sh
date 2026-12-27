@@ -35,16 +35,16 @@
 
 # One lane's entry of the view, from its lane file $l plus the repository's facts: its pull requests
 # (its own and the ones it mentions, each once), the drift.sh caches, its gates and hook claims, and
-# the record's merge check, branch head, AFK tiers and closed flag.
+# the record's merge check, branch head, user limits and closed flag.
 VIEW_LANE_JQ='map(.l as $l | .cf as $cf | .mc as $mc | .bh as $bh | .ht as $ht | $l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
     [($l.facts.mentioned // [])[] | select(.url != null)] as $men
     # a recorded PR of another repository is read as a mentioned one (engine.sh mentioned): its facts win
     | [$l.facts.pr // empty | select(.url != null) | (k) as $ok | select(any($men[]; k == $ok) | not)] as $own
     | ($men | reduce .[] as $p ([];
-        ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1), lane_file: (.f // "")})'
+        ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, limits: $ht, root: $r, closed_file: ($cf == 1), lane_file: (.f // "")})'
 
 # view_lane_facts FILE LANE-JSON: sets mc (merge.sh's last verdict, or null), bh (the branch head that
-# verdict is about), ht (the AFK tiers that decide the lane's human nodes) and cf (1 for closed/)
+# verdict is about), ht (the decision classes that the user reserved, src/person.sh) and cf (1 for closed/)
 # shellcheck disable=SC2034  # mc bh ht cf are read by the caller
 view_lane_facts() {
     local f="$1" lj="$2" n b
@@ -55,11 +55,10 @@ view_lane_facts() {
         b="$(jq -r '.branch // ""' <<<"$lj")"
         [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
     else mc=null; fi
-    # the AFK tiers that decide this lane's human nodes, [] when none do
+    # the classes that the user reserved for this lane; only a lane with an open question reads them
     ht="[]"
-    # a lane whose text names no "human" has no such question: no jq for it
-    [ "${f%/*}" != "$d" ] || case "$lj" in *'"human"'*) false ;; *) true ;; esac || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
-        ht="$(human_tiers "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")"
+    [ "${f%/*}" != "$d" ] || ! case "$lj" in *'"answer": null'* | *'"answer":null'*) true ;; *) false ;; esac ||
+        ht="$(person_limits "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")"
     cf=0; [ "${f%/*}" = "$d" ] || cf=1
 }
 
@@ -139,7 +138,7 @@ SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktre
 # VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
 # none of them keeps the cache. When view_build comes to use a jq program or a function of another file
 # for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
-VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals queue startwhen state uiasks view"
+VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals person queue startwhen state uiasks view"
 
 # view_cache_code: the checksum of the VIEW_CODE_FILES. It covers the rules by which engine.sh skips a
 # cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is not in it, so a rule a cached lane
@@ -559,12 +558,13 @@ view_build() {
                 [ -f "$f" ] || continue
                 read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" --arg now "$(now)" 'objects
                     | (.afk // {}) as $a | {names: (if (.orchestrator // "") != "" then {(.orchestrator): $s} else {} end),
-                      afk: {($s): ($a.state == "on" and (($a.until // "") == "" or $now < $a.until))}}' 2>/dev/null
-            done | jq -cs '{names: (map(.names) | add // {}), afk: (map(.afk) | add // {})}' 2>/dev/null)" || smap=""
-        [ -n "$smap" ] || smap='{"names":{},"afk":{}}'
+                      afk: {($s): ($a.state == "on" and (($a.until // "") == "" or $now < $a.until))},
+                      digest: {($s): ([(.decisions // [])[] | select(.class == "needs-person" and .seen != true)] | length)}}' 2>/dev/null
+            done | jq -cs '{names: (map(.names) | add // {}), afk: (map(.afk) | add // {}), digest: (map(.digest) | add // {})}' 2>/dev/null)" || smap=""
+        [ -n "$smap" ] || smap='{"names":{},"afk":{},"digest":{}}'
         orchs="$(printf '%s' "$a" | jq -c --argjson m "$smap" '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))
             | ($m.names[.name] // .name) as $s
-            | {name, session: $s, status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // ""), afk: ($m.afk[$s] // false)}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"
+            | {name, session: $s, status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // ""), afk: ($m.afk[$s] // false), digest: ($m.digest[$s] // 0)}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"
         [ -n "$orchs" ] || orchs="[]"
     fi
 
@@ -701,7 +701,7 @@ view_build() {
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
     view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s,"terms":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)" "$(open_terminals_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$PERSON_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -776,9 +776,9 @@ view_build() {
         | ($gx | add) as $ghx
         | map(. as $l
           | ($l.graph | keys_unsorted) as $order
-          # open human questions the orchestrator is deciding itself: they wait for nobody
-          | [($l.questions // [])[] | select(.answer == null and .kind == "human") | (.node // "") as $n
-              | select((afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $l.human_tiers))] as $afk
+          # open questions with no reason that needs a person: the orchestrator decides them, they wait for nobody
+          | [($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice", "cleanup", "merged-early") | not)) | . as $q
+              | select(($l | question_person($q; $l.limits)) == "")] as $afk
           | [$afk[].id] as $afkids
           | [$afk[].node // empty] as $afknodes
           # the run times of each node, from the history: the last "<node> running" line, and the end line after it
@@ -971,7 +971,7 @@ view_build() {
           | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
-               elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); waits for you"
+               elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); the engine tells it to leave that out"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
                elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"
                elif (.kind | startswith("step-")) then "\($n): step \(.ref) (\($ag))"
@@ -1035,26 +1035,29 @@ view_build() {
               | select(($l | lstatus) == "open" and $gt != null and ($gt.finished | not) and ($gt.stale // "") != "" and ($l.nodes[$n].status // "") == "running")
               | "\($n): the gate runs on \(($gt.head // "")[0:7]), an older head than the pull request head \($gt.stale[0:7]): run it again when it ends" ] as $stale_att
           | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att + $gates_att + $stale_att
-             + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
+             + [$afk[] | "\(if (.node // "") != "" then .node else "a question" end): the orchestrator decides it; nothing waits for you"]) as $att
           # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then
                  any($l.questions[]; waits_for_user($afkids))
              else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
+          # a live question of an agent that names a reason (NEED ACCESS: ...; src/person.sh); each other one is answered
+          # by the orchestrator, as is a refused action (the engine tells the agent to leave it out)
+          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and ((.drift.ask // "") | test("^[^A-Za-z]*NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b"))) as $user_ask
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
-          # question of an agent or a blocked node needs the user too
+          # question for the user, a permission prompt or a blocked node needs the user too
           # a file in closed/ is closed whatever its state; else closed > done > merged > needs >
           # paused > state, where needs is an open question for the user that AFK does not decide,
-          # a question its agent asks, or a blocked node
+          # such a question of its agent, or a blocked node
           | ($l.state // "working") as $st
           | (if $l.closed_file or $st == "closed" then "closed"
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
-             elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or ($asks | length) > 0) then "needs"
+             elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or $user_ask) then "needs"
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
              elif $st == "done" and ($l | merge_asked) then "needs"
              elif $st == "done" or $st == "merged" then $st
              # a start that does not end is no work (src/state.sh start_late)
-             elif $asked or ($asks | length) > 0 or ($blocks | length) > 0 or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
+             elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
           # the section without needs: where the lane goes once the user has answered (the panel
           # moves an addressed lane there before the next tick)
@@ -1082,8 +1085,8 @@ view_build() {
           | ([$today[] | select((.withdrawn == true or ((.answer | tostring) | startswith("(withdrawn"))) | not)]) as $ans
           | ([$ans[] | select(.answered_by == "user")]) as $au
           | ([$au[] | ((.asked_at // .at) | epoch) as $from | select($from != null) | {a: ._at, w: ([._at - $from, 0] | max)}] | sort_by(.a) | map(.w)) as $user_waits
-          | ({answered_user: ($au | length), answered_afk: ([$ans[] | select(.answered_by == "afk")] | length),
-              answered_unknown: ([$ans[] | select((.answered_by // "") | IN("user", "afk") | not)] | length), withdrawn: $wd,
+          | ({answered_user: ($au | length), answered_afk: ([$ans[] | select(.answered_by | IN("afk", "orchestrator"))] | length),
+              answered_unknown: ([$ans[] | select((.answered_by // "") | IN("user", "afk", "orchestrator") | not)] | length), withdrawn: $wd,
               wait_s_user: ($user_waits | .[-500:] | sort)}
              + (if ($user_waits | length) > 500 or ($user_waits | length) < ($au | length) then {wait_total: ($au | length)} else {} end)) as $astats
           # the end states the lane entered today, from its history: "state <from> -> <to>: ..." and "lane closed";
@@ -1160,7 +1163,7 @@ view_build() {
              ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
+                 title: short_title(.title; .text), text: (.text // ""), person: (. as $q | $l | question_person($q; $l.limits)), afk: IN(.id; $afkids[]),
                  # a stuck question of a merged or done lane waits for feedback or auto-done, not for the user
                  waits: (waits_for_user($afkids) and ((.kind == "stuck" and (($l.state // "") | IN("merged", "done"))) | not))}
                  # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;

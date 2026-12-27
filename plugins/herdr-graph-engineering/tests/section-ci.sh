@@ -185,13 +185,13 @@ check_absent "and the question is gone" "refused" "$(qopen n)"
 
 echo "== ci: an old question with a network cause, and a merge whose answer was lost =="
 qlane o
-qc lane ask --repo "$Q_REPO" --lane o --kind human --text "Which colour?" >/dev/null
-qc lane ask --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
+qc lane ask --person access --repo "$Q_REPO" --lane o --kind human --text "Which colour?" >/dev/null
+qc lane ask --person access --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
 check "another question still holds the merge" "the lane has an open question" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"
 check "the network one is gone, the other stays" "Which colour?" "$(qopen o)"
 check_absent "really gone" "refused" "$(qopen o)"
 qc lane answer --repo "$Q_REPO" --lane o --id 1 --text blue >/dev/null 2>&1
-qc lane ask --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
+qc lane ask --person access --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
 : >"$Q_TMP/gh.log"
 printf '%s\n' "$Q_DNS" >"$Q_TMP/merge-lost"
 check "the old question does not stop the merge, and the pull request is read after the error" "MERGED o https://github.com/o/r/pull/9" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-blockeditem.sh -- sourced by run-tests.sh; do not run standalone.
-# An agent whose turn ended after a refused action is a NEEDS YOU item (view.json blocks): no nudge, no
-# "prompt it to finish", one event for each refusal, gone at the next turn; a plain stop is as before.
+# An agent whose turn ended after a refused action is a block in view.json, never a NEEDS YOU item: the engine
+# tells it once to leave the action out. No nudge, no "prompt it to finish", one event for each refusal, gone at the next turn; a plain stop is as before.
 # shellcheck disable=SC2016  # single quotes: jq programs and literal instruction text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=plugins/herdr-graph-engineering/tests/_blockeditem.sh
@@ -16,26 +16,19 @@ check_eq "no item while the agent works on" "0" "$(bv r1 '(.blocks // []) | leng
 bhook stop "$B_STOP" >/dev/null
 bagent "$B_AG" idle
 : >"$B_TMP/calls.log"
-btick r1
+bview
 check_eq "one item: node, kind, action, count" "impl refused Run a command: git push origin HEAD 1 true" "$(bv r1 '.blocks[] | "\(.node) \(.kind) \(.action) \(.count) \(.judged)"')"
 check_eq "it names the agent and the time" "$B_AG true" "$(bv r1 '.blocks[0] | "\(.agent) \(.at | test("^[0-9-]+T"))"')"
-check_eq "the lane needs the user" "needs" "$(bv r1 .section)"
+check_eq "the lane stays in its section: the engine tells the agent to leave it out" "working" "$(bv r1 .section)"
 check_eq "the drift is refused, not stopped" "refused" "$(bv r1 '.nodes[] | select(.node == "impl") | .drift.kind')"
-check "the attention line says who waits" "an action was refused (Run a command: git push origin HEAD); waits for you" "$(bv r1 '.attention[]')"
-btick r1
-check_eq "no nudge in two ticks" "0" "$(bprompts)"
-check_absent "and no stopped line" "DO r1 stopped" "$B_OUT"
-check_eq "the item stays" "1" "$(bv r1 '.blocks | length')"
+check "the attention line says it" "an action was refused (Run a command: git push origin HEAD); the engine tells it to leave that out" "$(bv r1 '.attention[]')"
 check_absent "no note of a nudge" "nudged impl" "$(bl r1 '.notes // [] | .[].text')"
 
 echo "== blockeditem: every reader of the item =="
 B_OUT="$(bs drift --repo "$B_REPO" 2>&1)"
 check "drift.sh: its own line" "DRIFT r1/impl refused: " "$B_OUT"
 check_absent "drift.sh: never prompt it to finish" "prompt it to finish" "$(grep 'r1/impl' <<<"$B_OUT")"
-B_OUT="$(bs resume --repo "$B_REPO" 2>&1)"
-check "resume.sh: tell the user, do not prompt" "an action was refused: tell the user. Do not prompt the agent" "$B_OUT"
-check "lane.sh item: not stale" "OPEN: r1 waits for the user (refused: impl)" "$(bs lane item --repo "$B_REPO" --lane r1 2>&1)"
-check "next-needs-me finds its agent" "FOCUSED $B_AG" "$(bs panel-action next-needs-me 2>&1)"
+check "lane.sh item: nothing for the user" "STALE: r1 has no open question" "$(bs lane item --repo "$B_REPO" --lane r1 2>&1)"
 
 echo "== blockeditem: one event for each refusal, at once =="
 # shellcheck source=/dev/null
@@ -46,6 +39,21 @@ B_REF1="$(bconds | jq -r '.[] | select(.lane == "r1" and .node == "impl") | "\(.
 check "the event reason is refused" "refused " "$B_REF1"
 check_eq "one event" "1" "$(bconds | jq '[.[] | select(.lane == "r1" and .node == "impl")] | length')"
 check_eq "it does not wait the 30 s of a stopped" "1 0" "$(bpend refused) $(bpend stopped)"
+
+echo "== blockeditem: the engine tells the agent once to leave the action out =="
+btick r1
+# (a reader above can run a tick of its own, so the message may be there already)
+check "the lane notes the message" "refused impl run" "$(bl r1 '.notes[].text')"
+check_eq "one message" "1" "$(bprompts)"
+check "never in another way" "Do not try it again, also not in another way." "$(cat "$B_DIR"/reports/r1-impl-refused-*.txt)"
+bagent "$B_AG" idle
+btick r1
+check_eq "no second message for the same refusal" "1" "$(bprompts)"
+check "it stopped again: a fresh agent does the rest" "DO r1 decide impl: $B_AG stopped after a refused action" "$B_OUT"
+B_OUT="$(bs resume --repo "$B_REPO" 2>&1)"
+check "resume.sh: the engine tells it, never another way" "an action was refused: the engine tells it once to leave that out and do the rest; never try the action in another way" "$B_OUT"
+check_absent "and no stopped line" "DO r1 stopped" "$B_OUT"
+check "next-needs-me: it needs nobody" "NOTHING NEEDS YOU" "$(bs panel-action next-needs-me 2>&1)"
 
 echo "== blockeditem: a new turn ends the item, the hash stays =="
 : >"$B_TMP/calls.log"

@@ -165,9 +165,9 @@ printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"I could not con
 check "the stop hook keeps the ask as a question claim" "question NEED CALL: Call the vendor and confirm the rate. stop-hook" \
     "$(jq -r '"\(.kind) \(.ref) \(.source)"' "$T_DIR/claims/t/investigate.json" 2>/dev/null)"
 tstate "done"
-check "the lane needs the user" "needs" "$(tjson .section)"
+check "the lane goes on: the orchestrator answers the ask" "working" "$(tjson .section)"
 check "with the asked text" "investigate (claude-t) asks: NEED CALL: Call the vendor and confirm the rate." "$(tjson .question)"
-check "status.sh shows it under NEEDS YOU" "NEEDS YOU (1)" "$(ts status --text --repo "$T_REPO")"
+check "status.sh shows it under WORKING" "WORKING (1)" "$(ts status --text --repo "$T_REPO")"
 check "drift.sh says to record it" "question: claude-t asks: NEED CALL: Call the vendor" "$(ts drift --repo "$T_REPO")"
 printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"The rate is 3%."}' | HERDR_PANE_ID=w1:p2 ts hook prompt >/dev/null
 tstate working
@@ -180,10 +180,10 @@ tstate idle "⏺ I checked both.
 ⏺ Both work. Should I keep the old API or remove it?
 $T_BOX"
 ts drift --repo "$T_REPO" >/dev/null
-check "a screen ask shows NEEDS YOU" "needs" "$(tjson .section)"
+check "a screen ask that names no reason: the orchestrator answers it" "working" "$(tjson .section)"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(tjson .question)"
 check "view.json lists the live ask as its own reason (asks[])" "investigate|claude-t" "$(tjson '.asks[0] | "\(.node)|\(.agent)"')"
-ts lane ask --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
+ts lane ask --person access --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
 check "a recorded question beside it keeps the live ask in asks[]" "1" "$(tjson '.asks | length')"
 check "with its text" "Both work. Should I keep the old API or remove it?" "$(tjson '.asks[0].text')"
 # review round 4: a generation per ask (its text, the agent's run and its Herdr state seq), stable across reads
@@ -203,11 +203,11 @@ ts drift --repo "$T_REPO" >/dev/null
 check_eq "it stays gone after the next reads, and its node still runs" "working||running" "$(tjson '"\(.section)|\(.question)|\(.nodes[0].status)"')"
 jq -c '.agents.a.state_change_seq = 5' "$T_TMP/state.json" >"$T_TMP/state.new" && mv "$T_TMP/state.new" "$T_TMP/state.json"
 ts drift --repo "$T_REPO" >/dev/null
-check_eq "the agent's next ask shows again" "needs|1" "$(tjson '"\(.section)|\(.asks | length)"')"
+check_eq "the agent's next ask shows again" "working|1" "$(tjson '"\(.section)|\(.asks | length)"')"
 
 # a lane another orchestrator owns shows it too
 yq -i '.owner = "other-orch"' "$T_DIR/t.yaml"
-check "another orchestrator's lane shows NEEDS YOU too" "NEEDS YOU (1)" "$(ts status --text --repo "$T_REPO")"
+check "another orchestrator's lane shows it too" "WORKING (1)" "$(ts status --text --repo "$T_REPO")"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(ts status --text --repo "$T_REPO")"
 
 # a RESULT question line shows the NEED line above it, not only its report path
@@ -228,7 +228,7 @@ for r in "$PLUGIN"/roles/*.md; do
     check "role ${r##*/}: asks with a NEED line" 'starts `NEED <WHAT>:`' "$(awk '/^## Ask/{f=1; next} /^## /{f=0} f' "$r")"
 done
 check "the review brief asks with a NEED line" 'starts `NEED <WHAT>:`' "$(cat "$PLUGIN/references/review-brief.md")"
-check "the orchestrator records a relayed ask" 'session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrator records a relayed ask with its reason" 'session.sh add --list needs --person REASON' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 }
 
 rm -rf "$T_TMP"

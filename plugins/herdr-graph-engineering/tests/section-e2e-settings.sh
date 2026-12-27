@@ -30,13 +30,13 @@ check "by close-on-merge" "close-on-merge" "$(e2e_l s-com '.close_permission.by'
 e2e session setting close-on-merge clear >/dev/null
 e2e session autodone off >/dev/null
 
-echo "== e2e settings: AFK with auto-merge: a human node gets a second opinion, not a question =="
+echo "== e2e settings: AFK: a human node is a decision, not a question =="
 e2e session afk on >/dev/null 2>&1
 e2e_lane s-afk preview >/dev/null
 e2e_tick s-afk >/dev/null
 e2e_finish s-afk plan pass >/dev/null
 out="$(e2e_finish s-afk review pass)"
-check "AFK: the tick asks for a second opinion" "DO s-afk second-opinion approve; why: AFK and auto-merge are on" "$out"
+check "AFK: the tick says to decide it" "DO s-afk decide approve" "$out"
 check "AFK: nothing asks the user" "0" "$(e2e_l s-afk '[.questions[] | select(.answer == null)] | length')"
 e2e session afk off >/dev/null 2>&1
 

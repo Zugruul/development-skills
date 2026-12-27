@@ -74,8 +74,8 @@ HERDR_GRAPH_IN_TICK=1 g lane node --repo "$REPO" --lane task-x --node tests --st
 out="$(g lane retry --repo "$REPO" --lane task-x --node tests 2>&1)"; rc=$?
 check_rc "the retry limit stops the loop" 7 "$rc"
 check "the limit is reported" "RETRY LIMIT task-x: impl retried 3/3" "$out"
-check "the limit becomes a question for the user" "Retry limit reached" "$(lf '.question' task-x)"
-check "with a question open nothing runs" "NOTHING READY (open question" "$(g ready --repo "$REPO" --lane task-x)"
+check_eq "the limit makes no question" 0 "$(lf '(.questions // []) | length' task-x)"
+check "nothing runs until the orchestrator decides" "NOTHING READY (failed, not retried: tests" "$(g ready --repo "$REPO" --lane task-x)"
 g lane answer --repo "$REPO" --lane task-x --text "try once more" >/dev/null
 check "the answer clears the question" "" "$(lf '.question' task-x)"
 check "the answer is in the history" "answer: try once more" "$(lf '.history | join("\n")' task-x)"
@@ -279,7 +279,8 @@ check "the pull request is filled into the brief" "Review pull request https://g
 g lane node --repo "$REPO" --lane rev-1 --node review --status "done" --result pass --ref /tmp/d.md >/dev/null
 check "the human approval comes next, its question asked" "open question: Post the review of https://github.com/o/r/pull/7" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node approve --status "done" --result fail >/dev/null
-check "a no skips the posting" "SKIP post (when pass does not hold)" "$(g ready --repo "$REPO" --lane rev-1)"
+g engine tick --repo "$REPO" --lane rev-1 --wait --no-gh >/dev/null 2>&1
+check "a no skips the posting" "skipped" "$(lf '.nodes.post.status' rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node post --status skipped >/dev/null
 check "a skipped node counts as finished: the lane is done" "lane is done" "$(g ready --repo "$REPO" --lane rev-1)"
 check "a skipped node shows a dash" "post –" "$(g status --text --repo "$REPO" | grep 'rev-1')"
@@ -298,7 +299,7 @@ g lane node --repo "$REPO" --lane stack-1 --node review-2 --status "done" --resu
 check "the cross check runs when all reviewers are done" "READY cross agent pr-reviewer" "$(g ready --repo "$REPO" --lane stack-1)"
 
 echo "== graph: status =="
-g lane ask --repo "$REPO" --lane busy --node investigate --text "Staging or production?" >/dev/null
+g lane ask --person access --repo "$REPO" --lane busy --node investigate --text "Staging or production?" >/dev/null
 st '{}'
 out="$(g status --text --repo "$REPO")"
 check "a lane with a question needs the user" "NEEDS YOU" "$out"
