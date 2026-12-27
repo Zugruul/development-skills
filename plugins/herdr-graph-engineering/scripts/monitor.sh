@@ -927,7 +927,7 @@ do_finding() {
         finding_append "- $(now) ROUTED $id round $round to $to: $(mask_text "$note" | tr '\n' ' ')${q:+ ($([ "$to" = user ] && echo question || echo decision) $q)}"
         notify_finding "$round" close "routed $to"
         case "$to" in
-            user) if [ -n "$q" ]; then printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q"; else printf 'ROUTED %s to user: a digest line\n' "$id"; fi ;;
+            user) printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q" ;;
             act) printf 'ROUTED %s to act: decision %s (decide.sh)\n' "$id" "$q" ;;
             dismiss) printf 'ROUTED %s to dismiss: the monitor reads the note\n' "$id" ;;
         esac ;;

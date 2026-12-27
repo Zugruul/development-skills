@@ -47,7 +47,7 @@ for afk in off on; do
     else
         check_absent "AFK on: no event asks the user" "ask-" "$ev"
         check_absent "AFK on: no reminder of a question that waits" "awaiting-user" "$ev"
-        check "AFK on: resume.sh names what waits" "Do money on: The money step" "$(ne resume --session graph)"
+        check "AFK on: resume.sh names what waits" "The money step" "$(ne resume --session graph)"
     fi
     export HERDR_GRAPH_IN_TICK=1
 done

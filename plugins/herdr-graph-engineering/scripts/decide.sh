@@ -17,14 +17,17 @@
 #       request that the lane does not own is decided only with --class no-post. A split of a lane (class split)
 #       needs --source "the user: <their words>"; "one lane, not split" does not.
 #   decide.sh add --class needs-person --person access|money|secret|final|limit --lane L --what T --why T
-#       one digest line for what only the user can do (session.sh and lane.sh ask write it under AFK):
-#       DIGEST <id>; the same open line again prints its id and adds nothing
+#       only the engine (--by engine): one digest line for a note about something that only the user can change (a kept
+#       folder, a suggested split): DIGEST <id>; the same open line again prints its id and adds nothing. What the
+#       user must do is a NEEDS YOU item, with AFK on and off: lane.sh ask, session.sh add --list needs
 #       merge, lane-close, auto-record, agent-dispose and ready-to-merge are recorded only by merge.sh, engine.sh
 #       and dispose.sh (--by), which check their own conditions. data-request only by data-rules.sh and
 #       fetch.sh (--by data-rules): an audit line, ids only, never a decision without the user.
 #   decide.sh list [--unseen] [--json]     the decisions
 #   decide.sh over --by engine --lane L [--repo DIR]   (engine.sh) the unseen "ready to merge" line of a lane that is
 #       not ready any more, or merged, goes: the digest never says what no longer holds
+#   decide.sh over --by item --person P --lane L [--repo DIR] --what T   (session.sh, lane.sh ask) the unseen line of an
+#       older release for the item that was added now is marked shown
 #   decide.sh digest                       the unseen ones: "Decided" (hard to undo first), then "Needs you"
 #   decide.sh seen                         mark them shown
 #   --tier N of an older call is accepted and does nothing.
@@ -126,6 +129,7 @@ add)
     needs-person | ready-to-merge)
         if [ "$class" = needs-person ]; then
             person_ok "$person" || { person_refusal >&2; exit 6; }
+            [ "$by" = engine ] || die "NOT RECORDED: what only the user can do is an item under NEEDS YOU, with AFK on too: lane.sh ask --lane L --person $person (the lane waits for it), or session.sh add --list needs --person $person --lane L (the rest of the lane goes on)" 6
         else [ "$by" = engine ] || die "NOT RECORDED: $class is written only by engine.sh" 6; fi
         tier="$class" reversible="${reversible:-no}" undo="${undo:-none}"
         # the same line again (not shown yet, or of this AFK period): one line, one id
@@ -203,8 +207,13 @@ add)
     id="$(jq -r '.decisions[-1].id' <<<"$OUT")"
     case "$class" in needs-person | ready-to-merge) printf 'DIGEST %s\n' "$id" ;; *) printf 'DECIDED %s %s\n' "$id" "$class" ;; esac ;;
 over)
-    [ "$by" = engine ] && [ -n "$lane" ] || die "NOT REMOVED: over is run only by engine.sh" 6
+    [ "$by" = engine ] || [ "$by" = item ] && [ -n "$lane" ] || die "NOT REMOVED: over is run only by engine.sh, session.sh and lane.sh" 6
     entry="$(repo_entry "$repo")" && root="${entry#*$'\t'}" || root="$repo"
+    if [ "$by" = item ]; then
+        update '.decisions = [(.decisions // [])[] | if .class == "needs-person" and .seen != true and (.person // "") == $p and .lane == $l and .repo == $r and .what == $w then .seen = true else . end]' \
+            --arg p "$person" --arg l "$lane" --arg r "$root" --arg w "$what"
+        echo OVER; exit 0
+    fi
     update '.decisions = [(.decisions // [])[] | select((.class == "ready-to-merge" and .lane == $l and .repo == $r and .seen != true) | not)]' --arg l "$lane" --arg r "$root"
     echo OVER ;;
 list)
@@ -218,7 +227,7 @@ digest)
         def person: .class | IN("needs-person", "ready-to-merge");
         [(.decisions // [])[] | select(.seen != true)] as $d
         | [$d[] | select(person | not)] as $done | [$d[] | select(person)] as $you
-        | if ($d | length) == 0 then "Nothing was decided, and nothing needs you." else
+        | if ($d | length) == 0 then "Nothing was decided. What only you can do waits under NEEDS YOU." else
             (if ($done | length) > 0 then "Decided", ($done | sort_by(if .reversible == "no" then 0 elif .reversible == "partly" then 1 else 2 end)[]
                 | "- #\(.id) \(at): \(.what | cell). Why: \(.why | cell) (\(.source | cell)). Undo: \(if .reversible == "no" then "**not possible**" else (.undo | cell) end)") else empty end),
             (if ($you | length) > 0 then "Needs you", ($you[] | if .class == "ready-to-merge" then "- #\(.id) ready to merge: \(.lane): \(.what | cell)"

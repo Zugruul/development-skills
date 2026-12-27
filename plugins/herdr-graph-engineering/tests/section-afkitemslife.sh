@@ -9,20 +9,20 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 unset HERDR_GRAPH_AUTO_ASK # on, as the user has it
 ne session afk on >/dev/null
 export HERDR_GRAPH_IN_TICK=1
-nelane one look; nelane gone look
+nelane pair look; nelane gone look
 need() { ne session add --list needs --person access --title "$1" --text "$2" --lane "$3" --repo "$NE_REPO"; }
 
 echo "== afk items: the same item twice is one item =="
-a="$(need Same "The same step" one)"
-check_eq "a need keeps its number" "$a" "$(need Same "The same step" one)"
+a="$(need Same "The same step" pair)"
+check_eq "a need keeps its number" "$a" "$(need Same "The same step" pair)"
 check_eq "and is there once" 1 "$(ai_needs)"
-need Same "Another step" one >/dev/null
+need Same "Another step" pair >/dev/null
 check_eq "another text is another item" 2 "$(ai_needs)"
-check "a question has a number" "QUESTION 1" "$(ai_ask one --person final --text "Do the step" --option yes)"
-check "the same question keeps it" "QUESTION 1 (already raised)" "$(ai_ask one --person final --text "Do the step" --option yes)"
-check_eq "and is there once" 1 "$(neopen one)"
-ai_ask one --person final --text "Do another step" >/dev/null
-check_eq "another question is another item" 2 "$(neopen one)"
+check "a question has a number" "QUESTION 1" "$(ai_ask pair --person final --text "Do the step" --option yes)"
+check "the same question keeps it" "QUESTION 1 (already raised)" "$(ai_ask pair --person final --text "Do the step" --option yes)"
+check_eq "and is there once" 1 "$(neopen pair)"
+ai_ask pair --person final --text "Do another step" >/dev/null
+check_eq "another question is another item" 2 "$(neopen pair)"
 ne lane mark --repo "$NE_REPO" --lane gone --tags phi --from test >/dev/null
 ai_ask gone --person access --text "Open the record" >/dev/null; ai_ask gone --person access --text "Open the record" >/dev/null
 check_eq "a marked lane: the same question is there once" 1 "$(neopen gone)"
@@ -35,13 +35,13 @@ check_absent "AFK on: nothing asks" "ask-" "$(ai_events)"
 check "AFK off says where the items are" "NEEDS YOU" "$(ne session afk off)"
 ev="$(ai_events)"
 id="$(ai_need Same)"
-check_eq "the question is one event" 1 "$(grep -o 'one/- ask-user q1\b' <<<"$ev" | grep -c .)"
+check_eq "the question is one event" 1 "$(grep -o 'pair/- ask-user q1\b' <<<"$ev" | grep -c .)"
 check_eq "the need is one event" 1 "$(grep -o "ask-need n$id\b" <<<"$ev" | grep -c .)"
 check_absent "the digest names no second copy" "Same" "$(ne decide digest)"
-ne lane asked --repo "$NE_REPO" --lane one --id 1 >/dev/null
-check_absent "asked: not asked again" "one/- ask-user q1" "$(ai_events)"
+ne lane asked --repo "$NE_REPO" --lane pair --id 1 >/dev/null
+check_absent "asked: not asked again" "pair/- ask-user q1" "$(ai_events)"
 ne session afk on >/dev/null; ne session afk off >/dev/null
-check_absent "AFK on and off again: still not asked again" "one/- ask-user q1" "$(ai_events)"
+check_absent "AFK on and off again: still not asked again" "pair/- ask-user q1" "$(ai_events)"
 
 echo "== afk items: an item goes with its lane =="
 ne session afk on >/dev/null

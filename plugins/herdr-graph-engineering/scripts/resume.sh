@@ -402,7 +402,7 @@ render() {
         printf 'RESUME at %s: no session file%s; record one with session.sh set --key pane --value "$HERDR_PANE_ID"\n' "$(now)" "${HERDR_PANE_ID:+ for pane $HERDR_PANE_ID}"
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
-    echo 'DECIDE: a question is a decision you make now. Take the recommended option, record it (decide.sh add), go on. Ask only for access, money, secret, final or limit; with AFK on work around it (digest line). LANE TYPE: the router table decides; hotfix only on the user'"'"'s words. Never copy a type from a summary; write <type> there.'
+    echo 'DECIDE: a question is a decision you make now. Take the recommended option, record it (decide.sh add), go on. Ask only for access, money, secret, final or limit; with AFK on that is a NEEDS YOU item too, and you work around it. LANE TYPE: the router table decides; hotfix only on the user'"'"'s words. Never copy a type from a summary; write <type> there.'
     [ -n "${HERDR_GRAPH_RESUME_SNAPSHOT:-}" ] || chat_rules_text
     chat_rules_line "${name:-graph}"
     [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
@@ -475,12 +475,13 @@ render() {
         sed 's/^/  /' "$scratch/graph-dialogs"
     fi
     if [ "$(afk_json "$name" | jq -r .state)" = on ]; then
-        echo "FOR THE DIGEST (AFK is on: work around each one, references/needs-person.md)"
-        jq -r '[(.decisions // [])[] | select(.seen != true and .class == "needs-person")] | if length == 0 then "  (none)" else .[] | "  #\(.id) (\(.person)) \(.lane): \(.what)" end' <<<"$sess"
+        echo "WAITING FOR THE USER (AFK is on: ask nobody, work around each one, references/needs-person.md; session.sh del --list needs --id N once done)"
     else
         echo "WAITING FOR THE USER (in the panel's NEEDS YOU; session.sh del --list needs --id N once done)"
-        jq -r '(.needs // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.text)" + ([.prompts // [] | .[] | "\n    prompt: \(.)"] | join("")) end' <<<"$sess"
     fi
+    jq -r '(.needs // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.text)" + ([.prompts // [] | .[] | "\n    prompt: \(.)"] | join("")) end' <<<"$sess"
+    # the notes of the digest for the user: a kept folder, a suggested split, a line of an older release
+    jq -r '[(.decisions // [])[] | select(.seen != true and .class == "needs-person")] | if length == 0 then empty else "IN THE DIGEST FOR THE USER (decide.sh digest)", (.[] | "  #\(.id) (\(.person)) \(.lane): \(.what)") end' <<<"$sess"
     [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" list 2>/dev/null
     for s in renames:RENAMES notes:NOTES files:FILES; do
         echo "${s#*:}"

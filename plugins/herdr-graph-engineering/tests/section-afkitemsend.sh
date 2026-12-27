@@ -17,7 +17,7 @@ printf '%s\n' 'when: "x"' 'nodes:' '  accept: {run: user, open: "https://example
 
 export HERDR_GRAPH_IN_TICK=1 # the lanes first, then one tick for all of them
 ne session afk on >/dev/null
-nelane asks look; nenode asks first --status running
+nelane agent look; nenode agent first --status running
 ne session add --list standing --text "only I pick the list" --limit human-node --lane held >/dev/null
 nelane held look; nenode held first --status "done" --result pass
 ne lane new --repo "$NE_REPO" --lane post --pattern review --idea x --input pr=https://github.com/o/r/pull/7 --owner graph >/dev/null; nenode post review --status "done" --result pass --ref r.md
@@ -26,16 +26,17 @@ ne session add --list standing --text "I approve the plan myself" --limit plan-a
 ne lane new --repo "$NE_REPO" --lane plan --pattern preview --idea x --gate true --owner graph >/dev/null
 for n in plan review; do nenode plan "$n" --status "done" --result pass --ref "$NE_TMP/p-plan-r1.md"; done
 nelane step step
-ai_ask asks --node first --person access --text "Sign in to the shop" --option "I did it" --option "not now" >/dev/null
+ai_ask agent --node first --person access --text "Sign in to the shop" --option "I did it" --option "not now" >/dev/null
 unset HERDR_GRAPH_IN_TICK
 out="$(netick)"; out2="$(netick)"
 
 echo "== afk items, the whole way: an agent of a lane asks =="
-v="$(ai_view asks)"
+v="$(ai_view agent)"
 check_eq "the item has its number, its reason and its buttons, and the lane waits for the user" 'needs 1 access ["I did it","not now"] true' "$(jq -r '.section + " " + (.questions[0] | "\(.id) \(.person) \(.options | tojson) \(.waits)")' <<<"$v")"
-check "the user answers it" "I did it" "$(answer asks "I did it" >/dev/null; nel asks '.questions[0].answer')"
-v="$(ai_view asks)"
-check_eq "the item is gone, and the lane goes on" "working 0 running" "$(jq -r '"\(.section) \(.questions | length) \(.nodes[] | select(.node == "first") | .status)"' <<<"$v")"
+check "the user answers it" "I did it" "$(answer agent "I did it" >/dev/null; nel agent '.questions[0].answer')"
+v="$(ai_view agent)"
+check_eq "the item is gone, and the lane does not wait for the user" "working 0" "$(jq -r '"\(.section) \(.questions | length)"' <<<"$v")"
+check "the lane goes on" "READY first" "$(ne ready --repo "$NE_REPO" --lane agent)"
 check_absent "the digest has no second copy" "Sign in to the shop" "$(ne decide digest)"
 
 echo "== afk items, the whole way: what the engine asks =="
@@ -52,7 +53,7 @@ check_eq "the plan has its buttons" '["approve","decline","steer","fix"]' "$(ai_
 check_eq "the step has its buttons" '["done","not done"]' "$(ai_view step | jq -c '.questions[0].options')"
 check "the step names what to open" "https://example.org/accept" "$(nel step '.questions[0].text')"
 check_eq "no window opens under AFK" "" "$(cat "$AE_OPENED")"
-check_absent "no event asks the user" "ask" "$(ai_events)"
+ev="$(ai_events)"; check_absent "no event asks the user" "ask-" "$ev"; check_absent "no line of the engine asks" "do-ask" "$ev"
 check_absent "a lane that waits for the user is not stuck" "decide stuck" "$(yq -i '.state_since = "2019-01-01T00:00:00Z" | .history = ["2019-01-01T00:00:00Z created", "2020-01-01T00:00:00Z note: stuck: recovery (ping)"]' "$NE_REPO/.git/herdr-graph/held.yaml"; netick held)"
 
 echo "== afk items, the whole way: the user is back =="

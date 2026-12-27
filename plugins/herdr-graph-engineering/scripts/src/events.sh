@@ -280,6 +280,7 @@ answered_event() { # repo, lane, node
 # What the facts say needs the orchestrator or the user now, one object per condition.
 # $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
 # A plan approval question never put to the user is ask-plan, with or without auto-ask.
+# $afk: AFK is on. What only the user can do waits quietly under NEEDS YOU: no event asks, and no reminder comes.
 CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
@@ -298,6 +299,7 @@ CONDITIONS_JQ='
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
                   elif .asked_at == null and $ask and $l.paused == null and (.person // "") != "" then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)
+             | select(($afk and (.reason | IN("ask-plan", "ask-user", "awaiting-user"))) | not)
              # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
              | select(.waits != false) | del(.waits)
              | select($l.paused == null or .deliver)),
@@ -365,8 +367,9 @@ scan() { # session, full
     index_panes "$view"
     ot_step scan-panes
     # auto-ask (AFK off): each question that only the user can settle, and each session need, is an event
-    local ask=false needs
+    local ask=false afk=false needs
     ! autoask_active "$s" || ask=true
+    [ "$(afk_json "$s" | jq -r .state)" != on ] || afk=true
     # not the item of a prepared terminal: the user acts in its pane, and a dialog would only stop the chat. An item
     # of an older release names no reason (src/person.sh): the orchestrator decides it, in both modes; nothing is deleted
     needs="$(session_json "$s" | jq -c --argjson ask "$ask" '[(.needs // [])[] | select(.terminal == null) | (if (.person // "") == "" then "decide-need" else "ask-need" end) as $why
@@ -395,7 +398,7 @@ scan() { # session, full
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson stuck "$stuck" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson afk "$afk" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson stuck "$stuck" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -453,6 +456,12 @@ scan() { # session, full
                               # its cause still holds after its event closed: a new event, raised again
                               + (if $sent[$k] != null then {reraised: true, reraised_at: $now, reraise_why: "the cause still holds: \($v.reason)"} else {} end) end))))
         | .sent |= (. as $m | with_entries(select(.key | in($want) | not)))
+        # a question is asked once: the DO ask line of a tick before this scan is the same question. Its event goes, and
+        # one that was delivered already counts for the question
+        | [.open[] | select(.do == true and .reason == "do-ask" and .acked != true)] as $da
+        | def twin($v): [$da[] | select(.repo == $v.repo and .lane == $v.lane and .node == (if ($v.node // "") != "" then $v.node else "-" end))][0];
+          reduce (.open | to_entries[] | select(.value.reason | IN("ask-user", "ask-plan"))) as $q (.;
+              twin($q.value) as $d | if $d == null then . else .open[$q.key].delivered_at //= $d.delivered_at | del(.open[$d.key]) end)
         | if $full == 1 then .swept_at = $now else . end
         # a DO line or a record is acknowledged only by its own ack (notify.sh ack): a DO line of a
         # later round has the same key, and an older ack must not close it
