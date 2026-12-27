@@ -36,6 +36,28 @@ for x in access money secret final limit; do
 done
 check_eq "5 items" "$((n0 + 5))" "$(nneeds)"
 check_eq "5 questions, each with its reason" "access money secret final limit" "$(yq -o=json '.' "$N_REPO/.git/herdr-graph/work.yaml" | jq -r '[.questions[] | select(.answer == null) | .person] | join(" ")')"
+echo "== noqueue: only the user answers a question that has a reason =="
+nid=0
+for x in access money secret final limit; do
+    nid=$((nid + 1))
+    out="$(n lane answer --repo "$N_REPO" --lane work --id "$nid" --by orchestrator --text yes)"; rc=$?
+    check_rc "$x: the orchestrator's answer is refused" 6 "$rc"
+    check "$x: it says why" "NEEDS A PERSON ($x): only the user answers question $nid" "$out"
+done
+check_eq "the 5 questions are still open" 5 "$(nopen work)"
+n lane ask --repo "$N_REPO" --lane work --kind agent --person access --text "The code of the shop" >/dev/null
+n lane answer --repo "$N_REPO" --lane work --id 6 --by user --text "1234 is done" >/dev/null
+check "the user answers it" "user" "$(yq -r '.questions[5].answered_by' "$N_REPO/.git/herdr-graph/work.yaml")"
+# an older question names no reason: its node says it
+printf '%s\n' 'when: "x"' 'nodes:' '  look: {human: "Which list do we take?"}' 'done: [draft-pr]' >"$N_TMP/look.yaml"
+n session add --list standing --text "only I pick the list" --limit human-node --lane old >/dev/null
+for l in old free; do
+    n lane new --repo "$N_REPO" --lane "$l" --pattern-file "$N_TMP/look.yaml" --idea x --gate false >/dev/null
+    yq -i '.questions = [{"id": 1, "text": "Red?", "at": "2026-01-01T00:00:00Z", "asked_at": null, "answer": null, "kind": "human", "node": "look"}] | .question = "Red?"' "$N_REPO/.git/herdr-graph/$l.yaml"
+done
+check "an older question at a reserved node is held too" "NEEDS A PERSON (limit)" "$(n lane answer --repo "$N_REPO" --lane old --id 1 --by orchestrator --text red)"
+n lane answer --repo "$N_REPO" --lane free --id 1 --by orchestrator --text red >/dev/null
+check "a question with no reason is answered" "orchestrator" "$(yq -r '.questions[0].answered_by' "$N_REPO/.git/herdr-graph/free.yaml")"
 n session afk on >/dev/null
 d0="$(ndig)" q0="$(nopen work)"
 for x in access money secret final limit; do

@@ -72,6 +72,31 @@ for afk in off on; do
     check "AFK $afk: another lane is free" "DECIDED" "$(n decide add --repo "$N_REPO" --lane other --class deploy --what w --why y --reversible yes --undo "git revert HEAD")"
 done
 
+echo "== noqueue: a human node held for a person: no class name gets past it =="
+printf '%s\n' 'when: "x"' 'nodes:' '  first: {agent: implementer, access: write, brief: "{idea}"}' '  look: {human: "Which list do we take?", needs: [first]}' 'done: [draft-pr]' >"$N_TMP/look.yaml"
+n lane new --repo "$N_REPO" --lane po --pattern review --idea x --input pr=https://github.com/o/r/pull/7 >/dev/null
+for l in own ma free; do n lane new --repo "$N_REPO" --lane "$l" --pattern-file "$N_TMP/look.yaml" --idea x --gate false >/dev/null; done
+n session add --list standing --text "only I pick the list" --limit human-node --lane own >/dev/null
+n session add --list standing --text "I say what is posted" --limit all --lane pl >/dev/null
+n lane new --repo "$N_REPO" --lane pl --pattern review --idea x --input pr=https://github.com/o/r/pull/8 >/dev/null
+n lane mark --repo "$N_REPO" --lane ma --tags phi --from test >/dev/null
+nhold() { n decide add --repo "$N_REPO" --lane "$1" --node "$2" --class "$3" --what "post it" --why y --reversible yes --undo "git revert HEAD"; }
+for afk in off on; do
+    n session afk "$afk" >/dev/null
+    for c in human-node choice answer something-else; do
+        for x in po:approve:final own:look:limit ma:look:secret; do
+            IFS=: read -r l node why <<<"$x"
+            out="$(nhold "$l" "$node" "$c")"; rc=$?
+            check_rc "AFK $afk: $c at $l/$node is refused" 6 "$rc"
+            check "AFK $afk: $c at $l/$node is $why" "NEEDS A PERSON ($why)" "$out"
+        done
+        check "AFK $afk: $c at a free human node is recorded" "DECIDED" "$(nhold free look "$c")"
+    done
+    check "AFK $afk: not to post stays a decision" "DECIDED" "$(nhold po approve no-post)"
+    check "AFK $afk: but not against a limit of the user" "NEEDS A PERSON (limit)" "$(nhold pl approve no-post)"
+done
+unset -f nhold
+
 echo "== noqueue: the digest line =="
 n decide seen >/dev/null
 out="$(ndec --class needs-person --person nice)"; rc=$?
