@@ -1684,7 +1684,7 @@ retry)
     nstatus="$(yq -r ".nodes[\"$node\"].status // \"\"" "$file")" nresult="$(yq -r ".nodes[\"$node\"].result // \"\"" "$file")"
     # a failed node with no retry edge waits on the question the engine recorded
     if [ "$nstatus" = blocked ] && [ "$nresult" = fail ] && [ "$(yq -r ".graph[\"$node\"].retry // \"\"" "$file")" = "" ]; then
-        die "NO RETRY: node $node has no retry edge; its question is open: ask the user" 7
+        die "NO RETRY: node $node has no retry edge; its question is open: decide it (send it back to its agent with the log)" 7
     fi
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     # a review round goes to the lane's pull request before its fixes start (references/reviews.md)
@@ -1692,19 +1692,22 @@ retry)
     pstep="$(read_json "$file" | jq -r --arg k "$node" "$STATE_JQ"'. as $l | retry_held($k) as $r | select($r != null) | "\($l | post_step_of($r)) posts this round of \($r)"')"
     [ -z "$pstep" ] || die "POST FIRST: $pstep to the pull request before the retry; run it, verify it (post-check.sh), record it, then retry" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
-    [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
+    [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; decide it: send it back to its agent with the log" 7
     # the edge is taken only for the result its on names (fail or changes); without on, for both
     on="$(printf '%s' "$spec" | jq -r '.on // ""')" got=changes
     [ "$nstatus" != failed ] || got=fail
-    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); ask the user" 7
+    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); decide it: send it back to its agent with the log" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
     # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)
     if [ -n "$max" ] && [ "$done_retries" -ge "$max" ]; then
-        update "$QJQ"' addq("Retry limit reached: \($to) was retried \($max) times and \($n) still fails. What now?"; $n; "retry-limit"; ""; $now)' \
-            "$node failed, retry limit $max reached for $to" --arg n "$node" --arg to "$to" --argjson max "$max"
-        printf 'RETRY LIMIT %s: %s retried %s/%s times; ask the user\n' "$lane" "$to" "$done_retries" "$max"
-        exit 7
+        # one more try is a decision of the orchestrator (--text: the new approach), once
+        if [ -z "$text" ] || jq -e --arg n "$node" '.nodes[$n].last_try == true' >/dev/null 2>&1 <<<"$(read_json "$file")"; then
+            printf 'RETRY LIMIT %s: %s retried %s/%s times; decide (decide.sh add --class retry-limit): %s\n' "$lane" "$to" "$done_retries" "$max" \
+                "$([ -z "$text" ] && echo "one more try with a fresh agent and a new approach (--text APPROACH), then end the lane with what works" || echo "the last try is used; end the lane with what works")"
+            exit 7
+        fi
+        update '.nodes[$n].last_try = true' "$node: one more try after the limit: $text" --arg n "$node"
     fi
     # reset the target and everything downstream of it, keep the counters
     update "$STATE_JQ$GOAL_JQ"'
@@ -1917,13 +1920,16 @@ plan)
     ptext="Plan $pbase (revision $prev) waits for your decision: approve, decline, steer or fix."
     [ -z "$pnote" ] || ptext="$ptext"$'\n'"$pnote"
     ptext="$ptext"$'\n'"Open: file://$phtml"
+    # no reason of the list (a limit: the user reserved it): the orchestrator decides the plan, nobody is asked
+    if ! person_ok "$person"; then printf 'PLAN %s decide revision %s: %s; after its review, take it to the build and record it (decide.sh add --class plan-approval)\n' "$lane" "$prev" "$phtml"; exit 0; fi
     # the same plan again: nothing changes
     had="$(read_json "$file" | jq -r --arg r "$pref" --arg t "$ptext" '[(.questions // [])[] | select(.answer == null and .purpose == "plan-approval" and .ref == $r and .text == $t) | .id][0] // ""')"
     if [ -n "$had" ]; then printf 'PLAN %s question %s revision %s (already open)\n' "$lane" "$had" "$prev"; exit 0; fi
     plan_drop "replaced by revision $prev" >/dev/null
-    out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait ${node:+--node "$node"} \
+    out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait --person "$person" ${node:+--node "$node"} \
         --ref "$pref" --title "$ptitle" --text "$ptext" --option approve --option decline --option steer --option fix 2>&1)" ||
         die "the plan could not be recorded: $(tail -1 <<<"$out")" 1
+    case "$out" in DIGEST*) printf '%s\n' "$out"; exit 0 ;; esac
     # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
     # browser once per plan revision (.plans_opened keeps "<file>#r<N>")
     psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
@@ -2784,7 +2790,7 @@ pause)
             | .paused = ((if $by == "" then {} else {by: $by} end) + {text: (if $t == "" then "no reason given" else $t end), at: $now}
                 + (if $u == "" then {} elif ($u | test("^https?://")) then {until: {pr: $u}} else {until: {lane: $u}} end))' \
                "paused${text:+: $text}${huntil:+ (until $huntil merges)}" --arg t "$text" --arg u "$huntil" --arg by "$by"; echo "PAUSED $lane" ;;
-    resume) update 'del(.paused)' "resumed" ; echo "RESUMED $lane" ;;
+    resume) update 'del(.paused)' "resumed${text:+: $text}" ; echo "RESUMED $lane" ;;
     *) die "--value must be pause or resume" 2 ;;
     esac ;;
 transition)

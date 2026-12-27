@@ -52,3 +52,26 @@ person_gate() {
     printf '%s\n' "$out"
     exit 0
 }
+
+# HUMAN_JQ def node_person($n): the reason that holds the decision of node $n for a person, or "": the lane has a
+# data mark, a yes would post on another person's pull request, or ($lim, from person_limits) the user reserved it.
+# PERSON_JQ def question_person: the same for an open question; a question of an older release names no reason
+# shellcheck disable=SC2034
+PERSON_JQ='
+    def node_person($n; $lim): . as $l
+        | if ((.data.tags // []) | length) > 0 then "secret"
+          elif .graph[$n].human != null and posting(.graph; $n) then "final"
+          elif any($lim[]; . == "all" or . == "human-node" or (. == "plan-approval" and ($l | plan_approval_node($n)))) then "limit"
+          else "" end;
+    def question_person($q; $lim): if ($q.person // "") != "" then $q.person
+        elif ((.data.tags // []) | length) > 0 or $q.kind == "data-request" then "secret"
+        elif ($q.kind // "") | IN("merge", "proposal") then "limit"
+        elif $q.kind == "ingest-error" or (($q.source // "") | startswith("step:")) then "access"
+        elif ($q.node // "") != "" and .graph[$q.node].human != null then node_person($q.node; $lim)
+        else "" end;'
+
+# person_limits SESSION REPO LANE: the classes that the user reserved for this lane, a JSON array
+person_limits() {
+    session_json "$1" | jq -c --arg r "$2" --arg l "$3" '[(.standing // [])[] | select(((.lane // "") == "" or .lane == $l) and ((.repo // "") == "" or .repo == $r))
+        | (.limit // [])[]] | unique' 2>/dev/null || echo '[]'
+}

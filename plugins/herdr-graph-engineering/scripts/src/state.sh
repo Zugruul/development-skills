@@ -306,8 +306,9 @@ WHY_JQ='
         or (.state // "" | IN("FAILURE", "ERROR"));
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
     def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
-        | if $section == "closed" or $section == "done" then null
-          elif .state == "done" and merge_asked then {station: "merge", waits_for: "your merge: merge it, or keep it open"}
+        | if $section == "closed" then null
+          elif .state == "done" and own_pr_open then {station: "merge", waits_for: "your merge: merge it, or keep it open"}
+          elif $section == "done" then null
           elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: (if (entry_hold | length) > 0 then "after the merge: \([entry_hold[].text] | join("; "))" else "the engine releases its agents" end)}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n

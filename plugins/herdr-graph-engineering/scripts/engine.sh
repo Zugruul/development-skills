@@ -328,6 +328,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
 # shellcheck source=src/goals.sh
@@ -681,9 +683,9 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
 }
 
 # J.5 Old resources: the first tick that can read Herdr drops each unconfirmed entry a successful
-# read does not show, then asks ONE question listing every live old resource of every lane. Only the
-# user's answer owns, releases or leaves one alone; AFK does not answer it.
-old_resources() { # repo dir: the question, once
+# read does not show, then names every live old resource of every lane in ONE DO line: the orchestrator decides
+# to own, release or leave each alone. The engine touches none.
+old_resources() { # repo dir
     local r="$1" d="$2" al wl f n lj live lines="" ent kind
     { compgen -G "$d/*.yaml" || compgen -G "$d/closed/*.yaml"; } >/dev/null || return 0
     grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
@@ -712,15 +714,21 @@ old_resources() { # repo dir: the question, once
         done < <(jq -r '(.owned // [])[] | select(.status == "unconfirmed") | [.n, .kind] | @tsv' <<<"$lj")
     done
     [ -n "$lines" ] || return 0
-    # one question: none while one is open
+    # said at each tick until the decision (or an older question) is there
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        ! yq -e '(.questions // [])[] | select(.answer == null and .source == "old-resources")' "$f" >/dev/null 2>&1 || return 0
+        ! yq -e '(.questions // [])[] | select(.source == "old-resources")' "$f" >/dev/null 2>&1 || return 0
     done
     f="$(find "$d" -maxdepth 1 -name '*.yaml' | sort | head -1)"
     [ -n "$f" ] || return 0
-    lane_sh ask --repo "$r" --lane "$(path_base "$f" .yaml)" --kind human --source old-resources \
-        --text "Old lanes left live resources. For each: release, keep as the lane's, or leave alone?"$'\n'"$lines" >/dev/null
+    n="$(path_base "$f" .yaml)"
+    ! decided_about "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$n" old-resources || return 0
+    printf 'DO %s decide old-resources: old lanes left live resources (%s); recommended: leave them alone; record it (decide.sh add --class old-resources)\n' "$n" "$(paste -s -d ';' - <<<"${lines%$'\n'}" | sed 's/^- //; s/;- /; /g')"
+}
+
+# decided_about SESSION REPO LANE CLASS: 0 when the orchestrator recorded a decision of that class for the lane
+decided_about() {
+    session_json "$1" | jq -e --arg r "$2" --arg l "$3" --arg c "$4" 'any((.decisions // [])[]; .class == $c and .lane == $l and .repo == $r)' >/dev/null 2>&1
 }
 
 # E.2 On merged: the nodes not done become skipped by merge (a skip by the user keeps its words),
@@ -915,19 +923,16 @@ fresh_base() {
 }
 
 # start_never REPO LANE WHY COND LANE-JSON: the start condition can never hold: the row says why
-# (.queue.never), and the user gets one question per condition (lane.sh ask --kind start)
+# (.queue.never), and the orchestrator decides it
 start_never() {
     local r="$1" n="$2" why="$3" cond="$4" lj="$5"
     if [ "$(jq -r '.queue.never // ""' <<<"$lj")" != "$why" ]; then
         lane_sh set --repo "$r" --lane "$n" --key queue_never --value "$why" >/dev/null && MOVED=1
     fi
-    if ! jq -e --arg c "$cond" 'any((.questions // [])[]; .kind == "start" and .source == $c)' >/dev/null <<<"$lj"; then
-        lane_sh ask --repo "$r" --lane "$n" --kind start --source "$cond" --title "Start $n, or close it?" --option "Start it now" --option "Close it" \
-            --text "Lane $n waits for a start that never comes: $why. Start it now, or close it?" >/dev/null && MOVED=1
-    elif jq -e --arg c "$cond" 'all((.questions // [])[]; .kind != "start" or .source != $c or .answer != null)' >/dev/null <<<"$lj"; then
+    if jq -e --arg c "$cond" 'any((.questions // [])[]; .kind == "start" and .source == $c and .answer != null)' >/dev/null <<<"$lj"; then
         printf 'WAIT %s queued: never, %s; its question is answered\n' "$n" "$why"; return 0
     fi
-    printf 'DO %s start-never: %s; ask the user: start it (lane.sh set --lane %s --key after --value now), or close it (engine.sh close --lane %s --abandon)\n' "$n" "$why" "$n" "$n"
+    printf 'DO %s decide start-never: %s; start it when its work is still needed (lane.sh set --lane %s --key after --value now), else leave it queued with a note; record it (decide.sh add)\n' "$n" "$why" "$n"
 }
 
 # start_queued REPO FILE: a queued lane (lane.sh new --queued) whose start condition holds
@@ -1049,6 +1054,7 @@ act() { # repo file
         fi
         data_step "$r" "$f"
         nudge_stopped "$r" "$f"
+        refused_step "$r" "$f"
         monitor_final "$r" "$f" "$pattern"
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
@@ -1070,6 +1076,7 @@ act() { # repo file
             case "$(toggle_state automerge "$sess" "$r" "$n")" in
                 "on "*) stuck "$r" "$f" "$st" ;;
                 *) printf 'WAIT %s waits for the user to merge; next: the user merges, or turns auto-merge on\n' "$n"
+                   ready_line "$r" "$n" "$sess" "$(jq -r '.facts.pr.number // .pr // "?"' <<<"$lj")"
                    lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
             esac
         else stuck "$r" "$f" "$st"; fi ;;
@@ -1098,12 +1105,9 @@ act() { # repo file
             [ "$paused" != null ] || start_ready "$r" "$f"
             # an after-merge node whose agent is gone or stopped holds the lane: say so, with the action
             view_entry "$n" "{}"
-            # an action of it was refused: it holds the lane too, but only the user goes on with it, in its pane
-            out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and (.drift.kind // "") == "refused")] | first // empty | "\(.node) (\(.agent))"' <<<"$VE" 2>/dev/null)" || out=""
-            if [ -n "$out" ]; then
-                printf 'WAIT %s after the merge: %s waits for you: an action was refused; go to its pane and tell it what you decide\n' "$n" "$out"
-                return 0
-            fi
+            # an action of it was refused: it gets one message to leave that out (refused_step)
+            out="$(refused_step "$r" "$f")"
+            if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
             out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and ((.drift.kind // "") | IN("gone", "stopped", "agent-failed")))] | first // empty
                 | "\(.node) agent \(if .drift.kind == "gone" then "gone" else "stopped" end)\u001f\(.node)"' <<<"$VE" 2>/dev/null)" || out=""
             if [ -n "$out" ]; then
@@ -1189,8 +1193,8 @@ act() { # repo file
             fi
             return 0
         fi
-        # its own pull request is open: nothing is closed or released. One question, merge it or keep it
-        # (the lane shows under NEEDS YOU until the answer); the answer merges (lane.sh answer), never the engine
+        # its own pull request is open: nothing is closed or released. One digest line, "ready to merge": the user
+        # merges it or keeps it open (an answered or open merge question of an older release still counts)
         opn="$(jq -r "$STATE_JQ"' select(monitor_lane | not) | select(own_pr_open) | .facts.pr.number' <<<"$lj")"
         if [ -n "$opn" ]; then
             if jq -e '(.state_since // "") as $since | any((.questions // [])[]; .kind == "merge" and (.withdrawn // false) != true
@@ -1198,14 +1202,8 @@ act() { # repo file
                 printf 'WAIT %s the user keeps PR #%s open; next: the user merges or closes it\n' "$n" "$opn"
                 return 0
             fi
-            if ! jq -e "$STATE_JQ"' merge_asked' >/dev/null <<<"$lj"; then
-                for out in $(jq -r '(.questions // [])[] | select(.kind == "close" and .answer == null) | .id' <<<"$lj"); do
-                    lane_sh withdraw --repo "$r" --lane "$n" --id "$out" --reason "PR #$opn is open: the merge comes first" >/dev/null 2>&1 || true
-                done
-                lane_sh ask --repo "$r" --lane "$n" --kind merge --title "Merge PR #$opn?" --option "Merge it" --option "Keep it open" \
-                    --text "Lane $n is done, but its PR #$opn is open. Merge it, or keep it open?"$'\n'"- Merge it: the lane opens again, and every merge check runs first"$'\n'"- Keep it open: the lane, its agents and its worktree stay as they are" >/dev/null
-            fi
-            printf 'WAIT %s PR #%s is open and waits for your merge; next: the user answers, merge it or keep it\n' "$n" "$opn"
+            ready_line "$r" "$n" "$sess" "$opn"
+            printf 'WAIT %s PR #%s is ready to merge; next: the user merges it (merge.sh run --words, their own words), or keeps it open\n' "$n" "$opn"
             return 0
         fi
         # merged or closed on GitHub meanwhile: the merge question is over (unknown facts change nothing)
@@ -1265,22 +1263,34 @@ act() { # repo file
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
                 printf 'DID %s %s under %s\n' "$n" "$out" "$why"; MOVED=1
+                # a folder that a check kept: the lane does not wait for it, one digest line names it
+                while IFS= read -r out; do
+                    [ -n "$out" ] || continue
+                    bash "$HERE/decide.sh" add --session "$sess" --class needs-person --person final --lane "$n" --repo "$r" \
+                        --what "The folder ${out#KEPT } stays. Remove it when you do not need it" --why "a check of the close stopped its removal" >/dev/null 2>&1 || true
+                done < <(grep '^KEPT ' <<<"$out")
                 bash "$HERE/decide.sh" add --by engine --session "$sess" --class lane-close --lane "$n" --repo "$r" \
                     --what "closed lane $n, every resource it created released" --why "$why is on" --source "$why" \
                     --reversible partly --undo "restore.sh --lane $n --repo $r" >/dev/null 2>&1 || true
             else
-                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
-                # one question with the reason, under NEEDS YOU (a dirty checkout keeps only its removal);
-                # never a silent retry each tick
-                [ "$cqheld" = true ] ||
-                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n $([ "$why" = close-on-merge ] && echo merged || echo "is done ($why on)"), but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
+                out="$(head -1 <<<"$out" | sed 's/^NOT CLOSED: //')"
+                case "$out" in
+                    # a read that failed, or an agent that still works: the next tick tries again
+                    *unknown* | *"READ FAILED"* | *busy* | *working*) printf 'WAIT %s its close waits: %s; next: the next tick\n' "$n" "$out" ;;
+                    *) printf 'DO %s decide close: its close stopped: %s; clear that cause, never force it; the next tick closes it\n' "$n" "$out" ;;
+                esac
             fi ;;
-        *)
-            # one close question; one the close withdrew (a restored lane) does not count (Item 3)
-            jq -e 'any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true)' >/dev/null <<<"$lj" ||
-                lane_sh ask --repo "$r" --lane "$n" --kind close --text "$(close_question "$lj")" >/dev/null ;;
+        *) printf 'WAIT %s is done; it stays until the user closes it (engine.sh close --lane %s --yes), or auto-close is on\n' "$n" "$n" ;;
         esac ;;
     esac
+}
+
+# ready_line REPO LANE SESSION PR: a finished lane whose pull request waits for the user's merge (auto-merge is
+# off): one digest line, once (again in a new AFK period), never a question
+ready_line() {
+    session_json "$3" | jq -e --arg r "$1" --arg l "$2" --arg w "PR #$4" '(if .afk.state == "on" then .afk.since // "" else "" end) as $s
+        | any((.decisions // [])[]; .class == "ready-to-merge" and .lane == $l and .repo == $r and .what == $w and .at >= $s)' >/dev/null 2>&1 ||
+        bash "$HERE/decide.sh" add --by engine --session "$3" --class ready-to-merge --lane "$2" --repo "$1" --what "PR #$4" --why "auto-merge is off for it" >/dev/null 2>&1 || true
 }
 
 # late_results REPO LANE LANE-JSON: each result report.sh kept for a node that was not running (a
@@ -1447,7 +1457,8 @@ terminals_ask() {
 # waited on has ended) gets one prompt per run: read what finished and go on, then end as the brief
 # says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
 # tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
-# A "refused" one (the client's check stopped an action of it) gets neither: only the user goes on with it.
+# A "refused" one (the client's check stopped an action of it) gets one message per refusal: leave that action
+# out, do the rest (refused_step). Nobody presses a key in its pane, and the action is never tried again.
 nudge_stopped() {
     local r="$1" f="$2" lj n ve node agent run pane tf out rc term
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -1486,6 +1497,34 @@ nudge_stopped() {
     done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and ((.drift.kind // "") == "stopped" or (.terminal != null and (.live | IN("idle", "done")))))
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
+}
+
+# refused_step REPO FILE: each running agent whose client refused an action, and that stopped after it: one message
+# for that refusal (a lane note keeps its stamp), then WAIT. A message that could not be sent: a DO line.
+refused_step() {
+    local r="$1" f="$2" lj n node agent run ref pane tf rc out
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    lane_fields "$lj"; n="$LF_LANE"
+    view_entry "$n" "{}"
+    while IFS=$'\x1f' read -r node agent run ref; do
+        [ -n "$node" ] && [ -n "$agent" ] || continue
+        if jq -e --arg t "refused $node run $run: $ref" 'any((.notes // [])[]; .text == $t)' >/dev/null <<<"$lj"; then
+            printf 'DO %s decide %s: %s stopped after a refused action and did not go on; start a fresh agent for the rest, with that action left out of its brief\n' "$n" "$node" "$agent"
+            continue
+        fi
+        pane="$(agent_list_memo 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
+        [ -n "$pane" ] || continue
+        mkdir -p "$(lane_dir "$r")/reports"
+        tf="$(lane_dir "$r")/reports/$n-$node-refused-$run.txt"
+        printf 'Leave this action out. Do the rest, and name it as not done. Do not try it again, also not in another way.\n' >"$tf"
+        out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]; then
+            lane_sh note --repo "$r" --lane "$n" --node "$node" --text "refused $node run $run: $ref" >/dev/null 2>&1
+            printf 'DID %s told %s (%s) to leave the refused action out and do the rest\n' "$n" "$node" "$agent"
+        else printf 'WAIT %s %s: the message after a refused action was not sent: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; fi
+    done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0].nodes as $s | (.nodes // [])[]
+        | select(.status == "running" and ($s[.node].status // "") == "running" and (.drift.kind // "") == "refused")
+        | [.node, ($s[.node].agent // ""), ($s[.node].run // ""), ((.drift.stamp // .drift.ref // "") | tostring | gsub("[\n\t]"; " "))] | join("\u001f")' <<<"$VE")
 }
 
 # autoresolve_step REPO FILE SESSION: auto-resolve-conflicts (src/autoresolve.sh) for a lane whose own
@@ -1632,8 +1671,8 @@ record_node() {
 # changes verdicts this review node already sent back to its retry target, plus one: the lane history
 # lines "<node> asked for changes, retry <to> ..." of lane.sh retry; a gate failure that retried the
 # same target does not count), a changes verdict counts as passed (lane.sh node, the
-# reason in its note), its findings file becomes one need of the lane's session (a follow-up lane to
-# start from NEEDS YOU) and the change lands; the decision is recorded (decide.sh, class auto-record).
+# reason in its note), its findings file goes to a follow-up lane that is queued (queue_action)
+# and the change lands; the decision is recorded (decide.sh, class auto-record).
 retry_changes() {
     local r="$1" n="$2" node="$3" lj="$4" ref="${5:-}" sess="${6:-}" to out done_r lim
     to="$(jq -r --arg n "$node" '.graph[$n].retry.to // ""' <<<"$lj")"
@@ -1643,13 +1682,12 @@ retry_changes() {
     if [ $((done_r + 1)) -ge "$lim" ] &&
         lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
             --note "review round limit $lim reached: its findings go to a follow-up lane, the change lands" >/dev/null 2>&1; then
-        bash "$HERE/session.sh" add --session "$sess" --list needs --title "follow-up: findings of $n/$node (round $((done_r + 1)))" \
-            --text "Lane $n reached its review round limit ($lim): the change lands, and the findings left in round $((done_r + 1)) of $node need a follow-up lane.${ref:+ Findings: $ref}" \
-            --lane "$n" --repo "$r" ${ref:+--ref "$ref"} --prompt "Start a follow-up lane for the findings of lane $n's $node${ref:+ in $ref}" >/dev/null 2>&1
+        out="$(queue_action "$r" "$n" "$sess" solo "$ref" "$(jq -r '.owner // ""' <<<"$lj")" "$(jq -r '.inputs.epic // ""' <<<"$lj")" findings \
+            "finding"$'\t'"Fix the findings that round $((done_r + 1)) of $node left open"$'\t'"the file above names each one")" || out=""
         bash "$HERE/decide.sh" add --by engine --session "$sess" --class auto-record --lane "$n" --repo "$r" --node "$node" \
-            --what "counted $node round $((done_r + 1)) as passed; its findings became a follow-up need" --why "review round limit $lim (HERDR_GRAPH_REVIEW_ROUNDS)" \
+            --what "counted $node round $((done_r + 1)) as passed; $([ -n "$out" ] && echo "its findings are lane ${out%% *}" || echo "its findings have no lane yet: $ref")" --why "review round limit $lim (HERDR_GRAPH_REVIEW_ROUNDS)" \
             --source "the engine's review round limit" --reversible yes --undo "lane.sh retry --repo $r --lane $n --node $node" >/dev/null 2>&1 || true
-        printf 'DID %s review round limit %s: %s counts as passed, its findings go to a follow-up (NEEDS YOU)\n' "$n" "$lim" "$node"
+        printf 'DID %s review round limit %s: %s counts as passed, %s\n' "$n" "$lim" "$node" "$([ -n "$out" ] && echo "its findings go to lane ${out%% *}" || echo "start a lane for its findings: $ref")"
         return 0
     fi
     if out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"; then
@@ -1702,7 +1740,7 @@ report_actions() {
             | (capture("^\\[(?<w>[A-Za-z]+)(:(?<p>[A-Za-z-]+))?\\]\\s*(?<rest>.*)$") // {w: "user", p: null, rest: .}) as $m
             | ($m.w | ascii_downcase) as $w
             | (if $w == "agent" then "agent" else "user" end) as $who
-            | (if $who == "agent" and (($m.p // "") | ascii_downcase) == "fast" then "fast" else "investigate" end) as $pat
+            | (($m.p // "") | ascii_downcase | if . == "" then "-" else . end) as $pat
             | $m.rest | split(" | ") | map(gsub("^\\s+|\\s+$"; ""))
             | select(.[0] != "" and (.[0] | ascii_downcase) != "none")
             | (if length == 1 then ["other", .[0]] elif (.[0] | IN("new-lane", "add-to-lane", "handoff-doc", "other")) then . else ["other"] + .[1:] end) as $i
@@ -1737,26 +1775,23 @@ action_covered() {
     return 1
 }
 
-# queue_action REPO LANE SESSION PATTERN REPORT OWNER EPIC ITEM...: the agent items of one report become
-# ONE queued lane "<lane>-work", never one lane per item (one task, one lane). ITEM is
-# "KIND TAB TITLE TAB WHY". Its brief (<lane dir>/briefs/<new lane>-items.md) names the report and
-# lists the items in order: the lane does them all and finishes the task, with one pull request by
-# default (several in sequence when the work is too big for one). It is queued --after user; under
-# AFK with queued ideas in its scope and a standing worktree approval (a standing answer that names
-# worktrees) the start is recorded first (decide.sh add --tier 1 --class start-queued), then the
-# lane may start (after now). EPIC: the epic of the lane LANE ("" for none): the new lane belongs to it
-# too. Prints the new lane; 1 when no lane could be queued.
+# queue_action REPO LANE SESSION PATTERN REPORT OWNER EPIC SUFFIX ITEM...: work that a lane leaves (the action items
+# of a report, the findings at the review limit) becomes ONE queued lane "<lane>-<SUFFIX>", never one lane per
+# item. ITEM is "KIND TAB TITLE TAB WHY". Its brief (<lane dir>/briefs/<new lane>-items.md) names the report and
+# lists the items in order. It starts at once; findings start after the lane merges when auto-merge is on for it,
+# else from its branch. The start is a recorded decision (class start-queued). EPIC: the epic of LANE ("" for
+# none). Prints "<new lane> <start condition>"; 1 when no lane could be queued (QA_ERR says why on stderr).
 queue_action() {
-    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why twhy
-    shift 7
+    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" suf="$8" nl br bf it k j=0 title why twhy after=now base="" gate="" out
+    shift 8
     k=$#
-    nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-work"
-    br="chore/$nl"; [ "$pat" != fast ] || br="fix/$nl"
+    nl="$(slug "$n")"; nl="${nl:0:$((23 - ${#suf}))}"; nl="${nl%-}-$suf"
+    br="chore/$nl"; [ "$pat" != fast ] && [ "$suf" != findings ] || br="fix/$nl"
     bf="$(lane_dir "$r")/briefs/$nl-items.md"
     mkdir -p "${bf%/*}" || return 1
     {
-        printf '# The action items of lane %s\n\n' "$n"
-        printf 'One lane does all these items, in order, and finishes the task. One branch with one pull request is the default; when the work is too big for one pull request, open several in sequence, one by one. Do not split the work into other lanes: a split is only a suggestion to the user.\n\n'
+        printf '# The %s of lane %s\n\n' "$([ "$suf" = findings ] && echo "open findings" || echo "action items")" "$n"
+        printf 'One lane does all these items, in order, and finishes the task. One branch with one pull request is the default; when the work is too big for one pull request, open several in sequence, one by one. Do not split the work into other lanes. An item that is a choice: take the option you recommend and write it under "Decisions" in your output.\n\n'
         printf 'Report: %s\n\nItems, in order:\n' "$rep"
         for it in "$@"; do
             j=$((j + 1))
@@ -1764,35 +1799,36 @@ queue_action() {
             printf '%s. %s%s\n' "$j" "$title" "${why:+: $why}"
         done
     } >"$bf" || return 1
-    twhy="its action items ask to find something out"
-    [ "$pat" != fast ] || twhy="its report marks an action item [agent:fast]"
-    lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --why "$twhy" --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
-    if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
-        bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
-            --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \
-            --why "agent action items (report $rep): work a lane does without a user decision" \
-            --reversible yes --undo "force-close-lane $nl" >/dev/null 2>&1; then
-        lane_sh set --repo "$r" --lane "$nl" --key after --value now >/dev/null 2>&1
-        printf '%s now\n' "$nl"
-    else
-        printf '%s user\n' "$nl"
+    twhy="its action items change something"
+    case "$pat" in fast) twhy="its report marks an action item [agent:fast]" ;; investigate) twhy="its action items ask to find something out" ;; esac
+    if [ "$suf" = findings ]; then
+        twhy="it fixes the findings of a review"
+        gate="$(yq -r '.gate // ""' "$(lane_file "$r" "$n")")"
+        case "$(toggle_state automerge "$sess" "$r" "$n")" in
+            "on "*) after="merged:$n" ;;
+            *) base="$(yq -r '.branch // ""' "$(lane_file "$r" "$n")")"
+               [ -z "$base" ] || git -C "$r" rev-parse --verify -q "refs/heads/$base" >/dev/null || base="" ;;
+        esac
     fi
+    out="$(lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after "$after" \
+        --why "$twhy" --brief "$bf" ${own:+--owner "$own"} ${gate:+--gate "$gate"} ${base:+--base "$base"} --input "epic=${epic:-none}" 2>&1)" ||
+        { rm -f "$bf"; grep -v '^NOT REGISTERED' <<<"$out" | head -1 >&2; return 1; }
+    bash "$HERE/decide.sh" add --session "$sess" --class start-queued --lane "$nl" --repo "$r" \
+        --what "start lane $nl ($pat) for the $k item(s) that lane $n left" --why "work that a lane does with no decision of the user (report $rep)" \
+        --reversible yes --undo "engine.sh close --lane $nl --abandon --yes" >/dev/null 2>&1 || true
+    printf '%s %s\n' "$nl" "$after"
 }
 
 # action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator (or task-reporter) report
-# (report_actions). An item the user already answered, or that a decision or a lane covers, is
-# skipped (action_covered). The agent items (an add-to-lane item with a target lane excepted) are ONE
-# queued lane (queue_action): pattern fast when an [agent:fast] item is among them and a fast lane
-# can be queued, else the fast items are user items and the others an investigate lane. The user
-# items are one need of the lane's session, never more (session.sh add --list needs --group --lane L
-# --ref REPORT): "N action items from lane L", the report once, one short prompt per item to send.
-# A "## Split suggestion" of two parts or more is one more need with two options, one lane
-# (recommended) or the split; the engine never makes split lanes, also under AFK: the user decides,
-# or under AFK the orchestrator with a second opinion (a tier 2 choice). lane.sh set --key actions records how many were handled, so a later tick adds none again.
+# (report_actions). An item the user already answered, or that a decision or a lane covers, is skipped
+# (action_covered). An item marked [user:access|money|secret|final|limit] needs a person (references/needs-person.md):
+# one item with that reason. All others, a choice too, are ONE queued lane that starts (queue_action): fast when an
+# [agent:fast] item is among them, investigate when each one is research (kind other), else solo. No lane could be
+# queued (no approved gate): a DO line at each tick, until a decision of class action-items. A "## Split
+# suggestion" is recorded as "one lane"; the orchestrator may split it. A lane with a data mark: its items are
+# one item for the user (secret). lane.sh set --key actions records how many were handled.
 action_items() {
-    local r="$1" f="$2" sess="$3" lj n rep own epic k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
-    local pargs=() inv=() fast=()
+    local r="$1" f="$2" sess="$3" lj n rep own epic k=0 who pat kind title why tl out p c=0 parts="" type=investigate items=() persons=()
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     lane_fields "$lj"; n="$LF_LANE"
@@ -1812,56 +1848,44 @@ action_items() {
         if action_covered "$sess" "$r" "$title"; then
             printf 'DID %s action item skipped: already answered or decided: %s\n' "$n" "$title"; continue
         fi
-        if [ "$who" = agent ] && { [ "$kind" != add-to-lane ] || [ -z "$tl" ]; }; then
-            if [ "$pat" = fast ]; then fast+=("$kind"$'\t'"$title"$'\t'"$why"); else inv+=("$kind"$'\t'"$title"$'\t'"$why"); fi
-            continue
-        fi
-        pargs+=(--prompt "$kind: $title (action item of lane $n${tl:+, target lane $tl})")
+        if [ -n "$mtags" ]; then persons+=("secret"$'\t'"$kind: $title (action item of lane $n${tl:+, target lane $tl})"); continue; fi
+        if [ "$who" = user ] && person_ok "$pat"; then persons+=("$pat"$'\t'"$kind: $title (action item of lane $n${tl:+, target lane $tl})"); continue; fi
+        items+=("$kind"$'\t'"$title${tl:+ (in lane $tl: look at its branch first)}"$'\t'"$why")
+        if [ "$pat" = fast ]; then type=fast; elif [ "$type" = investigate ] && [ "$kind" != other ]; then type=solo; fi
     done < <(report_actions "$rep")
-    # one lane for all agent items: fast when it can be queued, else the fast items go to the user
-    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" "$epic" ${fast[@]+"${fast[@]}"} ${inv[@]+"${inv[@]}"})"; then
-        q=$((${#fast[@]} + ${#inv[@]})); pat=fast
-    else
-        for it in ${fast[@]+"${fast[@]}"}; do
-            IFS=$'\t' read -r kind title _ <<<"$it"
-            pargs+=(--prompt "$kind: $title (action item of lane $n)")
-        done
-        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" "$epic" ${inv[@]+"${inv[@]}"})"; then
-            q=${#inv[@]}; pat=investigate
+    # what only the user can do: one entry for each reason
+    for p in access money secret final limit; do
+        local pargs=()
+        for out in ${persons[@]+"${persons[@]}"}; do [ "${out%%$'\t'*}" != "$p" ] || pargs+=(--prompt "${out#*$'\t'}"); done
+        c=$((${#pargs[@]} / 2))
+        [ "$c" -gt 0 ] || continue
+        bash "$HERE/session.sh" add --session "$sess" --list needs --person "$p" --group \
+            --title "$c action item$([ "$c" -eq 1 ] || echo s) from lane $n" \
+            --text "Action items of lane $n that only you can do: $(for out in "${pargs[@]}"; do [ "$out" = --prompt ] || printf '%s; ' "$out"; done)Report: $rep" \
+            --lane "$n" --repo "$r" --ref "$rep" "${pargs[@]}" >/dev/null 2>&1 || continue
+        k=$((k + c))
+        printf 'DID %s %s action item(s) only for the user (%s)\n' "$n" "$c" "$p"
+    done
+    if [ "${#items[@]}" -gt 0 ]; then
+        if ! out="$(queue_action "$r" "$n" "$sess" "$type" "$rep" "$own" "$epic" work ${items[@]+"${items[@]}"} 2>&1)"; then
+            decided_about "$sess" "$r" "$n" action-items || {
+                printf 'DO %s decide action-items: %s item(s) of its report have no lane yet (%s); start one lane with the type of the router, record it (decide.sh add --class action-items). Report: %s\n' "$n" "${#items[@]}" "$(tail -1 <<<"$out")" "$rep"
+                return 0
+            }
         else
-            for it in ${inv[@]+"${inv[@]}"}; do
-                IFS=$'\t' read -r kind title _ <<<"$it"
-                pargs+=(--prompt "$kind: $title (action item of lane $n)")
-            done
+            out="$(tail -1 <<<"$out")"
+            printf 'DID %s %s action item%s queued as lane %s (%s, after %s)\n' "$n" "${#items[@]}" "$([ "${#items[@]}" -eq 1 ] || echo s)" "${out% *}" "$type" "${out##* }"
         fi
     fi
-    [ "$q" -eq 0 ] || printf 'DID %s %s action item%s queued as lane %s (%s, after %s)\n' "$n" "$q" "$([ "$q" -eq 1 ] || echo s)" "${out% *}" "$pat" "${out##* }"
-    k=$((${#pargs[@]} / 2))
-    if [ "$k" -gt 0 ]; then
-        bash "$HERE/session.sh" add --session "$sess" --list needs --group \
-            --title "$k action item$([ "$k" -eq 1 ] || echo s) from lane $n" \
-            --text "Action items of lane $n: send one to act on it, or dismiss them. Report: $rep" \
-            --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || k=0
-    fi
-    [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
-    # a split is a suggestion, never a decision of the engine (also under AFK: there the orchestrator decides it)
-    while IFS=$'\t' read -r part pwhy; do
-        [ -n "$part" ] || continue
-        if [ -n "$mtags" ]; then
-            part="$(printf '%s' "$part" | bash "$HERE/data-rules.sh" scrub)" pwhy="$(printf '%s' "$pwhy" | bash "$HERE/data-rules.sh" scrub)"
-        fi
-        c=$((c + 1)); parts="${parts:+$parts; }$part"; whys="${whys:+$whys; }$part${pwhy:+ ($pwhy)}"
+    c=0
+    while IFS=$'\t' read -r title why; do
+        [ -n "$title" ] || continue
+        [ -z "$mtags" ] || title="$(printf '%s' "$title" | bash "$HERE/data-rules.sh" scrub)"
+        c=$((c + 1)); parts="${parts:+$parts; }$title"
     done < <(report_split "$rep")
-    if [ "$c" -ge 2 ] && bash "$HERE/session.sh" add --session "$sess" --list needs \
-        --title "Split suggestion from lane $n" \
-        --text "The report of lane $n suggests $c lanes: $whys. One lane is the default; split lanes are made only after your yes. Report: $rep" \
-        --lane "$n" --repo "$r" --ref "$rep" \
-        --prompt "One lane (Recommended): keep the follow-up of lane $n in one lane" \
-        --prompt "Split into $c lanes: $parts" >/dev/null 2>&1; then
-        k=$((k + 1))
-        printf 'DID %s split suggestion (%s lanes) added to NEEDS YOU; no split lanes made\n' "$n" "$c"
-    fi
-    lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + q))" >/dev/null 2>&1
+    [ "$c" -lt 2 ] || bash "$HERE/decide.sh" add --by engine --session "$sess" --class split --lane "$n" --repo "$r" \
+        --what "one lane, not the $c that the report suggests: $parts" --why "one lane is the default" --reversible yes --undo "split it: one lane for each part (report $rep)" >/dev/null 2>&1 || true
+    lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + ${#items[@]}))" >/dev/null 2>&1
 }
 
 # close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question
@@ -3618,7 +3642,7 @@ brief_findings() {
 # data_need SESSION TITLE TEXT REPO LANE: one NEEDS YOU item of that title, once
 data_need() {
     session_json "$1" | jq -e --arg t "$2" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
-    bash "$HERE/session.sh" add --session "$1" --list needs --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
+    bash "$HERE/session.sh" add --session "$1" --list needs --person access --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
 # data_need_done SESSION LANE NODE: the node runs, so its start items are done ("No allowed profile",
 # "Profile not verified", "agy is not signed in" and "Brief not sent" of that lane and node; the lane's other needs stay)
@@ -4264,7 +4288,7 @@ env_url() {
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
 start_ready() {
-    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly afkn iref late
+    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly iref late
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     # a mark on the lane stops each agent whose profile does not cover it (data rules, phase 3)
@@ -4274,11 +4298,11 @@ start_ready() {
     # a node an older release recorded running with no brief sent
     case "$lj" in (*'"running"'*) brief_unsent "$r" "$n" "$f" "$lj" ;; esac
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    # the questions the engine recorded and nobody put to the user yet (not again in a recursion)
-    case "$lj" in (*'"engine"'*)
+    # its open questions: decided, or put to the user (not again in a recursion)
+    case "$lj" in (*'"answer": null'*|*'"answer":null'*)
         if [ "${START_DEPTH:-0}" -eq 0 ]; then ask_waiting "$r" "$n" "$lj"; lj="$(read_json "$f" 2>/dev/null)" || return 0; fi ;;
     esac
-    local readyout afk rc=0
+    local readyout rc=0
     # ready.sh prints a line this step acts on (READY, SKIP, HOLD) only for a node that can start: a
     # waiting node (no status counts as waiting) whose needs are done or skipped, one with an input,
     # or a poster. A lane with none starts no ready.sh: it could only print NOTHING READY or ALL NODES
@@ -4289,12 +4313,6 @@ start_ready() {
                or all(($g.needs // [])[]; (($l.nodes[.].status // "") | IN("done", "skipped")))))' >/dev/null 2>&1 <<<"$lj" || rc=$?
     if [ "$rc" -eq 1 ]; then fail_route "$r" "$f"; return 0; fi
     readyout="$(bash "$HERE/ready.sh" --repo "$r" --lane "$n" 2>/dev/null)"
-    # the AFK lines' names (sed -n 's/^AFK \([^:]*\):.*/\1/p'), with builtins
-    afk="" afkn=""
-    while IFS= read -r line; do
-        case "$line" in (AFK\ *:*) line="${line#AFK }"; afk="$afk${afkn:+$'\n'}${line%%:*}" afkn=1 ;; esac
-    done <<<"$readyout"
-    while [ "${afk%$'\n'}" != "$afk" ]; do afk="${afk%$'\n'}"; done
     while IFS= read -r line; do
         # a node that runs only with an input the lane does not have (the browser check without a
         # url): skipped by when, at once, so it never holds the lane
@@ -4349,7 +4367,7 @@ start_ready() {
         case "$type" in
         agent)
             # the user answered an older question to post: their word decides, never the tick
-            if [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
+            if [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" ""; then :
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
             # the old "does not own" refusals are no longer final: start_node disposes of that agent and starts a fresh one
@@ -4401,17 +4419,14 @@ start_ready() {
             fi
             printf 'DO %s pr %s: push the lane branch, open or update its draft pull request, then record the node (references/running.md, pr node)\n' "$n" "$node" ;;
         human)
-            if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
-            else
-                # the question waits in NEEDS YOU at once, from the lane itself, with no step of the
-                # orchestrator (ask_user); at a plan approval node it is its finished plan (lane.sh plan)
+                # a decision of the orchestrator, or held for a person (human_step); at a plan approval node it is
+                # about its finished plan (lane.sh plan)
                 pref="$(jq -r --arg k "$node" "$STATE_JQ"' . as $l | if (plan_approval_node($k) | not)
                     or any((.questions // [])[]; .answer == null and .purpose == "plan-approval" and (.node // "") == $k) then ""
                     else [upstream($k)[] | . as $u | select($l | isplan($u)) | $l.nodes[$u] // {}
                           | select(.status == "done" and ((.ref // "") | test("^/.*\\.(md|html)$")))
                           | {p: ((.node // "") | test("^(re)?plan($|-)")), ref}] | (map(select(.p)) + .)[0].ref // "" end' <<<"$lj" 2>/dev/null)"
-                ask_user "$r" "$n" "$node" "$lj" "$pref"
-            fi ;;
+                human_step "$r" "$n" "$node" "$lj" "$pref" "$(sed -n "s/^PERSON $node \\([a-z]*\\):.*/\\1/p" <<<"$readyout")" ;;
         step) start_step "$r" "$n" "$node" "$rest" "$lj" && MOVED=1 ;;
         esac
     done <<<"$readyout"
@@ -4441,67 +4456,78 @@ user_answered() {
     fi
 }
 
-# ask_user REPO LANE NODE LANE-JSON [PLAN] [SOURCE]: NODE waits for the user, so its question is in the
-# lane at once (NEEDS YOU), once for each run of the node: the plan PLAN (lane.sh plan), the question to
-# post a review round (a post step), else the text of the human node. lane.sh ask makes the text better.
-ask_user() {
-    local r="$1" n="$2" node="$3" lj="$4" plan="${5:-}" src="${6:-}" out text
-    if user_answered "$n" "$node" "$lj" "$plan" "$src"; then return 0; fi
-    text="$(jq -r --arg n "$node" "$STATE_JQ"'if .graph[$n].human != null then .graph[$n].human
-        else "Post the round of \(post_of($n)) to \(lane_pr)?" end' <<<"$lj")"
-    if [ -n "$plan" ] && [ -f "$plan" ] && out="$(lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$plan" 2>&1)"; then
-        printf 'DID %s plan %s waits for the user: %s\n' "$n" "$node" "$(tail -1 <<<"$out")"; MOVED=1
-    elif out="$(lane_sh ask --repo "$r" --lane "$n" --kind human --by engine --node "$node" --title "$node" ${src:+--source "$src"} --text "$text" 2>&1)"; then MOVED=1
-    else
-        printf 'DO %s ask-unrecorded %s: %s; why: its question could not be recorded: %s\n' "$n" "$node" "${text%%$'\n'*}" "$(tail -1 <<<"$out")"
+# around REPO LANE NODE REASON WHAT ANSWER: after an ask with --person: AFK on made a digest line (ANSWER
+# "DIGEST <n>"), so the orchestrator works around NODE (references/needs-person.md), one event for that
+around() { printf 'DO %s around %s: only the user can do it (%s): %s; it is a digest line: take it out of the lane, do the rest, never try it in another way\n' "$2" "$3" "$4" "${5%%$'\n'*}"; }
+
+# human_step REPO LANE NODE LANE-JSON PLAN REASON: a ready human node. No REASON (ready.sh PERSON line): the
+# orchestrator decides it now, with AFK on and off. With one: the question of this run of the node, once (the
+# plan PLAN: lane.sh plan); with AFK on a digest line, and the lane goes on without it.
+human_step() {
+    local r="$1" n="$2" node="$3" lj="$4" plan="${5:-}" why="${6:-}" out text
+    if user_answered "$n" "$node" "$lj" "$plan"; then return 0; fi
+    text="$(jq -r --arg n "$node" '.graph[$n].human' <<<"$lj")"
+    if [ -z "$why" ]; then
+        [ -z "$plan" ] || lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$plan" >/dev/null 2>&1 || true
+        printf 'DO %s decide %s: %s; take the recommended option, record it (decide.sh add), then the node\n' "$n" "$node" "${text%%$'\n'*}"
         return 0
     fi
-    printf 'DO %s ask %s: %s\n' "$n" "$node" "${text%%$'\n'*}"
+    if [ -n "$plan" ] && [ -f "$plan" ]; then out="$(lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$plan" --person "$why" 2>&1)"
+    else out="$(lane_sh ask --repo "$r" --lane "$n" --person "$why" --kind human --by engine --node "$node" --title "$node" --text "$text" 2>&1)"; fi || {
+        printf 'DO %s ask-unrecorded %s: %s; why: its question could not be recorded: %s\n' "$n" "$node" "${text%%$'\n'*}" "$(tail -1 <<<"$out")"
+        return 0
+    }
+    case "$out" in
+        *DIGEST\ *) if [ "$why" = final ]; then printf 'DO %s decide %s: do not post (decide.sh add --class no-post), record the node done with result fail, route each finding\n' "$n" "$node"
+                    else around "$r" "$n" "$node" "$why" "$text"; fi ;;
+        *) MOVED=1; printf 'DO %s ask %s: %s\n' "$n" "$node" "${text%%$'\n'*}" ;;
+    esac
 }
 
 # afk_post_decided REPO LANE NODE LANE-JSON: a post step the tick started while AFK is on for the lane
-# (src/afk.sh post_afk) is recorded as a tier-1 decision (start-node), so the user sees it on return.
-# It posts the lane's own review round on the lane's own pull request: a routine step, never tier 3.
+# is recorded as a decision (start-node), so the user sees it on return.
+# It posts the lane's own review round on the lane's own pull request: a routine step.
 # Any other node, or AFK off: nothing to record.
 afk_post_decided() {
     local r="$1" n="$2" node="$3" lj="$4" sess rev
     rev="$(jq -r --arg n "$node" "$STATE_JQ$HUMAN_JQ"'select(post_step(.graph; $n)) | post_of($n) as $r | "round \(round_of($r)) of \($r)"' <<<"$lj" 2>/dev/null)"
     [ -n "$rev" ] || return 0
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
-    [ "$(post_afk "$sess" "$r" "$n")" = afk ] || return 0
+    [ "$(afk_json "$sess" | jq -r .state)" = on ] || return 0
     # once per round: a start the tick reports again (already started) records nothing more
     ! bash "$HERE/decide.sh" list --session "$sess" --json 2>/dev/null | jq -e --arg l "$n" --arg n "$node" --arg w "posted $rev to the lane's own pull request" \
         'any(.[]; .lane == $l and .node == $n and .class == "start-node" and .what == $w)' >/dev/null 2>&1 || return 0
-    bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-node --lane "$n" --repo "$r" --node "$node" \
+    bash "$HERE/decide.sh" add --session "$sess" --class start-node --lane "$n" --repo "$r" --node "$node" \
         --what "posted $rev to the lane's own pull request" \
         --why "a lane's own review round on its own draft pull request is a routine step of the lane, the same as with AFK off" \
         --reversible yes --undo "delete the posted review and its comments on the pull request" >/dev/null 2>&1 || true
     return 0
 }
 
-# ask_waiting REPO LANE LANE-JSON: the DO line of each question the engine recorded (.engine, its first
-# line) that nobody put to the user yet (lane.sh asked): every tick, so its event stays. What AFK
-# decides now (src/afk.sh) is its line instead, as for a node with no question. A post step needs no
-# word of the user (src/afk.sh post_afk): its open question from an older AFK rule is withdrawn and the
-# tick starts it. AFK off withdraws only a question nobody saw; AFK on withdraws it also when asked.
+# ask_waiting REPO LANE LANE-JSON: a line at each tick for each open question. One with a reason that needs a
+# person (question_person) and that nobody put to the user yet: DO ask. Every other one is a question of an
+# older release or of an agent: the orchestrator decides it now (DO decide). Nothing is deleted. The quiet kinds
+# (close, cleanup, merged-early) and the kinds with a step of their own (start, merge) get no line; an advice only
+# becomes a note, a hold-release goes with its hold (hold_release).
 ask_waiting() {
-    local r="$1" n="$2" lj="$3" sess tiers pafk q_id node how text
+    local r="$1" n="$2" lj="$3" sess q_id node how text
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
-    tiers="$(human_tiers "$sess" "$r" "$n")" pafk="$(post_afk "$sess" "$r" "$n")"
     while IFS=$'\x1f' read -r q_id node how text; do
         case "$how" in
-        second-opinion) printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node" ;;
-        post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "AFK is off: the engine posts the round" >/dev/null 2>&1 ;;
-        afk-post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "a lane's own review round needs no word of the user: the engine posts it" >/dev/null 2>&1 ;;
+        decide) printf 'DO %s decide %s: %s; answer question %s (lane.sh answer --lane %s --id %s --by orchestrator --text TEXT), record it (decide.sh add), go on\n' "$n" "$node" "$text" "$q_id" "$n" "$q_id" ;;
+        advice) lane_sh note --repo "$r" --lane "$n" --text "advice: $text" >/dev/null 2>&1
+                lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "a note; the lane goes on" >/dev/null 2>&1 ;;
+        post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "a lane's own review round needs no word of the user: the engine posts it" >/dev/null 2>&1 ;;
         ask) printf 'DO %s ask %s: %s\n' "$n" "$node" "$text" ;;
         esac
-    done < <(jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$HUMAN_JQ"'. as $l | (.questions // [])[]
-        | select(.answer == null and (.engine // "") != "") | .node as $n
-        | (if $l.graph[$n].human != null and .source != "afk-waits" and afk_decides($l.graph; $n; $tiers) then "second-opinion"
-           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "afk" then "afk-post"
-           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "post" and .asked_at == null then "post"
-           elif .asked_at == null then "ask" else empty end) as $how
-        | [(.id | tostring), $n, $how, .engine] | join("\u001f")' <<<"$lj" 2>/dev/null)
+    done < <(jq -r --argjson lim "$(person_limits "$sess" "$r" "$n")" "$STATE_JQ$HUMAN_JQ$PERSON_JQ"'. as $l | (.questions // [])[]
+        | select(.answer == null and ((.kind // "") | IN("close", "cleanup", "merged-early", "start", "merge", "hold-release") | not)) | . as $q
+        | ($l | question_person($q; $lim)) as $p
+        | (if .kind == "advice" then "advice"
+           elif .source == "afk-waits" and $l.graph[.node // ""].human == null then "post"
+           elif $p == "" then "decide"
+           elif .asked_at == null and (.engine // "") != "" then "ask" else empty end) as $how
+        | [(.id | tostring), (if (.node // "") != "" then .node else "q\(.id)" end), $how, (.text // "" | split("\n")[0])] | join("\u001f")' <<<"$lj" 2>/dev/null)
 }
 
 # gate_tab REPO LANE NODE LANE-JSON: open the lane's gate tab in its workspace (herdr tab create),
@@ -4551,13 +4577,19 @@ start_step() {
     user)
         d="$(bash "$HERE/step.sh" dir --repo "$r" --lane "$n" 2>/dev/null)"
         what="$(jq -r '.open // ""' <<<"$g")" ask="$(jq -r '.ask // ""' <<<"$g")"
+        # AFK on: nobody is here for it: a digest line, and no window opens
+        if [ "$(afk_json "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" | jq -r .state)" = on ]; then
+            lane_sh ask --repo "$r" --lane "$n" --person access --title "$node: ${ask:-$what}" --text "${ask:-$what}" >/dev/null 2>&1
+            around "$r" "$n" "$node" access "${ask:-$what}"
+            return 1
+        fi
         if [ -n "$what" ] && ! out="$(bash "$HERE/step.sh" open --what "$what" --dir "${d:-$r}" 2>&1)"; then
             printf 'DO %s step %s; why: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1
         fi
         out="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --goal "the user: ${ask:-$what}" 2>&1)" ||
             { printf 'DO %s step %s; why: recording its start failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1; }
         run="$(read_json "$(lane_file "$r" "$n")" | jq -r --arg k "$node" '.nodes[$k].run // ""')"
-        lane_sh ask --repo "$r" --lane "$n" --kind human --node "$node" --source "step:$node:$run" --title "$node" \
+        lane_sh ask --repo "$r" --lane "$n" --person access --kind human --node "$node" --source "step:$node:$run" --title "$node" \
             --text "${ask:-Do what the window asks.}${what:+ (opened: $what)} Never typed for you: answer done when it is done." \
             --option "done" --option "not done" >/dev/null 2>&1 ||
             { printf 'DO %s step %s; why: the question to the user could not be recorded\n' "$n" "$node"; return 1; }
@@ -4583,10 +4615,10 @@ fail_route() {
     while IFS=$'\x1f' read -r node to rev agent ref other gate atmax; do
         [ -n "$node" ] || continue
         edge="has no retry edge"
-        # at the edge's max the lane waits for the user: lane.sh retry resets nothing there and records the question
+        # at the edge's max lane.sh retry resets nothing: the orchestrator decides
         if [ -n "$to" ] && [ "$atmax" = yes ]; then
             out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"
-            case "$out" in "RETRY LIMIT"*) printf 'ASK %s %s failed, its retry limit is reached\n' "$n" "$node"; MOVED=1; continue ;; esac
+            case "$out" in "RETRY LIMIT"*) printf 'DO %s decide %s: the retry limit is reached; one more try with a fresh agent and a new approach (lane.sh retry --lane %s --node %s --text APPROACH), then end the lane with what works; record it (decide.sh add --class retry-limit)\n' "$n" "$node" "$n" "$node"; continue ;; esac
         fi
         [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
         if [ -n "$to" ] && [ "$gate" = gate ] && [ "$atmax" = no ]; then
@@ -4612,15 +4644,9 @@ fail_route() {
             esac
         elif [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
-        elif [ -z "$agent" ]; then
-            why="$node failed and $edge. What now: run it again, skip it, or close the lane?"
-            if out="$(lane_sh ask --repo "$r" --lane "$n" --kind failed --by engine --node "$node" --source "$node:$rev" --title "$node failed" --text "$why" 2>&1)"; then
-                printf 'DO %s ask %s: %s\n' "$n" "$node" "$why"; MOVED=1
-            else printf 'DO %s ask-unrecorded %s: %s; why: its question could not be recorded: %s\n' "$n" "$node" "$why" "$(tail -1 <<<"$out")"; fi
         else
-            lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
-                --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
-                printf 'ASK %s %s failed, %s\n' "$n" "$node" "${edge#has }"
+            printf 'DO %s decide %s: it failed%s and %s; send it back to its agent with the log (lane.sh node --lane %s --node %s --status running, brief.sh), never skip it; record it (decide.sh add --class retry)\n' \
+                "$n" "$node" "${ref:+ ($ref)}" "$edge" "$n" "$node"
         fi
     done < <(jq -r "$STATE_JQ"'. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
@@ -4918,13 +4944,24 @@ stuck() {
             printf 'DO %s stuck in %s %s; %s; last: %s\n' "$n" "$st" "$a" "$action" "$b"
             lane_sh note --repo "$r" --lane "$n" --text "stuck: recovery ($action)" >/dev/null ;;
         ask)
-            lane_sh ask --repo "$r" --lane "$n" --kind stuck --text "stuck in $st $a: $b" >/dev/null 2>&1
-            printf 'ASK %s stuck in %s %s\n' "$n" "$st" "$a" ;;
+            stuck_held "$r" "$n" "$lj" "$(jq -r --arg s "$st" '.[$s] // 3600' <<<"$lim")" ||
+                printf 'DO %s decide stuck: in %s, the recovery did not help; last: %s; a fresh agent, a smaller step, or end it with what works; record it (decide.sh add --class stuck)\n' "$n" "$st" "$b" ;;
         advice)
-            lane_sh ask --repo "$r" --lane "$n" --kind advice --text "retried $a times in $b: $c" >/dev/null 2>&1
-            printf 'ASK %s retried %s times in %s\n' "$n" "$a" "$b" ;;
+            # a note, once for each number of retries: the lane goes on
+            jq -e --arg t "advice: retried $a times" 'any((.notes // [])[]; (.text // "") | startswith($t))' >/dev/null 2>&1 <<<"$lj" ||
+                lane_sh note --repo "$r" --lane "$n" --text "advice: retried $a times in $b: $c" >/dev/null 2>&1 ;;
         esac
     done <<<"$plan"
+}
+
+# stuck_held REPO LANE LANE-JSON LIMIT: 0 while a stuck lane is quiet: the orchestrator decided about it less than
+# LIMIT seconds ago, or a digest line of this AFK period holds its step for the user
+stuck_held() {
+    local s
+    s="$(lane_session "" "$(jq -r '.owner // ""' <<<"$3")")"
+    session_json "$s" | jq -e --arg r "$1" --arg l "$2" --argjson lim "$4" --argjson now "$(date +%s)" '(.afk.state // "off") as $afk
+        | any((.decisions // [])[]; .lane == $l and .repo == $r and ((.at | try fromdate catch 0) as $at
+            | if .class == "needs-person" then $afk == "on" and .seen != true else $now - $at < $lim end))' >/dev/null 2>&1
 }
 
 # stuck_monitor REPO LANE-JSON STATE LIMITS: the stuck rule of a watching monitor node (item 28). Its
@@ -4959,22 +4996,20 @@ stuck_monitor() {
             printf 'DO %s stuck in %s %s; ping %s %s: write your next check line to your report, or say what blocks you; last: no check line\n' "$n" "$st" "$a" "$node" "${agent:--}"
             lane_sh note --repo "$r" --lane "$n" --text "stuck: recovery (ping $node ${agent:--}: write your next check line)" >/dev/null ;;
         ask)
-            lane_sh ask --repo "$r" --lane "$n" --kind stuck --text "stuck in $st $a: monitor $node wrote no check line" >/dev/null 2>&1
-            printf 'ASK %s stuck in %s %s\n' "$n" "$st" "$a" ;;
+            stuck_held "$r" "$n" "$lj" "$(jq -r '.monitor // 3600' <<<"$lim")" ||
+                printf 'DO %s decide stuck: in %s, monitor %s wrote no check line after the recovery; start it again with a fresh agent; record it (decide.sh add --class stuck)\n' "$n" "$st" "$node" ;;
     esac
     return 0
 }
 
-# hold_release REPO DIR FILE: a user hold that names what releases it (a lane or a pull request
-# merged): once that holds, one question to the user to lift it. Nothing else lifts a hold; AFK and
-# auto-merge never do.
+# hold_release REPO DIR FILE: a user hold that names what releases it (a lane or a pull request merged): that
+# until is the user's word, so once it holds the engine resumes the lane. Nothing lifts a hold with no until.
 hold_release() {
     local r="$1" d="$2" f="$3" lj n ul up met="" xf
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     ul="$(jq -r '.paused.until.lane // ""' <<<"$lj")" up="$(jq -r '.paused.until.pr // ""' <<<"$lj")"
     [ -n "$ul$up" ] || return 0
-    ! jq -e 'any((.questions // [])[]; .kind == "hold-release" and .answer == null)' >/dev/null <<<"$lj" || return 0
     if [ -n "$ul" ]; then
         xf="$d/$ul.yaml"; [ -f "$xf" ] || xf="$d/closed/$ul.yaml"
         [ -f "$xf" ] && [ "$(yq -r '.facts.pr.state // ""' "$xf")" = MERGED ] && met="lane $ul merged"
@@ -4982,9 +5017,9 @@ hold_release() {
         [ "$(cache_pr "$up" | jq -r '.state // ""')" = MERGED ] && met="$up merged"
     fi
     [ -n "$met" ] || return 0
-    lane_sh ask --repo "$r" --lane "$n" --kind hold-release \
-        --text "The hold on lane $n (\"$(jq -r .paused.text <<<"$lj")\") can be lifted: $met. Resume it (engine.sh resume --lane $n)?" >/dev/null &&
-        printf 'ASK %s the hold can be lifted: %s\n' "$n" "$met"
+    lane_sh withdraw --repo "$r" --lane "$n" --kind hold-release >/dev/null 2>&1 || true
+    lane_sh pause --repo "$r" --lane "$n" --value resume --text "$met: the hold ends as the user said" >/dev/null && MOVED=1 &&
+        printf 'DID %s resumed: %s\n' "$n" "$met"
 }
 
 # ---- E.8 close -------------------------------------------------------------------------------
@@ -5343,7 +5378,7 @@ trust_screen() {
 trust_need() {
     local title="Trust the folder: $3" text="Answer the trust dialog in that pane"
     [ "$5" = "$TRUST_DLG" ] || { title="Answer the dialog: $3"; text="Only you answer it, in that pane"; }
-    bash "$HERE/session.sh" add --session "$sess_t" --list needs --title "$title" --lane "$1" --repo "$r" \
+    bash "$HERE/session.sh" add --session "$sess_t" --list needs --person access --title "$title" --lane "$1" --repo "$r" \
         --text "Agent $3 (lane $1, node $2) waits on $5 in pane $4. $text; the engine sends the brief once the agent is past it." 2>/dev/null | awk '/^ADDED/ {print $3}'
 }
 TRUST_DLG="the folder trust dialog"
@@ -5433,6 +5468,12 @@ release_owned() {
                 if [ -n "$why" ] && [ "${force:-0}" -eq 1 ]; then
                     # force close: the checkout stays, the user owns it now; the close goes on
                     lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --transferred "force close: kept, $why" >/dev/null
+                    kept="$kept${kept:+
+}KEPT $path: $why"; continue
+                fi
+                # a setting closes the lane: the folder stays, the record closes (one digest line names it)
+                if [ -n "$why" ] && [ -n "${CLOSE_PERM:-}" ]; then
+                    lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --transferred "kept: $why" >/dev/null
                     kept="$kept${kept:+
 }KEPT $path: $why"; continue
                 fi
