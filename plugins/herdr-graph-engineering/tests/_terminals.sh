@@ -23,7 +23,13 @@ if [ "$1" = -G ]; then set -- $(cat "$HERDR_STUB_DIR/sshto"); printf 'user %s\nh
 printf 'ssh %s %s\n' "$1" "$2" >>"$HERDR_STUB_DIR/did"
 exec sh -c "$3"
 STUB
-chmod +x "$E_TMP/bin/sudo" "$E_TMP/bin/ssh"
+# with the file slow: the setting just before a command starts waits (Ctrl+C ends the wait), and it writes the file early first
+cat >"$E_TMP/bin/stty" <<STUB
+#!/usr/bin/env bash
+if [ "\$1 \${2:-}" = "susp undef" ] && [ -e "\$HERDR_STUB_DIR/slow" ]; then : >"\$HERDR_STUB_DIR/early"; sleep 10; fi
+exec $(command -v stty) "\$@"
+STUB
+chmod +x "$E_TMP/bin/sudo" "$E_TMP/bin/ssh" "$E_TMP/bin/stty"
 echo "deploy build-01.example.test" >"$E_TMP/sshto"
 E_FILE="$E_TMP/state/herdr-graph/terminals.json"
 : >"$E_TMP/did"

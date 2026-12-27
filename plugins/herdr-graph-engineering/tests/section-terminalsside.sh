@@ -171,12 +171,44 @@ euntil s_is "fix2-game fix2 ended 47777/udp"
 check_eq "a closed pane ends the entry too" "fix2-game fix2 ended 47777/udp" "$(s_server)"
 exec 7>&-
 ex terminal check
+echo "== side pane: Ctrl+C while its server is registered =="
+ex terminal side --repo "$E_REPO" --lane fix2 --title "Game" --cwd "$E_REPO" --cmd "echo ran >'$E_TMP/ran'; exec sleep 5" --port 47778/udp >/dev/null
+s_id="$(ef '.terminals[-1].id')"
+# servers.sh add waits at its clock (Ctrl+C ends the wait), and it writes the file early first
+cat >"$E_TMP/bin/date" <<STUB
+#!/usr/bin/env bash
+case "\$(ps -o args= -p \$PPID)" in *"servers.sh add"*) : >"\$HERDR_STUB_DIR/early"; sleep 10 ;; esac
+exec $(command -v date) "\$@"
+STUB
+chmod +x "$E_TMP/bin/date"
+E_WAIT='Runs in' E_IN="$(ef '.terminals[-1].pane')" eopen "$s_id"
+euntil test -e "$E_TMP/early"
+ekey '\003'
+euntil eshows "Ended (exit code"
+rm -f "${E_TMP:?}/bin/date" "${E_TMP:?}/early"
+check_eq "the command never ran" "failed 130 no" "$(ef '.terminals[-1] | "\(.state) \(.exit)"') $([ -e "$E_TMP/ran" ] && echo ran || echo no)"
+sleep 1
+ekey '\r'
+eclose
 echo "== side pane: Ctrl+C, and a pane that is closed =="
-s2 "Dev server" "sleep 60"
-euntil estate "$s_id" running
+# the state says running before the command starts, so the command itself says that it runs
+s2 "Dev server" "echo up >'$E_TMP/up'; exec sleep 60"
+euntil test -s "$E_TMP/up"
 ekey '\003'
 euntil eshows "Ended (exit code"
 check "Ctrl+C ends the program, and the pane says it" "Ended (exit code 130)" "$(cat "$E_TMP/scr")"
+sleep 1
+ekey '\r'
+eclose
+# a Ctrl+C in the moment before the command starts counts too
+: >"$E_TMP/slow"
+s2 "Dev server" "echo ran >'$E_TMP/ran'; exec sleep 5"
+euntil test -e "$E_TMP/early"
+ekey '\003'
+euntil eshows "Ended (exit code"
+rm -f "${E_TMP:?}/slow" "${E_TMP:?}/early"
+check "Ctrl+C before the start: the pane says the end" "Ended (exit code 130)" "$(cat "$E_TMP/scr")"
+check_eq "and the command never ran" "failed 130 no" "$(ef '.terminals[-1] | "\(.state) \(.exit)"') $([ -e "$E_TMP/ran" ] && echo ran || echo no)"
 sleep 1
 ekey '\r'
 eclose

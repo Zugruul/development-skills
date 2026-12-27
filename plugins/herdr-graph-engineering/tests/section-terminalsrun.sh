@@ -88,6 +88,19 @@ else
     check_eq "a file of the step can be read by others" 644 "$(emode "$E_TMP/made")"
     check_eq "the file of the terminals cannot" 600 "$(emode "$E_FILE")"
     eend
+
+    echo "== terminals: Ctrl+C in the moment before the step starts =="
+    eadd "Stopped" "echo ran >'$E_TMP/ran'" >/dev/null
+    e_id="$(ef '.terminals[-1].id')"
+    : >"$E_TMP/slow"
+    eopen "$e_id"
+    ekey '\r'
+    euntil test -e "$E_TMP/early"
+    ekey '\003'
+    euntil estate "$e_id" failed
+    rm -f "${E_TMP:?}/slow" "${E_TMP:?}/early"
+    check_eq "the step never ran, and its end is kept" "failed 130 no" "$(ef '.terminals[-1] | "\(.state) \(.exit)"') $([ -e "$E_TMP/ran" ] && echo ran || echo no)"
+    eend
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true
