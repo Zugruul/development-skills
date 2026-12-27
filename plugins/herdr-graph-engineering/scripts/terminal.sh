@@ -882,7 +882,7 @@ main() {
         [ "$(plain "$cwd")" = "$cwd" ] || die "--cwd: a path with a control character" 2
         [ -n "$text" ] && [ "${#text}" -le 4000 ] || die "--cmd needs the program, at most 4000 characters" 2
         if looks_secret "$title" || looks_secret "$out"; then die "SECRET: the title or the command looks as if it holds a credential; it is never stored" 2; fi
-        ! grep -qE '(^|[^A-Za-z0-9_./-])(sudo|doas|su)([^A-Za-z0-9_./-]|$)' <<<"$text" || die "NOT OPENED: a person must type a password for this. That is the pane below the chat: terminal.sh add" 2
+        ! grep -qE '(^|[^A-Za-z0-9_.-])(sudo|doas|su|pkexec|runas)([^A-Za-z0-9_./-]|$)' <<<"$text" || die "NOT OPENED: a person must type a password for this. That is the pane below the chat: terminal.sh add" 2
         may_run "$text" "" "$cwd"
         not_refused "$text" "" ""
         for f in ${serve[@]+"${serve[@]}"}; do w="$(jq -c --arg f "$(plain "$f")" '. + [$f]' <<<"$w")"; done

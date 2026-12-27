@@ -53,7 +53,7 @@ It starts at once, takes no focus, and has the name of the task. The orchestrato
 | The agent is gone or was pruned | A tab in the workspace of the lane |
 | The lane has no workspace and no agent | Refused. Use the background shell, or `terminal.sh add` when a person must watch it |
 | The task has no lane | Refused, with the same two ways |
-| The command has `sudo` | Refused: a person must type, so it goes below the chat |
+| The command has `sudo`, `su`, `doas`, `pkexec` or `runas` | Refused: a person must type, so it goes below the chat |
 
 - **The lane owns it.** While it runs, the close of the lane is refused (`NOT CLOSED`), also with `--force`, and the tab of a finished agent stays open. Ask the user, then use `terminal.sh close --id N --yes` on their word. One that ended goes with the lane.
 - **When the program ends**, the pane stays with its last lines and the exit code. Enter closes it. No event and no notification comes: a person watches it. `terminal.sh result --id N` gives the state and the last lines.

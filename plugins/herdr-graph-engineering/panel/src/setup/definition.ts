@@ -244,7 +244,7 @@ export function readDefinition(raw: unknown): {ok: true; def: Definition} | {ok:
         if (cmd && script) bad(`${cat}.script`, `${w}"cmd" or "script", not both`);
         if (!cmd && !script) bad(cat, `${w}"cmd" or "script" is missing`);
         const on = t('on', 200);
-        if (on && !/^[A-Za-z0-9._@][A-Za-z0-9._10]*$/.test(on)) bad(`${cat}.on`, `${w}"on" must be one ssh name`);
+        if (on && !/^[A-Za-z0-9._@][A-Za-z0-9._@-]*$/.test(on)) bad(`${cat}.on`, `${w}"on" must be one ssh name`);
         const confirm = t('confirm', 40);
         if (confirm && !/^(?![qQ])[A-Za-z0-9_-]+$/.test(confirm)) bad(`${cat}.confirm`, `${w}"confirm" must be one word of letters, digits, - and _, that does not start with q`);
         const watch = list(c, 'watch', cat, w).filter((x, k): x is string => { if (typeof x === 'string' && x) return true; bad(`${cat}.watch[${k}]`, `${w}"watch" must have only paths of files`); return false; });
