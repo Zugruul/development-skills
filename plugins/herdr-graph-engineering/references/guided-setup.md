@@ -119,5 +119,7 @@ Give `env_file` only when the user wants the values in a file of the project. Ea
 
 - One file for the user alone (mode 600), outside each repository, written whole or not at all: `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/setups/ID/values.json`.
 - No value is in an argument, a log, the event, the result, the title of the pane or the scrollback. A secret never shows on the screen.
-- The guard of the data rules hook refuses each call of an agent that reads that pane, types in it, closes it, or reads that file. It reads the words of a call. It is not a wall of the operating system.
+- The guard of the data rules hook refuses each call of an agent that reads that pane, types in it, or closes it, its tab or its workspace.
+- It also refuses a call that names the file of the values or `values_file`, also by a glob, by the folder of the set-up, or by a search through a folder above it. Free are `run.json`, `result.json` and `definition.json`, by their whole names.
+- The guard reads the words of a call. It is not a wall of the operating system.
 - The screen opens no address while AFK is on or `auto-open-files` is off. It then shows the address.

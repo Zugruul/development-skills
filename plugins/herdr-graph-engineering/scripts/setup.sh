@@ -133,7 +133,7 @@ claimed() {
 # runs: a text that the user types for the chat must not reach the shell. SAY: where, or why not
 SAY=""
 seam_open() {
-    local id chat rows out="" pane="" tab="" envs=()
+    local id chat rows out="" pane="" tab="" in="" envs=()
     id="$(get id)"
     chat="$(session_json "$(get session)" | jq -r '.pane // ""')"
     [ -z "${XDG_STATE_HOME:-}" ] || envs+=(--env "XDG_STATE_HOME=$XDG_STATE_HOME")
@@ -151,7 +151,10 @@ seam_open() {
         pane="$(jq -r '.pane_id // ""' <<<"$out" 2>/dev/null)"
         [ -n "$pane" ] || { SAY="Herdr gave no pane"; return 1; }
     fi
-    record "$id" '. + {pane: $p, terminal_id: $t}' --arg p "$pane" --arg t "$(jq -r '.terminal_id // ""' <<<"$out")"
+    # its tab: the guard refuses to close it (src/setupguard.sh)
+    in="${tab:-$(jq -r '.tab_id // ""' <<<"$out")}"
+    [ -n "$in" ] || in="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""' 2>/dev/null)"
+    record "$id" '. + {pane: $p, terminal_id: $t, tab_id: $b}' --arg p "$pane" --arg t "$(jq -r '.terminal_id // ""' <<<"$out")" --arg b "$in"
     hx pane rename "$pane" "$(label)" >/dev/null 2>&1
     # the one text ever typed into the pane: this program and the id
     out="$(hx pane run "$pane" "exec bash $(printf '%q' "$HERE/setup.sh") run --id $id" 2>&1)" || { SAY="$(head -1 <<<"$out")"; hx pane close "$pane" >/dev/null 2>&1; return 1; }
@@ -214,7 +217,7 @@ cmd_open() { # file repo lane
     done
     E='{}'
     [ ! -f "$D/$id/run.json" ] || { E="$(cat "$D/$id/run.json")"; need_off; seam_tell close; }
-    record "$id" '{v: 1, id: $id, title: $t, session: $s, repo: $r, lane: $l, folder: $d, pane: "", terminal_id: "", pid: 0, ident: "", state: "opening", round: ((.round // 0) + 1), opened_at: ($now | todateiso8601), ended_at: "", need: ""}' \
+    record "$id" '{v: 1, id: $id, title: $t, session: $s, repo: $r, lane: $l, folder: $d, pane: "", terminal_id: "", tab_id: "", pid: 0, ident: "", state: "opening", round: ((.round // 0) + 1), opened_at: ($now | todateiso8601), ended_at: "", need: ""}' \
         --arg id "$id" --arg t "$title" --arg s "$SESSION" --arg r "$2" --arg l "$3" --arg d "$(cd "$(dirname "$1")" && pwd)" || die "could not record the set-up"
     { printf '%s\n' "$DEF" >"$D/$id/definition.json.t" && mv -f "$D/$id/definition.json.t" "$D/$id/definition.json"; } || die "could not write $D/$id/definition.json"
     # the result of an earlier round is not this one's

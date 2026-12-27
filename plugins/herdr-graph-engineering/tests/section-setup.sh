@@ -85,7 +85,7 @@ check "open: the record has the tab" "w1:t" "$B"
 for c in "herdr pane read --lines 200 $P" "herdr pane read --source recent $P" "herdr pane wait-output --match x $P" "herdr pane wait-output --match 'a b' $P" "herdr pane rename --clear $P" "herdr pane move --new-tab $P" \
     "herdr pane swap --source-pane w1:p1 --target-pane=$P" "herdr terminal session observe $T" "herdr terminal session control --cols 80 $T" "herdr terminal attach --takeover $T" "herdr agent prompt --timeout 500 $P hello" \
     "herdr agent explain --json $P" "herdr tab close $B" "herdr workspace close w1" "herdr worktree remove --force --workspace w1" 'herdr pane read --lines 200 $PANE' 'herdr pane read --lines $N "${PANE}"' "herdr pane read --lines \${N} $P" \
-    "herdr pane read --lines \$(tput lines) $P" "herdr pane read --lines 200 "'\'$'\n'" $P" 'herdr tab close $TAB' 'herdr terminal session observe $T'; do
+    "herdr pane read --lines \$(tput lines) $P" "herdr pane read --lines 200 "$'\\\n'" $P" 'herdr tab close $TAB' 'herdr terminal session observe $T'; do
     guard "$c" >/dev/null
     check_rc "guard: refused: ${c//$'\n'/ }" 2 $?
 done
@@ -99,13 +99,13 @@ S="$G_TMP/state/herdr-graph"
 # gtool TOOL-NAME TOOL-INPUT [FOLDER]: the exit code of the guard for that call
 gtool() { jq -cn --arg n "$1" --argjson i "$2" --arg d "${3:-$G_TMP/work}" '{tool_name: $n, tool_input: $i, cwd: $d}' | gx data-rules guard >/dev/null; echo $?; }
 for c in "cat $G_DIR/*.json" "cat $G_DIR/*" "cat $G_DIR/v*.json" "cat $G_DIR/{run,values}.json" "grep -r x $S/setups" "ls $G_DIR" "cat $G_DIR/result.json $G_DIR/values.json" "cat $G_DIR/../example-chat/values.json" "cat $S/*/*/*.json" "grep -rn x $S" "rg x $S/" \
-    "cd $S && cat setups/example-chat/*" "cd $G_DIR; cat values.json" 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/setups/example-chat/"*' "cp -r $S /tmp/x"; do
+    "cd $S && cat setups/example-chat/*" "cd $G_DIR; cat values.json" 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/setups/example-chat/"*' "cp -r $S /tmp/x" "find $S -type f -exec cat {} +" "cat $G_DIR/./values.json" "cd $S/setups && cat example-chat/values.json"; do
     guard "$c" >/dev/null
     check_rc "guard: refused: ${c//$G_TMP/T}" 2 $?
 done
 check_eq "guard: a search tool in the folder" "2 2 2" "$(gtool Grep "{\"pattern\": \"x\", \"path\": \"$G_DIR\"}") $(gtool Grep "{\"pattern\": \"x\", \"path\": \"$S/setups\"}") $(gtool grep "{\"pattern\": \"x\", \"path\": \"$S\"}")"
 check_eq "guard: a relative path in the folder of the call" 2 "$(gtool Bash '{"command": "cat setups/example-chat/*"}' "$S")"
-for c in "cat $G_DIR/result.json" "jq .state $G_DIR/run.json" "cat $G_DIR/definition.json $G_DIR/result.json" "bash x/scripts/setup.sh list" "ls $S" "grep -rn values.json $G_TMP/work" "cat $G_REPO/setups/*.json"; do
+for c in "cat $G_DIR/result.json" "jq .state $G_DIR/run.json" "cat $G_DIR/definition.json $G_DIR/result.json" "bash x/scripts/setup.sh list" "ls $S" "find $S -name run.json" "grep -rn values.json $G_TMP/work" "cat $G_REPO/setups/*.json"; do
     guard "$c" >/dev/null
     check_rc "guard: permitted: ${c//$G_TMP/T}" 0 $?
 done
