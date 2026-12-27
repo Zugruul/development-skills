@@ -6,31 +6,8 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=SCRIPTDIR/_setup.sh
 . "$HERE/_setup.sh"
-cat >"$G_TMP/bin/sudo" <<'STUB'
-#!/usr/bin/env bash
-[ "$1" != -k ] || exit 0
-read -rs -p "[sudo] password: " p </dev/tty; echo
-"$@"
-STUB
-chmod +x "$G_TMP/bin/sudo"
-C_FILE="$G_TMP/state/herdr-graph/terminals.json"
-cf() { jq -r "$1" "$C_FILE" 2>/dev/null; }
-# c_def COMMAND-WORDS: Application, Driver (a command), Room
-c_def() { cat >"$G_DEF" <<YAML
-id: example-chat
-title: Example Chat set-up
-steps:
-  - name: Application
-    why: People see this name.
-    field: {id: app_id, label: Application ID, secret: false, pattern: "^[0-9]{15,20}\$", form: It has 15 to 20 digits, example: "$G_ID"}
-  - name: Driver
-    why: Only root can install it.
-    command: {$1}
-  - name: Room
-    field: {id: room_id, label: Room ID, secret: false, pattern: "^[0-9]{15,20}\$", form: It has 15 to 20 digits, example: "$G_ROOM"}
-YAML
-}
-C_GOOD="cmd: \"sudo bash -c 'umask >>$G_TMP/did; exit \$(cat $G_TMP/code)'\", does: The driver is installed, types: your password, cwd: $G_TMP/work"
+# shellcheck source=SCRIPTDIR/_setupcommand.sh
+. "$HERE/_setupcommand.sh"
 c_def "$C_GOOD"
 
 echo "== a command step: check, trial and plain =="
@@ -70,10 +47,6 @@ check_eq "a closed set-up takes its steps with it" 0 "$(cf '.terminals | length'
 if [ -z "$G_TTY" ] || ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 20 ? 0 : 1)' 2>/dev/null; then
     echo "SKIP the way through: no script(1) or no Node 20"
 else
-P_IS() { [ "$(gj .state)" = "$1" ]; }
-c_state() { [ "$(cf '.terminals[-1].state')" = "$1" ]; }
-c_guard() { jq -cn --arg c "$1" --arg d "$G_TMP/work" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | gx data-rules guard >/dev/null; echo $?; }
-gclear() { : >"$G_TMP/scr"; }
 echo "== a command step: from the screen to the command =="
 echo 3 >"$G_TMP/code"
 : >"$G_TMP/did"
@@ -134,31 +107,6 @@ ev="$(gx notify list --session graph | grep -v acknowledged)"
 check_eq "one event for all of it" "1 0" "$(grep -c setup-done <<<"$ev") $(grep -c terminal- <<<"$ev")"
 check_eq "one pane, never closed by a step" "1 0" "$(grep -c '^pane split' "$G_TMP/calls.log") $(grep -c '^pane close' "$G_TMP/calls.log")"
 
-echo "== a command step: the word YES, and a pane that is closed =="
-gx notify ack --session graph --lane session --note x >/dev/null
-gx setup close --id example-chat >/dev/null
-c_def "cmd: echo changed >>$G_TMP/did, does: Live data changes, confirm: YES"
-: >"$G_TMP/did"
-gx setup open --file "$G_DEF" >/dev/null
-gopen 40 100
-check "a changed command is a new step" "Step 2 of 3: Driver" "$(gtext)"
-gkey '\r'
-guntil gshows "type YES"
-sleep 1.5; gkey '\r'; sleep 1
-check_eq "Enter alone starts nothing" "" "$(cat "$G_TMP/did")"
-for k in Y E S; do gkey "$k"; done
-gkey '\r'
-guntil gshows "Done (exit code 0)"
-check_eq "the word starts it" changed "$(cat "$G_TMP/did")"
-sleep 1.2; gclear; gkey '\r'; guntil gstep 2 "done"
-# opened again, and the pane is closed there
-sleep 1; gkey '\033[A'; gclear; gkey '\r'
-guntil gshows "type YES"
-p="$(ps -o ppid= -p "$(cf '.terminals[-1].pid')" | tr -d ' ')"
-case "$(ps -o args= -p "$p")" in *"setup.sh run --id example-chat"*) ghup ;; esac
-gclose
-guntil P_IS stopped
-check_eq "a closed pane: the set-up stopped, and nothing ran again" "stopped changed" "$(gj .state) $(cat "$G_TMP/did")"
 fi
 exec 7>&- 2>/dev/null
 rm -rf "${G_TMP:?}"

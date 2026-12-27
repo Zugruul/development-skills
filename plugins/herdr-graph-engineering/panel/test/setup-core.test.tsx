@@ -26,6 +26,7 @@ function rig(def: Definition = definition(), start?: Saved, change?: (p: Ports) 
     check: (c, values) => { r.asked.push({run: c.run, values}); return r.answers.shift() ?? {ok: true, say: 'Example Chat accepts it.'}; },
     open: async (u) => { r.opened.push(u); return ''; },
     copy: async (t) => { r.copied.push(t); return true; },
+    hand: () => null,
     envFault: () => '',
     envAdd: (path, pairs) => { r.envs.push({path, pairs}); return {ok: true, say: ''}; },
     end: (how) => { r.ended.push(how); },

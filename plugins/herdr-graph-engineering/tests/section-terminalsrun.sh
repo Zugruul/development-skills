@@ -20,12 +20,13 @@ else
     check_eq "and nothing ran" "" "$(cat "$E_TMP/did")"
     : >"$E_TMP/calls.log"
     # what the program had when the focus came: its number is in the entry, so no shell reads the keys
-    printf '#!/usr/bin/env bash\ncase "$1 $2" in "pane focus" | "tab focus") jq -r ".terminals[0] | if .pid > 0 then \"program\" else \"shell\" end" "%s" >>"%s/focus-saw" ;; esac\nexec "%s/stub-herdr/herdr" "$@"\n' "$E_FILE" "$E_TMP" "$FIX" >"$E_TMP/bin/herdr"
+    # shellcheck disable=SC2016
+    printf '#!/usr/bin/env bash\ncase "$1 $2" in "pane focus" | "tab focus") jq -r ".terminals[0].pid > 0" "%s" >>"%s/focus-saw" ;; esac\nexec "%s/stub-herdr/herdr" "$@"\n' "$E_FILE" "$E_TMP" "$FIX" >"$E_TMP/bin/herdr"
     chmod +x "$E_TMP/bin/herdr"
     E_TEXT='text for the chat\r' eopen 1
     euntil eshows "Enter start it   q decline it"
     check_eq "the program takes the focus, one time" "pane focus --pane w1:p1 --direction down" "$(ecalls | grep " focus ")"
-    check_eq "it has the pane by then: no shell reads a key" "program" "$(cat "$E_TMP/focus-saw")"
+    check_eq "it has the pane by then: no shell reads a key" "true" "$(cat "$E_TMP/focus-saw")"
     sleep 1
     check_eq "a text that was typed for the chat until then runs nothing" "waiting " "$(ef '.terminals[0].state') $(cat "$E_TMP/did")"
     rm -f "${E_TMP:?}/bin/herdr"
@@ -56,7 +57,7 @@ else
     euntil enoted "Terminal failed"
     check_eq "one notification tells the user, with the title and the exit code" 1 "$(enotes "Terminal failed: First (exit 4)")"
     check_absent "it holds no output" "out-line" "$(grep '^notification show Terminal' "$E_TMP/calls.log")"
-    check_eq "the end switches no focus and prompts no agent" "" "$(grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)' "$E_TMP/calls.log")"
+    check_eq "the end switches no focus and prompts no agent: only the first focus is there" "pane focus --pane w1:p1 --direction down" "$(grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)' "$E_TMP/calls.log")"
 
     echo "== terminals: a new command in the same pane, then done =="
     ex terminal set --id 1 --does "Another step runs" --cmd "echo third" >/dev/null

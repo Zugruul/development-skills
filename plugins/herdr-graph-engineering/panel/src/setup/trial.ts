@@ -3,7 +3,7 @@
 
 import type {Definition} from './definition.js';
 import {screen, textOf} from './screen.js';
-import {Setup, type Answer, type Ports} from './setup.js';
+import {Setup, type Answer, type Ended, type Ports} from './setup.js';
 
 export interface TrialOptions {
   readonly columns: number;
@@ -14,7 +14,13 @@ export interface TrialOptions {
 /** The ports of a trial: nothing leaves. tell gets what would open or be copied. */
 export function standIns(def: Definition, tell: (line: string) => void, end: Ports['end'], bad?: TrialOptions['bad']): Ports {
   let left = bad ? 1 : 0;
+  const command = (n: number): Ended => {
+    const c = def.steps[n - 1]?.command;
+    tell(`WOULD OPEN THE COMMAND ${c?.cmd ?? c?.script ?? ''}${c?.on ? ` on ${c.on}` : ''}`);
+    return n === bad?.step && !def.steps[n - 1]?.check && left-- > 0 ? {step: n, state: 'failed', code: 1} : {step: n, state: 'done', code: 0};
+  };
   return {
+    hand: command,
     save: () => '',
     check: (c): Answer => {
       const n = def.steps.findIndex((s) => s.check === c) + 1;
@@ -63,7 +69,7 @@ export async function trial(def: Definition, opt: TrialOptions): Promise<{ok: bo
       paste(invented(def, i));
       show('a paste');
     }
-    choose('check');
+    choose(st.command ? 'run' : 'check');
     enter();
     if (s.stateOf(i) !== 'done') {
       show('a check that is not good');
@@ -73,7 +79,7 @@ export async function trial(def: Definition, opt: TrialOptions): Promise<{ok: bo
         show(`"Go to step ${opt.bad.to}"`);
         s.go(i);
       }
-      choose('check');
+      choose(st.command && !st.check ? 'run' : 'check');
       enter();
     }
     if (s.stateOf(i) !== 'done') return fail(`step ${i + 1} (${st.name}) does not get done: ${s.point(i)?.say || s.note.text}`);

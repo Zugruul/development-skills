@@ -153,6 +153,7 @@ function stepRows(s: Setup, cols: number): Row[] {
       if (it) rows.push(button(it, focus, cols, 3)); else rows.push(...wrap(a.wait, cols - 6).map((t) => ({line: [{t: `      ${t}`, dim: true}]})));
     }
   });
+  if (st.command) rows.push(...paragraph(`It opens a command here${st.command.on ? `, for the computer ${st.command.on}` : ''}. You read it, and only you start it.`, cols), ...paragraph(`${st.command.does}.`.replace(/\.\.$/, '.'), cols));
   const field = fieldRows(s, focus, cols);
   if (field.length) rows.push(GAP, ...field);
   if (status.length) rows.push(GAP, ...status);
