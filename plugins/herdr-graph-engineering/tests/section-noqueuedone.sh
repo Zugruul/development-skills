@@ -40,6 +40,10 @@ for afk in off on; do
     check "the tick says it is ready to merge" "WAIT pr-$afk PR #$num is ready to merge" "$out"
     check_eq "one digest line after 2 ticks" 1 "$(ndready "pr-$afk")"
     check_eq "no question" 0 "$(neopen "pr-$afk")"
+    ne lane node --repo "$NE_REPO" --lane "pr-$afk" --node impl --status waiting >/dev/null 2>&1
+    yq -i '.state = "working"' "$ND_D/pr-$afk.yaml"
+    (cd "$NE_REPO" && ne engine tick --act --repo "$NE_REPO" --lane "pr-$afk" --no-gh >/dev/null 2>&1)
+    check_eq "the lane works again: its line goes" 0 "$(ndready "pr-$afk")"
     echo "== noqueue, AFK $afk: a close that a check stops =="
     check "the lane closes" "yes" "$([ -f "$ND_D/closed/cl-$afk.yaml" ] && echo yes || echo "no: $(grep "cl-" <<<"$out")")"
     check "the folder is still there, with its work" "work" "$(cat "$NE_TMP/wt-cl-$afk/new.txt")"

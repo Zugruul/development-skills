@@ -165,6 +165,8 @@ check "the full evidence stays in the finding record" "rss 300 MB" "$(jq -r '.fi
 check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
 M_OUT="$(mf_raise F2 user)"
 check_rc "a user-tier finding is acted on only with a decide.sh class" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+echo "it is right" >"$M_TMP/opinion.md"
+check "an opinion file with no --opinion is never taken as a yes" "say what the second opinion says" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --class retry --note "retry" --second-opinion "$M_TMP/opinion.md" 2>&1)"
 mf_raise F3 safe >/dev/null
 check "act with AFK off: recorded with decide.sh too" "ROUTED F3 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
 ms session afk on >/dev/null 2>&1
