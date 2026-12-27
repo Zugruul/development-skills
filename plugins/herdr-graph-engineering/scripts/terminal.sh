@@ -551,14 +551,19 @@ decline() {
 # far TEXT: the step on the other computer. Each value is one quoted word for the shell there
 FAR='cd -- "$1" || exit 1; drop() { ! command -v sudo >/dev/null 2>&1 || sudo -k </dev/null >/dev/null 2>&1; }; drop; trap : INT; bash -c "$2" "$0"; rc=$?; drop; exit "$rc"'
 far() {
-    local name
-    name="$(basename "$(get script)")"
-    ssh -t "$(get host)" "bash -c $(sq "$FAR") $(sq "${name:-step}") $(sq "$(get cwd)") $(sq "$1")"
+    local name host
+    name="$(basename "$(get script)")" host="$(get host)"
+    name="bash -c $(sq "$FAR") $(sq "${name:-step}") $(sq "$(get cwd)") $(sq "$1")"
+    [ "$STOP" -eq 0 ] || return 130
+    ssh -t "$host" "$name"
 }
+# STOP: 1 after a Ctrl+C (trap 'STOP=1' INT). A command that did not start yet then never starts, and its end is 130, as the
+# one of a command that Ctrl+C ended. All that takes time is before the last look at STOP
+STOP=0
 # start: the user started what the screen shows. 1: something changed, so it is shown again
 start() {
-    local cwd host now out rc state i=0
-    cwd="$(get cwd)" host="$(get host)"
+    local cwd host script now out rc state i=0
+    cwd="$(get cwd)" host="$(get host)" script="$(get script)"
     step_text
     [ "$(hash_of "$TEXT")" = "$SHOWN" ] || { NOTE="NOT STARTED: the script changed since it was shown. Read it again."; return 1; }
     now="$(sums)"
@@ -582,10 +587,13 @@ start() {
     flush
     stty "$SAVED" 2>/dev/null
     # Ctrl+C ends the step, not this program; there is no shell that could continue a stopped one
-    trap ':' INT
+    STOP=0
+    trap 'STOP=1' INT
     stty susp undef 2>/dev/null
     drop_sudo
-    if [ -n "$host" ]; then far "$SHOWN_TEXT"; else (umask "$USER_UMASK"; cd "$cwd" && exec bash -c "$SHOWN_TEXT" "$(get script)"); fi
+    if [ -n "$host" ]; then far "$SHOWN_TEXT"
+    elif [ "$STOP" -eq 1 ]; then (exit 130)
+    else (umask "$USER_UMASK"; cd "$cwd" && exec bash -c "$SHOWN_TEXT" "$script"); fi
     rc=$?
     drop_sudo
     stty "$SAVED" 2>/dev/null
@@ -659,19 +667,20 @@ serve_check() {
 # run_side: the program of a side pane. It starts at once; the pane is the user's to watch and to type in. With no trap for
 # a hang-up, a closed pane ends this program, and then the system ends the command too: nothing runs on unseen
 run_side() {
-    local rc state k ARGS=()
+    local rc state k cwd run ARGS=()
     if [ ! -t 0 ] || [ ! -t 1 ] || { [ -n "${HERDR_PANE_ID:-}" ] && [ "$HERDR_PANE_ID" != "$(get pane)" ]; }; then die "NOT RUN: a side pane runs only in its own pane" 6; fi
-    REV="$(get rev)"
-    (claim && begin) || exit 6
+    REV="$(get rev)" cwd="$(get cwd)" run="$(get cmd)"
+    # Ctrl+C ends the command, not this program; there is no shell that could continue a stopped one
+    trap 'STOP=1' INT
+    (trap '' INT; claim && begin) || exit 6
     SAVED="$(stty -g)"
     trap 'exit_hook' EXIT
     printf '\033]0;%s\007 %s\n\n    %s\n\n %s\n\n' "$(get title)" "$(c 1 "$(get title)")" "$(get cmd)" "$(c 2 "Runs in $(get cwd). Ctrl+C ends it.")"
-    # Ctrl+C ends the command, not this program; there is no shell that could continue a stopped one
-    trap ':' INT
     stty susp undef 2>/dev/null
     serve_args
-    if [ "${#ARGS[@]}" -gt 0 ]; then (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash "$HERE/servers.sh" run ${ARGS[@]+"${ARGS[@]}"} -- bash -c "$(get cmd)")
-    else (umask "$USER_UMASK"; cd "$(get cwd)" && exec bash -c "$(get cmd)"); fi
+    if [ "$STOP" -eq 1 ]; then (exit 130)
+    elif [ "${#ARGS[@]}" -gt 0 ]; then (umask "$USER_UMASK"; cd "$cwd" && exec bash "$HERE/servers.sh" run ${ARGS[@]+"${ARGS[@]}"} -- bash -c "$run")
+    else (umask "$USER_UMASK"; cd "$cwd" && exec bash -c "$run"); fi
     rc=$?
     stty "$SAVED" 2>/dev/null
     state="done"
