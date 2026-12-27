@@ -41,8 +41,8 @@ h lane new --repo "$H_REPO" --lane hstack --pattern-file "$H_TMP/stack.yaml" --i
 for n in review-1 review-2 cross; do hnode --lane hstack --node "$n" --status "done" --result pass --ref "$H_TMP/draft.md"; done
 check "the stack's approve posts: only the user can say yes" "PERSON approve final" "$(hready hstack)"
 hnode --lane hstack --node approve --status "done" --result fail
-check "its posts are skipped" "SKIP post-1" "$(hready hstack)"
-hnode --lane hstack --node post-1 --status skipped; hnode --lane hstack --node post-2 --status skipped
+h engine tick --repo "$H_REPO" --lane hstack --wait --no-gh >/dev/null 2>&1
+check_eq "its posts are skipped" "skipped skipped" "$(yq -r '.nodes."post-1".status + " " + .nodes."post-2".status' "$H_REPO/.git/herdr-graph/hstack.yaml")"
 check "and the stack is done" "lane is done" "$(hready hstack)"
 
 rm -rf "$H_TMP"

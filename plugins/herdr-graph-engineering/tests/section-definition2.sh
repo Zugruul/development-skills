@@ -121,7 +121,8 @@ bd lane new --repo "$B_REPO" --lane ra --pattern solo --idea x --gate true --def
 bd lane node --repo "$B_REPO" --lane ra --node done-review --status running --agent codex-ra --kind codex >/dev/null 2>&1
 bd lane node --repo "$B_REPO" --lane ra --node done-review --status "done" --result pass >/dev/null 2>&1
 bd lane done-extra --repo "$B_REPO" --lane ra --met 1 >/dev/null
-out="$(bd "done" reapply --repo "$B_REPO" --lane ra --file "$FULL" 2>&1)"
+check "with no words of the user: refused" "NO WORDS" "$(bd "done" reapply --repo "$B_REPO" --lane ra --file "$FULL" 2>&1)"
+out="$(bd "done" reapply --repo "$B_REPO" --lane ra --file "$FULL" --words "use the full definition" 2>&1)"
 check "reapply by the user" "REAPPLIED ra" "$out"
 check "the done-review result is cleared, to run again" "waiting" "$(bl ra '.nodes."done-review".status')"
 check "with the new rounds" "2" "$(bl ra '.graph."done-review".retry.max')"
@@ -129,10 +130,10 @@ check "the new custom is unmet, with a new id" "it runs false" "$(bl ra '[.done_
 check_absent "the old met flag does not attach" "old check true" "$(bl ra '[.done_extra[] | select(.dropped // false | not) | "\(.text) \(.met)"] | join(",")')"
 check "a history line" "definition reapplied" "$(bl ra '.history | join("\n")')"
 bd session afk on >/dev/null 2>&1
-check "refused under AFK" "REFUSED" "$(bd "done" reapply --repo "$B_REPO" --lane ra --file "$FULL" 2>&1)"
+check "under AFK with no words: refused" "NO WORDS" "$(bd "done" reapply --repo "$B_REPO" --lane ra --file "$FULL" 2>&1)"
 bd session afk off >/dev/null 2>&1
 check "refused from the engine" "REFUSED" "$(HERDR_GRAPH_IN_TICK=1 bash -c "cd '$B_REPO' && XDG_CONFIG_HOME='$B_TMP/config' bash '$PLUGIN/scripts/done.sh' reapply --repo '$B_REPO' --lane ra --file '$FULL'" 2>&1)"
-check "refused for a merged or done lane" "REFUSED" "$(bd "done" reapply --repo "$B_REPO" --lane rb --file "$FULL" 2>&1)"
+check "refused for a merged or done lane" "REFUSED" "$(bd "done" reapply --repo "$B_REPO" --lane rb --file "$FULL" --words "use it" 2>&1)"
 
 echo "== definition: test_done_skill_points (F.4) =="
 SK="$PLUGIN/skills/definition-of-lane-done/SKILL.md"

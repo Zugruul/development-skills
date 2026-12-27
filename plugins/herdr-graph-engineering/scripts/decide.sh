@@ -21,6 +21,8 @@
 #       and dispose.sh (--by), which check their own conditions. data-request only by data-rules.sh and
 #       fetch.sh (--by data-rules): an audit line, ids only, never a decision without the user.
 #   decide.sh list [--unseen] [--json]     the decisions
+#   decide.sh over --by engine --lane L [--repo DIR]   (engine.sh) the unseen "ready to merge" line of a lane that is
+#       not ready any more, or merged, goes: the digest never says what no longer holds
 #   decide.sh digest                       the unseen ones: "Decided" (hard to undo first), then "Needs you"
 #   decide.sh seen                         mark them shown
 #   --tier N of an older call is accepted and does nothing.
@@ -44,9 +46,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="decide.sh add|list|digest|seen [options] (see the header of decide.sh)"
+USAGE="decide.sh add|over|list|digest|seen [options] (see the header of decide.sh)"
 cmd="${1:-}"
-case "$cmd" in add | list | digest | seen) shift ;; *) usage "$USAGE" ;; esac
+case "$cmd" in add | over | list | digest | seen) shift ;; *) usage "$USAGE" ;; esac
 class="" person="" says="" safer="" lane="" repo="$(pwd)" node="" what="" why="" source="" opinion="" reversible="" undo="" session="" by="" unseen=0 as_json=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -185,6 +187,11 @@ add)
         --arg src "$source" --arg op "$opinion" --arg rv "$reversible" --arg u "$undo"
     id="$(jq -r '.decisions[-1].id' <<<"$OUT")"
     case "$class" in needs-person | ready-to-merge) printf 'DIGEST %s\n' "$id" ;; *) printf 'DECIDED %s %s\n' "$id" "$class" ;; esac ;;
+over)
+    [ "$by" = engine ] && [ -n "$lane" ] || die "NOT REMOVED: over is run only by engine.sh" 6
+    entry="$(repo_entry "$repo")" && root="${entry#*$'\t'}" || root="$repo"
+    update '.decisions = [(.decisions // [])[] | select((.class == "ready-to-merge" and .lane == $l and .repo == $r and .seen != true) | not)]' --arg l "$lane" --arg r "$root"
+    echo OVER ;;
 list)
     # the archived ones first (all seen, older), then the session file's
     session_json "$session" | jq -r --argjson u "$unseen" --argjson j "$as_json" --slurpfile a <(cat "$archive" 2>/dev/null) \

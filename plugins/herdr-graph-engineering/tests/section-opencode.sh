@@ -69,15 +69,15 @@ os lane new --repo "$O_REPO" --lane q --pattern investigate --idea x --owner gra
 os lane ask --person access --repo "$O_REPO" --lane q --text "merge order?" >/dev/null
 out="$(drive w1:p1 "$(sc "$SES" "$(idle)")")"
 check "a turn that leaves a question unasked is continued" "CALL promptAsync ses_main" "$out"
-check "with the reason" "open questions not yet put to the user: q #1" "$out"
+check "with the reason" "nobody put them to the user yet: q #1" "$out"
 check "keeping the agent the user chats with" '"agent":"build"' "$(drive w1:p1 "$(sc "$SES" '{"chat": {"session": "ses_main", "text": "hi"}}' "$(idle)")")"
 out="$(O_MAX=1 drive w1:p1 "$(sc "$SES" "$(idle)" "$(idle)" '{"waitCall": 1500}')")"
-check "only once in a row" "1" "$(grep -c 'open questions not yet put' <<<"$out")"
+check "only once in a row" "1" "$(grep -c 'nobody put them to the user yet' <<<"$out")"
 os lane asked --repo "$O_REPO" --lane q --id 1 >/dev/null
 os session afk on >/dev/null
 out="$(drive w1:p1 "$(sc "$SES" '{"chat": {"session": "ses_main", "text": "how is it going?"}}')")"
 check "under AFK a message gets the reminder as a hidden part" '"synthetic":true' "$out"
-check "that opens no dialog" "Open no question dialog" "$out"
+check "that opens no dialog" "Open no dialog" "$out"
 check_absent "and never asks if they are still away" "still away" "$out"
 check "tied to the message" '"messageID":"msg_1"' "$out"
 os session afk off >/dev/null

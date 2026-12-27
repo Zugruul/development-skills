@@ -257,7 +257,7 @@ else
     K_ST="$K_SRC/state"
     (cd "$K_TMP" && node "$PLUGIN/panel/dist/panel.mjs" --mock --dump-fixture "$K_SRC/with-lanes/.git/herdr-graph/view.json" >/dev/null 2>&1)
     mkdir -p "$K_ST/herdr-graph/sessions" "$K_ST/herdr-graph/gh" "$K_TMP/count-bin"
-    printf 'needs:\n  - id: 1\n    text: pick-a-name-need\n    prompts: [use foo]\n' >"$K_ST/herdr-graph/sessions/orch-1.yaml"
+    printf 'needs:\n  - id: 1\n    text: pick-a-name-need\n    person: access\n    prompts: [use foo]\n' >"$K_ST/herdr-graph/sessions/orch-1.yaml"
     printf '{"stale_since":"2026-12-01T01:02:00Z","backoff_until":"2026-12-01T01:17:00Z","kind":"ratelimit"}\n' >"$K_ST/herdr-graph/gh/status.json"
     for t in jq yq git herdr; do
         real="$(command -v "$t")"

@@ -340,6 +340,7 @@ N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
 check_absent "an event reconcile asks nothing" "cleanup-ready" "$(ns notify list --session graph)"
 ns notify reconcile --session graph --full >/dev/null 2>&1
+ns lane ask --person access --repo "$N_REPO" --lane s --kind human --text "Sign in to the preview?" >/dev/null
 sid="$(ns lane show --repo "$N_REPO" --lane s --json | jq -r '.questions[-1].id')"
 ns lane asked --repo "$N_REPO" --lane s --id "$sid" >/dev/null; nrec
 check "once asked it waits for the user" "s/- awaiting-user" "$(ns notify list --session graph)"

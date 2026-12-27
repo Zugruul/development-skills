@@ -2,7 +2,7 @@
 # section-queuednever.sh -- sourced by run-tests.sh; do not run standalone.
 # A queued lane that does not start by its condition: one whose agent runs already leaves QUEUED, and one whose
 # start condition can never hold (the lane it waits for ended without a merge, or does not exist) says why and
-# asks the user once. The start itself: section-queuedmove.sh.
+# is one line for the orchestrator. The start itself: section-queuedmove.sh.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 M_TMP="$(mktemp -d)"
@@ -47,16 +47,11 @@ check "done:LANE too" "working" "$(ml m9 .state)"
 # closed without a merge: it never comes
 mnew n1 merged:dep2
 out="$(mv_ engine tick --repo "$M_REPO" 2>&1)"
-check "a lane that waits for a lane closed without a merge says so" "DO n1 start-never: lane dep2 closed without a merge" "$out"
+check "a lane that waits for a lane closed without a merge says so" "DO n1 decide start-never: lane dep2 closed without a merge" "$out"
 check "it stays queued" "queued" "$(ml n1 .state)"
 check "its row says why" "lane dep2 closed without a merge" "$(jq -r '.[] | select(.lane == "n1") | .start.text' "$M_DIR/view.json")"
-check "it waits under needs you" "=needs=" "=$(mrow view.json n1)="
-check "with one question and its two answers" "1 start Start it now,Close it" "$(yq -o=json -I0 .questions "$M_DIR/n1.yaml" | jq -r '"\(length) \(.[0].kind) \(.[0].options | join(","))"')"
-mv_ engine tick --repo "$M_REPO" >/dev/null 2>&1
-check "the next tick asks no second one" "=1=" "=$(ml n1 '.questions | length')="
-mv_ lane answer --repo "$M_REPO" --lane n1 --id 1 --text "leave it" --by user >/dev/null 2>&1
-mv_ engine tick --repo "$M_REPO" >/dev/null 2>&1
-check "nor after an answer" "=1=" "=$(ml n1 '.questions | length')="
+check "it waits for nobody: it stays under queued" "=queued=" "=$(mrow view.json n1)="
+check "with no question" "=0=" "=$(yq -o=json -I0 .questions "$M_DIR/n1.yaml" | jq 'length')="
 mafter n1 user
 check "a new condition clears the reason" "=null=" "=$(ml n1 '.queue.never')="
 # no lane of that name: it can still be made, so the question comes only after 10 minutes
@@ -66,10 +61,9 @@ check "a lane that does not exist yet is a wait" "WAIT n2 queued: starts after l
 check "with no question" "=0=" "=$(ml n2 '.questions | length')="
 yq -i '.queue.since = "2026-01-01T00:00:00Z"' "$M_DIR/n2.yaml"
 out="$(mv_ engine tick --repo "$M_REPO" 2>&1)"
-check "after 10 minutes it is a question" "DO n2 start-never: no lane later in this repository" "$out"
-check "one" "=1=" "=$(ml n2 '.questions | length')="
+check "after 10 minutes it is a decision" "DO n2 decide start-never: no lane later in this repository" "$out"
+check "with no question then" "=0=" "=$(ml n2 '.questions | length')="
 mafter n2 now
-check "the start withdraws it" "=0=" "=$(ml n2 '[.questions[] | select(.answer == null)] | length')="
 mv_ engine tick --repo "$M_REPO" >/dev/null 2>&1
 check "and the lane is one row in its new group" "=working=" "=$(mrow view.json n2)="
 

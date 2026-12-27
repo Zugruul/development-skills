@@ -8,13 +8,14 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 
 echo "== extraworktree: every place that offers worktree choices names the new option =="
 X_OPT="Same lane, new Git worktree"
-for f in references/worktree-options.md skills/orchestrate/SKILL.md references/router.md references/running.md references/concurrency.md \
+for f in references/worktree-options.md skills/orchestrate/SKILL.md references/concurrency.md \
     roles/implementer.md roles/fast-implementer.md roles/hotfix-implementer.md roles/atomic-implementer.md; do
     check "$f names the option" "$X_OPT" "$(cat "$PLUGIN/$f")"
 done
+for f in references/router.md references/running.md; do check "$f points to the options" "worktree-options.md" "$(cat "$PLUGIN/$f")"; done
 check "the herdr:worktree skill names it" "$X_OPT" "$(cat "$PLUGIN/../herdr/skills/worktree/SKILL.md")"
 X_REF="$(cat "$PLUGIN/references/worktree-options.md")"
-for o in "Herdr worktree" "Pure Git worktree" "Skip" "(Recommended)" "lane.sh own" "--extra"; do
+for o in "Herdr worktree" "Pure Git worktree" "Skip" "lane.sh own" "--extra"; do
     check "the reference keeps: $o" "$o" "$X_REF"
 done
 

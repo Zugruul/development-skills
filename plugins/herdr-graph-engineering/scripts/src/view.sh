@@ -138,7 +138,7 @@ SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktre
 # VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
 # none of them keeps the cache. When view_build comes to use a jq program or a function of another file
 # for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
-VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals queue startwhen state uiasks view"
+VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals person queue startwhen state uiasks view"
 
 # view_cache_code: the checksum of the VIEW_CODE_FILES. It covers the rules by which engine.sh skips a
 # cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is not in it, so a rule a cached lane

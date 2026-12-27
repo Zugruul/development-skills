@@ -142,7 +142,7 @@ check "read once" "NO MESSAGES" "$(ms monitor inbox --repo "$M_REPO" --monitor m
 M_OUT="$(mf_raise F1 safe)"
 check "raised again: a new round" "RERAISED F1 round 2" "$M_OUT"
 check "a new event for the new round" "monitor-finding F1" "$(ms notify list --session graph 2>&1 | grep -v acknowledged)"
-M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
+M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --person access --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
 check "routed to the user: a NEEDS YOU question" "ROUTED F1 to user: question" "$M_OUT"
 check "in the orchestrator's words, with the finding" "I recommend a rerun" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
 M_QT="$(ml mon '.questions[] | select(.kind == "finding") | .text')"
@@ -152,7 +152,7 @@ check_eq "the sections in order: what is wrong, why it matters, options, details
 check_absent "no raw joined record in the question" "| evidence:" "$M_QT"
 check "the options are answer choices too" '["fix it (recommended)","watch it longer","dismiss"]' "$(yq -o=json -I=0 '.questions[] | select(.kind == "finding") | .options' "$M_DIR/mon.yaml")"
 ms monitor finding raise --repo "$M_REPO" --monitor mon --id F17 --symptom "the build waits" --evidence "$(printf 'p95 812 ms; loops 2; tick 9 s; rss 300 MB | %0300d' 0)" --action none --tier user --confidence medium --undo none >/dev/null 2>&1
-ms monitor finding route --repo "$M_REPO" --monitor mon --id F17 --to user --note "your call" >/dev/null 2>&1
+ms monitor finding route --repo "$M_REPO" --monitor mon --id F17 --to user --person access --note "your call" >/dev/null 2>&1
 M_QT="$(ml mon '.questions[] | select(.source == "F17") | .text')"
 check "no proposed action: the 2 default options" "1. start a fix lane: a lane finds and fixes the cause
 2. dismiss: close the finding, nothing changes" "$M_QT"
@@ -164,12 +164,11 @@ check "it points to the full evidence" "Full evidence: $M_FF (finding F17, round
 check "the full evidence stays in the finding record" "rss 300 MB" "$(jq -r '.findings.F17.evidence' "$M_SF")"
 check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
 M_OUT="$(mf_raise F2 user)"
-check_rc "a user-tier finding is acted on only with a decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+check_rc "a user-tier finding is acted on only with a decide.sh class" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
 mf_raise F3 safe >/dev/null
-check "act with AFK off: recorded" "ROUTED F3 to act (AFK off" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
+check "act with AFK off: recorded with decide.sh too" "ROUTED F3 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
 ms session afk on >/dev/null 2>&1
 mf_raise F4 safe >/dev/null
-check_rc "under AFK an action needs its decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --note "retry" >/dev/null 2>&1; echo $?)"
 check "under AFK it is recorded with decide.sh" "ROUTED F4 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --class retry --note "retry impl" 2>&1)"
 check "the decision names the finding" "finding F4: retry impl" "$(ms decide list 2>&1)"
 check_rc "to the user with no reason: refused" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" >/dev/null 2>&1; echo $?)"
@@ -304,7 +303,7 @@ check "it names the change" "CHANGED: lane mo2 is done now, not monitoring" "$M_
 # orchestrator routes it to the user: one NEEDS YOU question of kind finding
 mraise() {
     ms monitor finding raise --repo "$M_REPO" --monitor "$1" --id "$2" --symptom "$3" --evidence "a check line" --action "none" --tier user --confidence high --undo "none" >/dev/null 2>&1
-    [ "${4:-}" != user ] || ms monitor finding route --repo "$M_REPO" --monitor "$1" --id "$2" --to user --note "$3: your call" >/dev/null 2>&1
+    [ "${4:-}" != user ] || ms monitor finding route --repo "$M_REPO" --monitor "$1" --id "$2" --to user --person access --note "$3: your call" >/dev/null 2>&1
 }
 echo "== monitoring: STOP moves it to DONE with its final report; open questions stay =="
 mlane mst monitor --input targets="mt1"
@@ -579,12 +578,8 @@ check_eq "win_path: on WSL the Windows form" 'F:\a\b.yaml' "$(env WSL_DISTRO_NAM
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"
-echo "== monitor: AFK dismisses a duplicate finding with the settings skill's command (review round 2) =="
-# the command is read from the settings skill's tier 1 table and run as written
-# shellcheck disable=SC2016  # literal backticks
-M_DCMD="$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$PLUGIN/skills/settings/SKILL.md" | grep -F 'a duplicate monitor finding' | grep -o '`monitor.sh finding route [^`]*`' | head -1 | tr -d '`')"
-check "the dismissal names the monitor lane" "--monitor <monitor lane>" "$M_DCMD"
-check "and the duplicate finding" "--id <duplicate id>" "$M_DCMD"
+echo "== monitor: a duplicate finding is dismissed with a note =="
+M_DCMD='monitor.sh finding route --repo <root> --monitor <monitor lane> --id <duplicate id> --to dismiss --note "dismissed duplicate of <first id>"'
 mf_raise F7 safe >/dev/null; mf_raise F8 safe >/dev/null
 M_DCMD="${M_DCMD//<root>/\"$M_REPO\"}"; M_DCMD="${M_DCMD//<monitor lane>/mon}"; M_DCMD="${M_DCMD//<duplicate id>/F8}"; M_DCMD="${M_DCMD//<first id>/F7}"
 M_OUT="$(eval "ms monitor ${M_DCMD#monitor.sh }" 2>&1)"; M_RC=$?

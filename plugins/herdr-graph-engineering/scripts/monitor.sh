@@ -913,8 +913,8 @@ do_finding() {
                 # recorded in the same way with AFK on and off
                     out="$(bash "$HERE/decide.sh" add --repo "$repo" --class "${class:-choice}" --lane "$mon" \
                         --what "finding $id: $(jq -r .action <<<"$f")" --why "$note" --source "monitor $mon finding $id round $round" \
-                        --reversible "$(case "$(jq -r .undo <<<"$f")" in (none | "") echo no ;; (*) echo yes ;; esac)" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
-                        ${opinion:+--second-opinion "$opinion" --opinion "${says:-agrees}"} 2>&1)"; rc=$?
+                        --reversible "$(jq -r 'if (.undo // "none") != "none" then "yes" elif .tier == "safe" then "partly" else "no" end' <<<"$f")" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
+                        ${opinion:+--second-opinion "$opinion" --opinion "$says"} 2>&1)"; rc=$?
                     [ "$rc" -eq 0 ] || die "NOT ROUTED: $out" "$rc"
                     q="$(sed -n 's/^DECIDED \([0-9]*\).*/\1/p' <<<"$out")"
                 ;;

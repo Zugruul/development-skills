@@ -1025,6 +1025,7 @@ act() { # repo file
     esac
     case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj"; late_results "$r" "$n" "$lj" ;; esac
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
+    case "$st" in planning | working | reviewing | merged) ready_over "$r" "$n" "$sess" ;; esac
     # the lane's lifecycle (lifecycle.sh, references/lifecycle.md): its stages move with the lane, and
     # a lifecycle lane stays open after the merge until its last stage (the merged and done steps below)
     case "$st" in
@@ -1292,6 +1293,13 @@ ready_line() {
     session_json "$3" | jq -e --arg r "$1" --arg l "$2" --arg w "PR #$4" '(if .afk.state == "on" then .afk.since // "" else "" end) as $s
         | any((.decisions // [])[]; .class == "ready-to-merge" and .lane == $l and .repo == $r and .what == $w and .at >= $s)' >/dev/null 2>&1 ||
         bash "$HERE/decide.sh" add --by engine --session "$3" --class ready-to-merge --lane "$2" --repo "$1" --what "PR #$4" --why "auto-merge is off for it" >/dev/null 2>&1 || true
+}
+
+# ready_over REPO LANE SESSION: the lane is not ready to merge any more (it works again, or it merged): its digest line goes
+ready_over() {
+    grep -qs 'class: ready-to-merge' "$(session_dir)/$3.yaml" || return 0
+    ! session_json "$3" | jq -e --arg r "$1" --arg l "$2" 'any((.decisions // [])[]; .class == "ready-to-merge" and .lane == $l and .repo == $r and .seen != true)' >/dev/null 2>&1 ||
+        bash "$HERE/decide.sh" over --by engine --session "$3" --lane "$2" --repo "$1" >/dev/null 2>&1 || true
 }
 
 # late_results REPO LANE LANE-JSON: each result report.sh kept for a node that was not running (a
