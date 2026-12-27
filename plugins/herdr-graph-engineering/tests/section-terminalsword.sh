@@ -131,8 +131,8 @@ else
     euntil eev "terminal-failed 7"
     check "the end is an event for the orchestrator" "session/- terminal-failed 7" "$(ex notify list --session graph)"
     check "its message holds the number, never a text" "graph: session/- terminal-failed #7" "$(ex notify take --session graph)"
-    euntil enone
-    check_rc "the NEEDS YOU item is gone" 0 $?
+    fneed() { [ "$(eneeds | jq -r ".[0].title")" = "Failed: First (exit 4)" ]; }; euntil fneed
+    check_rc "the NEEDS YOU item stays with the pane, and says it" 0 $?
     check_eq "what the user typed is in no file, no event and not on the screen" "" "$(grep -rl "hunter2-typed" "$E_TMP/state" "$E_TMP/scr" "$E_TMP/calls.log" "$E_TMP/did")"
     check_absent "the state holds no output" "out-line" "$(ef 'del(.terminals[].cmd)')"
     check "a failed one says that it stays open" "stays open" "$(cat "$E_TMP/scr")"

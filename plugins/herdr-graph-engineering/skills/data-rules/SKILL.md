@@ -30,7 +30,7 @@ On "None", run `bash "../../scripts/data-rules.sh" setup --none --words "<the us
 The setup is a dialog in a terminal. The typed text goes straight to the script, with no model between. Never run this setup yourself, and never ask the user to type the confirmation in this chat: the tool guard denies an agent's setup, except `setup --none --words` (previous section).
 
 1. Tell the user, in these words: "The data rules are set in a terminal, not in this chat: never type protected text or the confirmation line here."
-2. Give the command to run in a terminal (a Herdr popup pane, or the user's own terminal): `bash "<the absolute path of ../../scripts>/data-rules.sh" setup`.
+2. Give the command to run in a terminal that the user opens (a Herdr popup pane, or their own terminal): `bash "<the absolute path of ../../scripts>/data-rules.sh" setup`. This is a different case from a prepared terminal: no agent may start or prepare this setup, so you make no pane and no item for it.
 3. Say what the dialog asks: "Do you handle PHI or PII, or must some tasks use a specific agent because of a BAA?" No: the user types `none`. Yes: the user picks the profiles that may handle protected data, the tags (`phi`, `pii`, `baa`), types the confirmation line the dialog shows, then marks the protected sources and vendors.
 4. When the user says it is done, run `status` and show the state.
 
