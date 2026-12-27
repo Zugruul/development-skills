@@ -6,6 +6,9 @@
 #       DEFINITION <repo|team|user|pattern> <path|->, then the file's YAML (PROBLEM when broken)
 #   done.sh set --level session|repo|team|user --file F [--confirm] [--repo DIR]   validate, then write the
 #       level's file (team: only with --confirm, after the user's second yes; the user commits it)
+#   done.sh reapply --lane L --words WORDS [--file F]    an open lane takes the definition in force (or F), only on the
+#       user's word, with AFK on and off. WORDS: only words from a message of the user, exactly, never words that the
+#       orchestrator wrote or changed; a lane note keeps them with the time. Refused in a tick and in a lane agent
 #   done.sh clear --level session|repo|team|user [--repo DIR]  remove that level's file
 # A lane copies the definition once, at lane.sh new (--definition FILE|none for the lane level).
 # Exit codes: 0 ok, 2 usage, 6 a PROBLEM (an invalid definition, or not a git repository).
@@ -22,16 +25,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="done.sh show [--repo DIR] | reapply --lane L [--file F] | ready --lane L | set --level session|repo|team|user --file F [--confirm] [--repo DIR] | clear --level session|repo|team|user [--repo DIR]"
+USAGE="done.sh show [--repo DIR] | reapply --lane L --words WORDS [--file F] | ready --lane L | set --level session|repo|team|user --file F [--confirm] [--repo DIR] | clear --level session|repo|team|user [--repo DIR]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" level="" file="" confirm=0 lane=""
+repo="$(pwd)" level="" file="" confirm=0 lane="" words=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --level) need_value "$1" $#; level="$2"; shift 2 ;;
         --file) need_value "$1" $#; file="$2"; shift 2 ;;
+        --words) need_value "$1" $#; words="$2"; shift 2 ;;
         --confirm) confirm=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
@@ -63,7 +67,9 @@ clear)
 reapply)
     [ -n "$lane" ] || usage "$USAGE"
     [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || die "REFUSED: a definition is reapplied only by the user, never by the engine" 6
-    [ "$(afk_json "${HERDR_GRAPH_SESSION:-graph}" | jq -r .state)" != on ] || die "REFUSED: never under AFK; the user reapplies a definition" 6
+    [ "${HERDR_GRAPH_LANE_AGENT:-}" != 1 ] || die "REFUSED: --words is the user's word, never a lane agent's" 6
+    [ -n "$words" ] || die "NO WORDS: a definition is reapplied only on the user's word: --words \"<their words, from their message>\"" 6
+    ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     f="$(lane_file "$repo" "$lane")"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     st="$(yq -r '.state // ""' "$f")"
@@ -74,6 +80,7 @@ reapply)
     pj="$(yq -o=json '.' "$f" | jq -c '{nodes: .graph, done: .done}')"
     d="$(defn_resolve "$repo" "$file" "$pj")" || die "$d" 6
     bash "$HERE/lane.sh" reapply --repo "$repo" --lane "$lane" --value "$d" >/dev/null || exit $?
+    bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "definition reapplied on the user's word: $words" >/dev/null || true
     printf 'REAPPLIED %s %s -> %s\n' "$lane" "$(yq -r '.definition_from // "pattern"' "$f")" "$(jq -r .from <<<"$d")" ;;
 ready)
     [ -n "$lane" ] || usage "$USAGE"

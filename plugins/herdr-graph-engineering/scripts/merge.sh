@@ -27,13 +27,14 @@
 #       the user's word, checks bypassed: WORDS", engine.sh merged moves the lane and writes the view.
 #       The sweep form runs the named lanes in queue order (priority, then .queued_at).
 #   merge.sh run   --lane L --words WORDS [--repo DIR] [--session S] [--method M]
-#       only on the user's explicit word to merge this lane ("yes, merge it"; WORDS: their words), also
+#       only on the user's explicit word to merge this lane ("yes, merge it"), with AFK on and off. WORDS: only words
+#       from a message of the user, exactly, never words that the orchestrator wrote or changed. Also
 #       for a DONE lane whose definition ended before the merge (pr: draft, pr: ready; a hotfix lane with
 #       merge=off) while its pull request is open. It skips no check. It reads the pull request, records
 #       the words, sets the definition to pr: merged with the base the pull request has, opens the lane
 #       again (lane.sh merge-word), turns auto-merge on for this lane only, then runs as run does. A
 #       refused check leaves the lane open: its implementer fixes it, and the engine merges it then.
-#       REFUSED under AFK, in an engine tick and in a lane agent; a merged or closed pull request is final.
+#       REFUSED in an engine tick and in a lane agent; a merged or closed pull request is final.
 # A refusal reads "NOT MERGEABLE: <lane>: <reason>; next: <action>". The last verdict of each
 # lane is kept in <lane folder>/merge/<lane>.json, which status.sh shows as "waiting to merge".
 # Why a script: a merge cannot be unsent, so every condition is checked here, from the lane file,
@@ -516,9 +517,6 @@ if [ -n "$words" ]; then
     session="$(lane_session "$given_session" "$(jq -r '.owner // ""' <<<"$l")")"
     [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || die "REFUSED: --words is the user's word, never the engine's" 6
     [ "${HERDR_GRAPH_LANE_AGENT:-}" != 1 ] && [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] || die "REFUSED: --words is the user's word, never a lane agent's" 6
-    for s in "$session" "$(default_session)"; do
-        [ "$(afk_json "$s" | jq -r .state)" != on ] || die "REFUSED: never under AFK; the user turns AFK off, then says to merge" 6
-    done
     ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     [ -n "$url" ] || no "no pull request is recorded" "record it: lane.sh set --key pr"
     [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
@@ -578,7 +576,7 @@ if ! jq -e '(.question // "") == ""' >/dev/null <<<"$l"; then
         passed_qs="$(jq -c --argjson i "$id" '. + [$i]' <<<"$passed_qs")"
     done <<<"$(merge_questions)"
     jq -e --argjson p "$passed_qs" 'has("questions") and all(.questions[]; .answer != null or ((.kind // "") | IN("close", "advice")) or (.id | IN($p[])))' >/dev/null <<<"$l" ||
-        no "the lane has an open question" "ask the user"
+        no "the lane has an open question" "decide it, or the user answers it (engine.sh why --lane $lane)"
 fi
 pattern="$(jq -r '.pattern' <<<"$l")"
 if [ -z "$method" ]; then
@@ -840,7 +838,7 @@ if ! merge_pr; then
         while IFS=$'\t' read -r id _; do
             [ -z "$id" ] || drop_question "$id" "a later merge attempt failed in another way"
         done <<<"$(merge_questions)"
-        bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --text "$question" >/dev/null 2>&1 || true
+        bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --person access --kind human --text "$question" >/dev/null 2>&1 || true
     fi
     die "MERGE FAILED $lane: $failed; next: $todo (nothing else was tried; never --admin)" 6
 fi
