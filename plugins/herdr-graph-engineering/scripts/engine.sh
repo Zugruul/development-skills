@@ -4651,7 +4651,7 @@ start_step() {
         d="$(bash "$HERE/step.sh" dir --repo "$r" --lane "$n" 2>/dev/null)"
         what="$(jq -r '.open // ""' <<<"$g")" ask="$(jq -r '.ask // ""' <<<"$g")"
         # AFK on: nobody is here for it: the step waits under NEEDS YOU, and no window opens (step_open: when the user is back)
-        if lane_afk "$lj"; then held=(--held); fi
+        if lane_afk "$lj"; then held=(--by engine --held); fi
         if [ -n "$what" ] && [ "${#held[@]}" -eq 0 ] && ! out="$(bash "$HERE/step.sh" open --what "$what" --dir "${d:-$r}" 2>&1)"; then
             printf 'DO %s step %s; why: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1
         fi
@@ -4663,7 +4663,7 @@ start_step() {
         q="${ask:-Do what the window asks.}$says Never typed for you: answer done when it is done."
         # the digest line that an older release wrote for this step had another title
         person_line_over access "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$r" "$node: ${ask:-$what}"
-        lane_sh ask --repo "$r" --lane "$n" --person access --kind human ${held[@]+--by engine "${held[@]}"} --node "$node" --source "step:$node:$run" --title "$node" \
+        lane_sh ask --repo "$r" --lane "$n" --person access --kind human ${held[@]+"${held[@]}"} --node "$node" --source "step:$node:$run" --title "$node" \
             --text "$q" --option "done" --option "not done" >/dev/null 2>&1 ||
             { printf 'DO %s step %s; why: the question to the user could not be recorded\n' "$n" "$node"; return 1; }
         [ "${#held[@]}" -eq 0 ] || { printf 'DID %s step %s started (user): nothing opens while AFK is on\n' "$n" "$node"; around "$n" "$node" access "$q"; return 0; }
