@@ -367,10 +367,11 @@ has "orchestrate: the pr node" "$orch" \
     "Only for a \`pr\` node with **no agent node before it** in its \`needs\` chain" "git commit --allow-empty" "Never make a second one" \
     "a branch with no commit beyond the base is a **failure**" "update its body" \
     'git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>' \
-    "**A failure is a question.**" "lane.sh ask --lane L --node N --kind human" "Never use \`--no-verify\`" "Never open a pull request that is not a draft"
+    "**A failure is a decision.**" "Never use \`--no-verify\`" "Never open a pull request that is not a draft"
 has "orchestrate: a node with no retry edge" "$orch" \
-    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, the next tick records one; to ask with your own words, run \`lane.sh ask --lane L --node N" \
+    "\`RETRY LIMIT\` or \`NO RETRY\` (both exit 7): decide it" \
     "Run the gate again" "The quick command is wrong" "Accept the broken commit" "Stop the lane" "never rewrites history"
+check_absent "orchestrate: a failure sends no question to the user" "one question to the user" "$orch"
 check_absent "orchestrate: no retry edge no longer claims a question" "or no retry edge: the lane needs the user; the question is already in the lane file" "$orch"
 has "orchestrate: the implementer's commands" "$orch" \
     "bash <scripts>/commit-check.sh --lane <lane> --repo <repo> --commit HEAD" \
