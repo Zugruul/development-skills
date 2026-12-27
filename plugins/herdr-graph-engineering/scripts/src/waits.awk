@@ -12,6 +12,8 @@
 #   $(..), `..`, <(..), (..), bash -c, sh -c, eval, ssh HOST CMD, a here-document for a shell: read too
 # A script is not opened: a sleep inside it does not count. Not seen: a wait in another language
 # (python -c, perl -e), an alias, a command name that the shell builds.
+# With -v calls=1 it prints the herdr calls in place of the wait, one a line, its words split by the byte 1F
+# (hook.sh pane_guard): a variable that the text itself sets has its value.
 # POSIX awk: gawk, mawk and the BWK awk of macOS. No gensub, no length(array).
 
 function max(a, b) { return a > b ? a : b }
@@ -467,6 +469,11 @@ function script(g, a, n, f,    name, i, r, b, w) {
     name = T[g, a]; sub(/^.*\//, "", name)
     if (name == "wait" && f) { r = BG[f]; return r }
     if (has(g, a, n, "^(--help|--version)$")) return 0
+    if (calls && (name == "herdr" || name == "hx.sh")) {
+        w = ""
+        for (i = a + 1; i <= n; i++) { b = value(T[g, i]); gsub(/[\n\037]/, " ", b); w = w (i > a + 1 ? "\037" : "") b }
+        CALLS = CALLS w "\n"
+    }
     r = 0
     if (name ~ /^g?sleep$/) { for (i = a + 1; i <= n; i++) r = add(r, dur(T[g, i])) }
     # this plugin and herdr
@@ -536,5 +543,6 @@ BEGIN { INF = 1000000000 }
 { TEXT = TEXT (NR > 1 ? "\n" : "") $0 }
 END {
     r = cost(TEXT)
+    if (calls) { printf "%s", CALLS; exit }
     printf "%s\t%s\n", (r >= INF ? "long" : r), WHAT
 }

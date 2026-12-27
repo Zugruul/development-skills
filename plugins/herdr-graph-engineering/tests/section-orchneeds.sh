@@ -31,14 +31,20 @@ ng session add --list needs --text x --prompt "-flag" >/dev/null 2>&1
 check_rc "a prompt starting with - is refused (herdr would read a flag)" 2 $?
 ng session add --list notes --text x --prompt y >/dev/null 2>&1
 check_rc "--prompt is only for the needs list" 2 $?
-out="$(ng session add --list needs --title "Approve the prompt" --text "approve the push prompt in pane w9:p3" --pane w9:p3)"
-check "an entry with a pane is added" "ADDED needs 2" "$out"
+mkdir -p "$XDG_STATE_HOME/herdr-graph"
+echo '{"v": 1, "next_id": 2, "declined": [], "terminals": [{"id": 1, "session": "graph", "pane": "w9:p3", "state": "waiting", "pid": 0}]}' >"$XDG_STATE_HOME/herdr-graph/terminals.json"
+out="$(ng session add --list needs --title "Look at the step" --text "the step in pane w9:p3" --pane w9:p3)"
+check "an entry with a pane that terminal.sh opened is added" "ADDED needs 2" "$out"
 check "it keeps the pane the user must act in ([focus] in the panel)" "w9:p3" "$(ng session show --json | jq -r '.needs[1].pane')"
 check "an entry without --pane has no pane" "null" "$(ng session show --json | jq -c '.needs[0].pane')"
 ng session add --list notes --text x --pane w9:p3 >/dev/null 2>&1
 check_rc "--pane is only for the needs list" 2 $?
 ng session add --list needs --text x --pane $'w9\np3' >/dev/null 2>&1
 check_rc "a pane id with a newline is refused" 2 $?
+rm -f "${XDG_STATE_HOME:?}/herdr-graph/terminals.json"
+ng session add --list needs --text x --pane w9:p3 >/dev/null 2>&1
+check_rc "a pane that was made by hand is refused" 6 $?
+nstate idle && jq -c '.panes_gone = ["w9:p3"]' "$N_TMP/state.json" >"$N_TMP/s" && mv "$N_TMP/s" "$N_TMP/state.json"
 ng session del --list needs --id 2 >/dev/null
 
 echo "== orchestrator needs: typing a prompt (notify.sh prompt, what the panel runs) =="

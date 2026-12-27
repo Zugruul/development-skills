@@ -12,6 +12,8 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows} from '../src/model/rows.js';
 import {splitWidth} from '../src/model/layout.js';
+import {moves} from '../src/model/next-move.js';
+import {reasonOf} from '../src/model/reason.js';
 import {terminalLine} from '../src/model/terminals-cells.js';
 import {canRestage, parseTerminals} from '../src/model/terminals.js';
 import type {Lane, OrchestratorNeed, Terminal, ViewSnapshot} from '../src/model/types.js';
@@ -265,4 +267,14 @@ test('the file: a change shows, a file that cannot be read keeps the last list a
     rmSync(file);
     await until(() => states() === '' && !problem(), 'the list is empty');
   } finally { live.close(); }
+});
+
+test('the card of an ended step does not say that the user must do it', () => {
+  const text = (title: string): string => {
+    const [m] = moves(snapOf([], [{...need(3), title}]), '');
+    assert.ok(m);
+    return reasonOf(m).text;
+  };
+  assert.match(text('Your turn: Mount the disk'), /Only you can do it: go to its pane\./);
+  for (const title of ['Failed: Mount the disk (exit 32)', 'Done: Mount the disk']) assert.equal(text(title), 'It needs root.');
 });

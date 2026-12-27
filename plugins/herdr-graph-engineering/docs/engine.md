@@ -281,7 +281,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 - The plugin's hooks load in every chat where the plugin is enabled.
 - In a pane that is not a lane agent's pane and not the orchestrator's pane, they exit after one file test.
 - In a lane pane they print nothing, decide nothing and always exit 0.
-- No hook of the graph guards or blocks a command of a lane agent. In the orchestrator's chat, one hook stops a foreground wait (below). The guard of the [data rules](../references/data-rules.md) is separate and runs in every session.
+- No hook of the graph guards or blocks a command of a lane agent. In the orchestrator's chat, one hook stops a foreground wait (below) and a pane that the chat makes by hand for a step of the user ([Prepared terminals](../references/prepared-terminals.md)). The guard of the [data rules](../references/data-rules.md) is separate and runs in every session.
 
 Both parts must be installed and current:
 
@@ -322,6 +322,14 @@ The chat of the orchestrator must answer you at once. [`references/chat-rules.md
 **An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
 
 The setting `wait-guard` turns the hook off (`/herdr-graph-engineering:settings wait-guard off`). It is on by default.
+
+**The same hook stops a second way to a pane for a step of the user.** It has no setting. It denies, in the pane of the orchestrator only:
+
+- `herdr pane split` below the chat's own pane;
+- a split at the right of it with `herdr pane run` or `send-text` in the same call;
+- `herdr pane run` or `send-text` to a shell at its prompt in the tab of the chat.
+
+It names `terminal.sh add` and `setup.sh open`. A pane for another agent, the tabs of the lanes, the side panes and the graph panel go on. A script that the call names is not opened. There `session.sh add --list needs --pane` is the wall: it refuses the item.
 
 ## Watching events from outside
 
