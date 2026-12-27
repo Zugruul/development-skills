@@ -32,7 +32,7 @@ check "lane.sh item: nothing for the user" "STALE: r1 has no open question" "$(b
 
 echo "== blockeditem: one event for each refusal, at once =="
 # shellcheck source=/dev/null
-bconds() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null; jq -c --argjson ask false "$CONDITIONS_JQ" "$B_DIR/view.json" ); }
+bconds() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null; jq -c --argjson ask false --argjson afk false "$CONDITIONS_JQ" "$B_DIR/view.json" ); }
 # shellcheck source=/dev/null
 bpend() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null; jq -cn --arg r "$1" --argjson now 100 --argjson hold 30 '{open: {a: {reason: $r, deliver: true, delivered_at: null, first_seen: 99}}} | '"$PENDING_JQ"' | length' ); }
 B_REF1="$(bconds | jq -r '.[] | select(.lane == "r1" and .node == "impl") | "\(.reason) \(.ref)"')"
