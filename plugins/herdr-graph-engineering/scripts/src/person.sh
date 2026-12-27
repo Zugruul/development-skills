@@ -4,8 +4,6 @@
 # other question is a decision that the orchestrator makes now and records (decide.sh add).
 # shellcheck disable=SC2016
 
-PERSON_REASONS="access money secret final limit"
-
 # person_ok REASON: 0 when REASON is one of the list
 person_ok() {
     case "$1" in access | money | secret | final | limit) return 0 ;; *) return 1 ;; esac

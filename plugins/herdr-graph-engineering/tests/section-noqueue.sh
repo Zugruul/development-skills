@@ -28,6 +28,68 @@ check "another word is none" "no nice" "$NP_OUT"
 check "no word is none" "no empty" "$NP_OUT"
 check "the refusal says to decide" "DECIDE IT: this is no item for the user." "$NP_OUT"
 check "and names the reasons" "access, money, secret, final or limit" "$NP_OUT"
+n lane new --repo "$N_REPO" --lane work --pattern investigate --idea x --workspace w2 --input epic=none >/dev/null
+for afk in off on; do
+    n session afk "$afk" >/dev/null
+    echo "== noqueue: a decision is recorded, AFK $afk =="
+    for c in answer choice retry lane-type mark-ready something-else; do
+        check "AFK $afk: $c is recorded" "DECIDED" "$(ndec --class "$c" --reversible yes)"
+    done
+    check "AFK $afk: with no source it says the recommended option" "recommended option" "$(n decide list --json | jq -r '.[-1].source')"
+    check "AFK $afk: an old --tier does nothing, with a note" "NOTE: --tier" "$(ndec --tier 2 --class choice --reversible yes)"
+    echo "== noqueue: the 5 reasons are never decided, AFK $afk =="
+    for x in access money secret final limit; do
+        out="$(ndec --class "$x" --reversible yes)"; rc=$?
+        check_rc "AFK $afk: $x is refused" 6 "$rc"
+        check "AFK $afk: $x says why" "NEEDS A PERSON ($x)" "$out"
+    done
+    for x in delete:final force-push:final post-comment:final send-message:final spend:money secrets:secret permission:access drop-check:limit done-criterion:limit; do
+        out="$(ndec --class "${x%%:*}" --reversible yes)"; rc=$?
+        check_rc "AFK $afk: ${x%%:*} is refused" 6 "$rc"
+        check "AFK $afk: ${x%%:*} is ${x#*:}" "NEEDS A PERSON (${x#*:})" "$out"
+    done
+    for c in merge lane-close agent-dispose data-request; do
+        out="$(ndec --class "$c" --reversible yes)"; rc=$?
+        check_rc "AFK $afk: $c belongs to its script" 6 "$rc"
+    done
+    out="$(ndec --class choice --reversible no)"; rc=$?
+    check_rc "AFK $afk: hard to undo needs a second opinion" 6 "$rc"
+    check "AFK $afk: one that agrees is enough" "DECIDED" "$(ndec --class choice --reversible no --second-opinion "$N_TMP/opinion.md" --opinion agrees)"
+    out="$(ndec --class choice --reversible no --second-opinion "$N_TMP/opinion.md")"; rc=$?
+    check_rc "AFK $afk: the file alone does not say what it says" 6 "$rc"
+    out="$(ndec --class choice --reversible no --second-opinion "$N_TMP/opinion.md" --opinion disagrees)"; rc=$?
+    check_rc "AFK $afk: a disagreement needs the safer option" 6 "$rc"
+    check "AFK $afk: with it the lane goes on" "DECIDED" "$(ndec --class choice --reversible no --second-opinion "$N_TMP/opinion.md" --opinion disagrees --safer "keep the old table")"
+    check "AFK $afk: the safer option is the record" "keep the old table" "$(n decide list --json | jq -r '.[-1].what')"
+    out="$(n decide add --repo "$N_REPO" --lane work --class choice --what w --why y --reversible yes --undo none)"; rc=$?
+    check_rc "AFK $afk: what can be undone names its undo" 6 "$rc"
+done
+
+echo "== noqueue: a limit of the user holds in both modes =="
+n session add --list standing --text "only I approve the plans of this lane" --limit plan-approval,deploy --lane work >/dev/null
+for afk in off on; do
+    n session afk "$afk" >/dev/null
+    out="$(ndec --class deploy --reversible yes)"; rc=$?
+    check_rc "AFK $afk: a class in a limit is refused" 6 "$rc"
+    check "AFK $afk: with the user's words" "only I approve the plans of this lane" "$out"
+    check "AFK $afk: another lane is free" "DECIDED" "$(n decide add --repo "$N_REPO" --lane other --class deploy --what w --why y --reversible yes --undo "git revert HEAD")"
+done
+
+echo "== noqueue: the digest line =="
+n decide seen >/dev/null
+out="$(ndec --class needs-person --person nice)"; rc=$?
+check_rc "a digest line needs a reason of the list" 6 "$rc"
+out="$(n decide add --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
+check "a digest line" "DIGEST" "$out"
+check "the same line again is not a second one" "$out" "$(n decide add --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
+ndec --class choice --reversible yes --what "used the blue one" >/dev/null
+ndec --class choice --reversible no --what "moved the table" --second-opinion "$N_TMP/opinion.md" --opinion agrees >/dev/null
+out="$(n decide digest)"
+check "the digest: what was decided" "Decided" "$out"
+check "the digest: what needs the user" "Needs you" "$out"
+check "with its reason" "(access) work: Sign in to the shop" "$out"
+check "hard to undo comes first" "moved the table" "$(grep -A1 '^Decided' <<<"$out")"
+n session afk off >/dev/null
 # NEXT
 
 rm -rf "${N_TMP:?}"
