@@ -34,8 +34,12 @@ export function runCheck(c: Check, values: Record<string, string>, opt: {readonl
     try { child = spawn(program ?? '', args, {cwd: opt.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'ignore']}); } catch { bad('The check could not start.'); return; }
     running.add(child);
     let out = '';
-    let late = false;
-    const timer = setTimeout(() => { late = true; stop(child); }, c.seconds * 1000);
+    // a program that left the group can hold the output open: the answer does not wait for its end
+    const timer = setTimeout(() => {
+      stop(child);
+      child.stdout?.destroy();
+      end(() => bad(`The check gave no answer in ${c.seconds} ${c.seconds === 1 ? 'second' : 'seconds'}. Look at the internet connection, then check again.`));
+    }, c.seconds * 1000);
     const end = (f: () => void): void => { clearTimeout(timer); running.delete(child); f(); };
     child.on('error', () => end(() => bad('The check could not start: its program is not there, or it may not run.')));
     child.stdout?.setEncoding('utf8');
@@ -43,7 +47,6 @@ export function runCheck(c: Check, values: Record<string, string>, opt: {readonl
     child.stdin?.on('error', () => undefined); // a check that does not read its input
     child.stdin?.end(c.give === 'stdin' ? `${JSON.stringify(values)}\n` : '');
     child.on('close', (code) => end(() => {
-      if (late) return bad(`The check gave no answer in ${c.seconds} ${c.seconds === 1 ? 'second' : 'seconds'}. Look at the internet connection, then check again.`);
       const a = code === 0 ? read(out) : null;
       if (a) resolve(a); else bad(`The check gave no answer that can be read (exit code ${code ?? 'none'}). Check again. If this comes again, tell it in the chat.`);
     }));
@@ -64,13 +67,13 @@ export async function copyText(text: string, env: NodeJS.ProcessEnv = process.en
   }
   return false;
 }
-/** Runs a program with a text on its standard input; its exit code, or -1. */
+/** Runs a program with a text on its standard input; its exit code, or -1. said: gets its output and its faults. */
 function feed(program: string, args: readonly string[], input: Buffer, env: NodeJS.ProcessEnv, said?: (out: string) => void): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(program, args, {env, stdio: ['pipe', said ? 'pipe' : 'ignore', 'ignore']});
+    const child = spawn(program, args, {env, stdio: ['pipe', said ? 'pipe' : 'ignore', said ? 'pipe' : 'ignore']});
     const timer = setTimeout(() => { child.kill(); resolve(-1); }, said ? 15_000 : 3000);
     let out = '';
-    child.stdout?.on('data', (d: Buffer) => { out = (out + d.toString()).slice(-2000); });
+    for (const s of [child.stdout, child.stderr]) s?.on('data', (d: Buffer) => { out = (out + d.toString()).slice(-2000); });
     child.on('error', () => { clearTimeout(timer); resolve(-1); });
     child.on(said ? 'close' : 'exit', (code) => { clearTimeout(timer); said?.(out); resolve(code ?? -1); });
     child.stdin?.on('error', () => undefined);
@@ -81,5 +84,5 @@ function feed(program: string, args: readonly string[], input: Buffer, env: Node
 export async function openUrl(script: string, id: string, url: string): Promise<string> {
   let out = '';
   const code = await feed('bash', [script, 'open-url', '--id', id], Buffer.from(url), process.env, (o) => { out = o; });
-  return code === 0 ? '' : out.trim().split('\n').at(-1)?.replace(/^NOT OPENED: /, '') || 'no browser was found';
+  return code === 0 ? '' : /^NOT OPENED: (.+)$/m.exec(out)?.[1] ?? 'no browser was found';
 }
