@@ -56,7 +56,7 @@ M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
 check "the orchestrator routes each finding" "monitor.sh finding route --monitor M --id F --to act|user|dismiss" "$M_ORCH"
 check "the orchestrator acks what it did" "monitor.sh finding ack" "$M_ORCH"
-check "under AFK a user-tier finding goes to NEEDS YOU" "Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog" "$M_ORCH"
+check "a finding for the user needs a reason" '`--to user` needs `--person REASON`' "$M_ORCH"
 M_REF="$(cat "$PLUGIN/references/monitor.md")"
 check "the reference states the guard" "Read only, enforced (the guard)" "$M_REF"
 check "the reference states the approval rule" "monitor_allow" "$M_REF"
@@ -163,15 +163,16 @@ check "it points to the full evidence" "Full evidence: $M_FF (finding F17, round
 check "the full evidence stays in the finding record" "rss 300 MB" "$(jq -r '.findings.F17.evidence' "$M_SF")"
 check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
 M_OUT="$(mf_raise F2 user)"
-check_rc "a user-tier finding is never acted on" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+check_rc "a user-tier finding is acted on only with a decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
 mf_raise F3 safe >/dev/null
 check "act with AFK off: recorded" "ROUTED F3 to act (AFK off" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
-ms session afk on --tiers 1 >/dev/null 2>&1
+ms session afk on >/dev/null 2>&1
 mf_raise F4 safe >/dev/null
 check_rc "under AFK an action needs its decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --note "retry" >/dev/null 2>&1; echo $?)"
 check "under AFK it is recorded with decide.sh" "ROUTED F4 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --class retry --note "retry impl" 2>&1)"
 check "the decision names the finding" "finding F4: retry impl" "$(ms decide list 2>&1)"
-check "under AFK a user-tier finding goes to NEEDS YOU" "ROUTED F2 to user: question" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" 2>&1)"
+check_rc "to the user with no reason: refused" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" >/dev/null 2>&1; echo $?)"
+check "with a reason, under AFK: one digest line" "ROUTED F2 to user: a digest line" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --person access --note "needs your login" 2>&1)"
 ms session afk off >/dev/null 2>&1
 
 echo "== monitor: ack and tell from the orchestrator; the monitor clears or raises again =="

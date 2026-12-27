@@ -159,7 +159,6 @@ check "AFK: it is for the user" "FOR THE USER" "$out"
 check_eq "AFK: the request still waits" "asked" "$(rl b1 '.data_requests[0].state')"
 check_eq "AFK: the item stays" "1" "$(needs_q b1)"
 check_absent "AFK: nothing starts" "agent start" "$(cat "$R_TMP/calls.log")"
-out="$(re decide add --tier 1 --class answer --lane b1 --repo "$R_REPO" --what "allow b1-dr1" --why x --source "the user said" --reversible no --undo none 2>&1)"
 out="$(rq answer --repo "$R_REPO" --lane b1 --id "$(rl b1 '.data_requests[0].question')" --by afk --text "Allow once" 2>&1)"; rc=$?
 check_rc "AFK: no AFK answer of the question" 6 "$rc"
 re session afk off >/dev/null 2>&1

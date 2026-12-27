@@ -19,9 +19,9 @@ bagent "$B_AG" idle
 btick r1
 check_eq "one item: node, kind, action, count" "impl refused Run a command: git push origin HEAD 1 true" "$(bv r1 '.blocks[] | "\(.node) \(.kind) \(.action) \(.count) \(.judged)"')"
 check_eq "it names the agent and the time" "$B_AG true" "$(bv r1 '.blocks[0] | "\(.agent) \(.at | test("^[0-9-]+T"))"')"
-check_eq "the lane needs the user" "needs" "$(bv r1 .section)"
+check_eq "the lane stays in its section: the engine tells the agent to leave it out" "working" "$(bv r1 .section)"
 check_eq "the drift is refused, not stopped" "refused" "$(bv r1 '.nodes[] | select(.node == "impl") | .drift.kind')"
-check "the attention line says who waits" "an action was refused (Run a command: git push origin HEAD); waits for you" "$(bv r1 '.attention[]')"
+check "the attention line says it" "an action was refused (Run a command: git push origin HEAD); the engine tells it to leave that out" "$(bv r1 '.attention[]')"
 btick r1
 check_eq "no nudge in two ticks" "0" "$(bprompts)"
 check_absent "and no stopped line" "DO r1 stopped" "$B_OUT"

@@ -25,7 +25,7 @@ check "the review of its own plan is PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result changes
 check "changes on the plan: still PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result pass
-check "the plan's approval waits for the user: the engine asks, NEEDS YOU" "needs" "$(gsec pv)"
+check "the plan's approval is a decision of the orchestrator" "planning" "$(gsec pv)"
 gnode pv approve "done" --result pass
 check "PLANNING to WORKING: the plan is approved" "working" "$(gsec pv)"
 

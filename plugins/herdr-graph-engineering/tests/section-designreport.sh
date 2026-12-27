@@ -74,7 +74,7 @@ check "researcher: never copies images or designs" "Never copy images or designs
 check "researcher: marks gallery shots apart from shipped products" "Gallery (concept)" "$rr"
 check "researcher: shipped" "Shipped" "$rr"
 check "researcher: asks when no design system is found" "Which project or design system should the options follow?" "$rr"
-check "researcher: never guesses one" "Never guess a design system" "$rr"
+check "researcher: with none it chooses and writes why" "Write it under \"Decisions\"" "$rr"
 check "researcher: the precedence" 'the `design_system` input > the named service'"'"'s design system > the repository'"'"'s > a public system the repository already uses > ask' "$rr"
 check "researcher: the service lookup" "brand guidelines" "$rr"
 check "researcher: the detector" "design-system.sh" "$rr"

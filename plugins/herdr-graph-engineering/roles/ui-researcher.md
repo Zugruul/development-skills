@@ -23,7 +23,7 @@ Run `pwd`, read `git log --oneline -20` and the repository's own instructions. R
 ## 1. The design system first
 Every later node follows the design system you record here. Find it in this order of precedence, and record in the findings which step gave it:
 
-the `design_system` input > the named service's design system > the repository's > a public system the repository already uses > ask.
+the `design_system` input > the named service's design system > the repository's > a public system the repository already uses > choose.
 
 1. **The `design_system` input.** When the brief gives one (a name, a path or a link), use it. Do not ask.
 2. **The named service.** When the idea names a service, product or company ("a screen for X in service XYZ"), look for that service's own design system or brand guidelines: public docs (search "<XYZ> design system" and "<XYZ> brand guidelines"), a public Storybook, a Figma community file, a design-tokens package on GitHub or npm. When a local checkout of that service is among the user's repositories (a Herdr workspace that is open, or a path the user gave), read its tokens and components there, read-only.

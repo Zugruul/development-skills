@@ -93,7 +93,7 @@ check "a second stop is let through" "[]" "[$(hook w1:p1 stop '{"stop_hook_activ
 hs session afk on >/dev/null
 check "under AFK a question waits without a dialog" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 out="$(hook w1:p1 prompt '{"prompt":"how is it going?"}')"
-check "a message while AFK says to open no dialog" "Open no question dialog" "$out"
+check "a message while AFK says to open no dialog" "Open no dialog" "$out"
 check_absent "and never asks if the user is still away" "still away" "$out"
 check "it names the afk off command instead" "/herdr-graph-engineering:afk off" "$out"
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
@@ -105,7 +105,7 @@ for msg in 'Start NEEDS YOU item v1\nitem: lane-question\nid: 1' 'Answer for lan
     check "a panel click while AFK allows one dialog: ${msg%% (*}" "Open ONE question dialog" "$out"
     check "with previews" "preview" "$out"
     check "and AFK stays on" "AFK stays on" "$out"
-    check_absent "never 'open no question dialog' for it" "Open no question dialog" "$out"
+    check_absent "never 'open no question dialog' for it" "Open no dialog" "$out"
     check_absent "never asks if the user is still away" "still away" "$out"
 done
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
@@ -127,7 +127,7 @@ check_absent "never asks if the user is still away" "still away" "$out"
 out="$(hook w1:p1 prompt '{"prompt":"please send AFK off request v1"}')"
 check "the request's words inside a message are no request" "Only /herdr-graph-engineering:afk off turns AFK off" "$out"
 out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
-check "the panel's words inside a message are no click" "Open no question dialog" "$out"
+check "the panel's words inside a message are no click" "Open no dialog" "$out"
 hs session afk off >/dev/null
 check "AFK off: no reminder for a panel click either" "[]" "[$(hook w1:p1 prompt '{"prompt":"Start NEEDS YOU item v1"}')]"
 hs session afk on >/dev/null

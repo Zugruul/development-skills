@@ -180,7 +180,7 @@ tstate idle "⏺ I checked both.
 ⏺ Both work. Should I keep the old API or remove it?
 $T_BOX"
 ts drift --repo "$T_REPO" >/dev/null
-check "a screen ask shows NEEDS YOU" "needs" "$(tjson .section)"
+check "a screen ask that names no reason: the orchestrator answers it" "working" "$(tjson .section)"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(tjson .question)"
 check "view.json lists the live ask as its own reason (asks[])" "investigate|claude-t" "$(tjson '.asks[0] | "\(.node)|\(.agent)"')"
 ts lane ask --person access --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
@@ -203,11 +203,11 @@ ts drift --repo "$T_REPO" >/dev/null
 check_eq "it stays gone after the next reads, and its node still runs" "working||running" "$(tjson '"\(.section)|\(.question)|\(.nodes[0].status)"')"
 jq -c '.agents.a.state_change_seq = 5' "$T_TMP/state.json" >"$T_TMP/state.new" && mv "$T_TMP/state.new" "$T_TMP/state.json"
 ts drift --repo "$T_REPO" >/dev/null
-check_eq "the agent's next ask shows again" "needs|1" "$(tjson '"\(.section)|\(.asks | length)"')"
+check_eq "the agent's next ask shows again" "working|1" "$(tjson '"\(.section)|\(.asks | length)"')"
 
 # a lane another orchestrator owns shows it too
 yq -i '.owner = "other-orch"' "$T_DIR/t.yaml"
-check "another orchestrator's lane shows NEEDS YOU too" "NEEDS YOU (1)" "$(ts status --text --repo "$T_REPO")"
+check "another orchestrator's lane shows it too" "WORKING (1)" "$(ts status --text --repo "$T_REPO")"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(ts status --text --repo "$T_REPO")"
 
 # a RESULT question line shows the NEED line above it, not only its report path
@@ -228,7 +228,7 @@ for r in "$PLUGIN"/roles/*.md; do
     check "role ${r##*/}: asks with a NEED line" 'starts `NEED <WHAT>:`' "$(awk '/^## Ask/{f=1; next} /^## /{f=0} f' "$r")"
 done
 check "the review brief asks with a NEED line" 'starts `NEED <WHAT>:`' "$(cat "$PLUGIN/references/review-brief.md")"
-check "the orchestrator records a relayed ask" 'session.sh add --list needs --person access --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrator records a relayed ask" 'session.sh add --list needs --person REASON --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 }
 
 rm -rf "$T_TMP"

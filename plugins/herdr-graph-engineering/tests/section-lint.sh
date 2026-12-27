@@ -327,12 +327,12 @@ check "preview: done is the gate and the draft pull request" '[{"gate":"tests"},
 check "router: routes see-it-first UI work to preview" "| \`preview\` |" "$router"
 check "router: preview and atomic have a feat branch" "Changing patterns (\`solo\`, \`pair\`, \`fast\`, \`preview\`, \`atomic\`)" "$router"
 check "README: lists preview" "| \`preview\` |" "$(plugin_docs)"
-check "orchestrate: always asks for the lane type" "always ask the user to choose the lane type" "$orch"
+check "orchestrate: decides the lane type and records it" "**Decide the lane type** with the router table" "$orch"
 check "orchestrate: each option previews its graph" "its graph as the option's \`preview\` (nodes, \`needs\`, retries)" "$orch"
 check "orchestrate: the recommended one is first, with its reason" "the recommended one first with its reason" "$orch"
 check "orchestrate: a hand-written graph is the custom option" "one more option labelled \`custom\`" "$orch"
 check "orchestrate: no hand-written graph without the choice" "Never start a hand-written graph without that choice" "$orch"
-check "orchestrate: a standing approval does not skip the lane type" "A standing approval never skips the lane type question" "$orch"
+check "orchestrate: hotfix only on the user's words" "\`hotfix\` only on the user's words" "$orch"
 
 echo "== lint: the atomic lane type =="
 # has NAME TEXT WANTED...: each wanted string is in the text
@@ -344,23 +344,23 @@ has() {
 has "router: the atomic row and its limits" "$router" \
     "| asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | \`atomic\` |" \
     '"Atomic" as a property of the code does **not** match' "make the file write atomic" \
-    "recommend \`atomic\` only for a change with several separate steps that a person will review commit by commit" \
-    "Urgent stays \`fast\`" "\"Plan first\" stays \`preview\`" "If \`pair\` and \`atomic\` both fit, ask" \
+    "it starts only from the user's words" \
+    "Urgent stays \`fast\`" "\"Plan first\" stays \`preview\`" \
     "propose the quick command and the base ref" "clean checkout"
 has "router: the push remote" "$router" \
     "Do not use \`branch.<lane branch>.remote\`" "git rev-parse --symbolic-full-name <base>" \
-    "If the push remote is different from the remote of \`base\`, ask the user" "Remove any user name or token from the URL" \
+    "If the push remote is different from the remote of \`base\`, say it when the lane starts" "Remove any user name or token from the URL" \
     "\`<owner>:<branch>\` as the head"
 has "orchestrate: the order of the lane type options" "$orch" \
     "When \`atomic\` fits and is not recommended, it is second. When it is recommended, it is only first." \
     "\`atomic\` is **never** offered for \`improve\`, \`adopt\`, \`investigate\`, \`plan\`, \`review\` or a review stack." \
     "\`custom\` takes a place only when you propose a hand-written graph, and it is last."
 has "orchestrate: the atomic offer" "$orch" \
-    "in the lane type question for **each** \`atomic\` lane" \
+    "Say this text, exactly, when the user names \`atomic\`" \
     "> This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase." \
     "Per-commit checks are only the agent's claim." \
-    "An \`atomic\` lane starts only from the user's answer to the lane type question." \
-    "A standing approval or AFK never selects it" "git remote get-url --push <remote>" \
+    "An \`atomic\` lane starts only on the user's words" \
+    "The router never picks it" "git remote get-url --push <remote>" \
     "cannot confirm that the default branch is protected" "does not permit rebase" \
     "--input quick=\"<approved command>\" --input base=<ref> --input remote=<push remote>"
 has "orchestrate: the pr node" "$orch" \

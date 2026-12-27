@@ -313,7 +313,7 @@ add)
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
     [ "$list" = standing ] || [ -z "$limit" ] || die "--limit is only for --list standing" 2
-    case "$limit" in *[!a-z,-]*) die "--limit takes decision classes, for example plan-approval,deploy (or all)" 2 ;; esac
+    case "$limit" in *[![:lower:],-]*) die "--limit takes decision classes, for example plan-approval,deploy (or all)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$pane" ] || die "--pane is only for --list needs" 2
     case "$pane" in -* | *[[:cntrl:]]* | *[[:space:]]*) die "--pane must be one pane id, as herdr names it (w1:p2)" 2 ;; esac
     [ "$list" = needs ] || [ -z "$terminal" ] || die "--terminal is only for --list needs" 2

@@ -92,7 +92,7 @@ qs lane answer --repo "$Q_REPO" --lane h --text ok >/dev/null
 check "an old lane's answer clears it" "" "$(ql h .question)"
 check "and unblocks as before" "waiting" "$(ql h .nodes.impl.status)"
 
-echo "== questions: the retry limit adds a question and keeps others =="
+echo "== questions: the retry limit adds no question and keeps others =="
 qs lane new --repo "$Q_REPO" --lane r --pattern solo --idea x --gate true >/dev/null
 yq -i '.graph.tests.retry.max = 3' "$(git -C "$Q_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/r.yaml"  # the lane sets the limit (G.7)
 qs lane ask --person access --repo "$Q_REPO" --lane r --text "unrelated?" >/dev/null
@@ -101,7 +101,7 @@ for _ in 1 2 3 4; do
     HERDR_GRAPH_IN_TICK=1 qs lane node --repo "$Q_REPO" --lane r --node tests --status failed >/dev/null
     qs lane retry --repo "$Q_REPO" --lane r --node tests >/dev/null 2>&1 || break
 done
-check "the retry limit question is added" "Retry limit reached" "$(ql r .question)"
+check "the retry limit adds no question: the orchestrator decides" "1" "$(ql r "[.questions[] | select(.answer == null)] | length")"
 check "the earlier question survives" "unrelated?" "$(ql r .question)"
 
 rm -rf "$Q_TMP"

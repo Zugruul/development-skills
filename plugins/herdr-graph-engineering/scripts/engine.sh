@@ -687,7 +687,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
 # read does not show, then names every live old resource of every lane in ONE DO line: the orchestrator decides
 # to own, release or leave each alone. The engine touches none.
 old_resources() { # repo dir
-    local r="$1" d="$2" al wl f n lj live lines="" ent kind
+    local r="$1" d="$2" c e out al wl f n lj live lines="" ent kind
     { compgen -G "$d/*.yaml" || compgen -G "$d/closed/*.yaml"; } >/dev/null || return 0
     grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     herdr_bin || return 0
@@ -1862,8 +1862,8 @@ action_items() {
         [ "$c" -gt 0 ] || continue
         bash "$HERE/session.sh" add --session "$sess" --list needs --person "$p" --group \
             --title "$c action item$([ "$c" -eq 1 ] || echo s) from lane $n" \
-            --text "Action items of lane $n that only you can do: $(for out in "${pargs[@]}"; do [ "$out" = --prompt ] || printf '%s; ' "$out"; done)Report: $rep" \
-            --lane "$n" --repo "$r" --ref "$rep" "${pargs[@]}" >/dev/null 2>&1 || continue
+            --text "Action items of lane $n that only you can do: $(for out in ${pargs[@]+"${pargs[@]}"}; do [ "$out" = --prompt ] || printf '%s; ' "$out"; done)Report: $rep" \
+            --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || continue
         k=$((k + c))
         printf 'DID %s %s action item(s) only for the user (%s)\n' "$n" "$c" "$p"
     done
