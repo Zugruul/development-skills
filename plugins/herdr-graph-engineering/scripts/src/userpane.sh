@@ -48,6 +48,7 @@ side_size() {
 # side_pane_new AGENT NAME LAST TITLE WORKSPACE FOLDER LABEL: beside the pane AGENT (of the agent NAME), or below it in a
 # narrow window; below LAST, the side pane that is open already (its TITLE); else a tab of WORKSPACE. No focus.
 # UP_* as user_pane_new
+# shellcheck disable=SC2034  # the UP_* are for the caller
 side_pane_new() {
     local out="" envs=() at="" dir ratio why="the window is too small"
     UP_PANE="" UP_TERMINAL="" UP_TAB="" UP_IN="" UP_SAY=""
