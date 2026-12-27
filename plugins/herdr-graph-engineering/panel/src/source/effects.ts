@@ -13,13 +13,15 @@ import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import {serverName, webUrl} from '../model/servers.js';
+import type {FoldSection} from '../model/row-model.js';
 import type {Lane, Server} from '../model/types.js';
 import type {AnswerRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeServersOpen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
+import {SECTION_TITLE} from '../model/derive.js';
 import {weekdayText} from '../model/standup-summary.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
@@ -30,6 +32,8 @@ export interface Outcome {
   readonly text?: string;
 }
 
+/** The name of a section that folds as a whole, in a message. */
+const FOLD_NAME: Readonly<Record<FoldSection, string>> = {needs: SECTION_TITLE.needs, servers: 'SERVERS'};
 const ok = (message: string): Outcome => ({ok: true, message});
 const bad = (message: string): Outcome => ({ok: false, message});
 /** The first non-empty line of a command's output. */
@@ -96,7 +100,7 @@ function mockLine(effect: Effect): string {
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'saveEpicsFold': return `mock: epics folds ${effect.folds.length} (not saved in --mock)`;
       case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
-      case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
+      case 'saveSectionFold': return `mock: ${FOLD_NAME[effect.section]} ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
       case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
@@ -669,17 +673,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             return bad(`epics settings (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
-        case 'saveNeedsFold': {
-          // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: plugin too old for the state folder; update the plugin)');
+        case 'saveSectionFold': {
+          // the fold of NEEDS YOU or SERVERS, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad(`${FOLD_NAME[effect.section]} fold (not saved: plugin too old for the state folder; update the plugin)`);
           try {
-            writeNeedsOpen(uiStatePath(env), effect.open);
+            (effect.section === 'needs' ? writeNeedsOpen : writeServersOpen)(uiStatePath(env), effect.open);
             saveFailed = false;
             return ok('');
           } catch (err) {
             if (saveFailed) return ok('');
             saveFailed = true;
-            return bad(`NEEDS YOU fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+            return bad(`${FOLD_NAME[effect.section]} fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'saveStandupFold': {
