@@ -1015,7 +1015,7 @@
         "digest": {"description": "The digest lines of its session that name what needs the user (decide.sh, class needs-person) and that the user has not seen yet: the number on the AFK card. Not in older views: 0.", "type": "integer", "minimum": 0}}
     },
     "decision": {
-      "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",
+      "description": "One decide.sh record. tier: orchestrator for a decision of the orchestrator (1 or 2 in an older record); the other values are the engine's own records.",
       "type": "object",
       "required": ["id", "at", "tier", "class", "node", "what", "why", "source"],
       "properties": {

@@ -31,7 +31,7 @@ tn lane answer --repo "$T_REPO" --lane by --id 2 --by afk --text yes >/dev/null
 out="$(tn lane answer --repo "$T_REPO" --lane by --id 3 --by robot --text yes 2>&1)"; rc=$?
 check_rc "an unknown --by is refused" 2 "$rc"
 check "it names the values" "--by must be user or afk" "$out"
-check_eq "the default author is the user; --by afk is AFK" "user afk null" "$(yq -r '[.questions[] | .answered_by // "null"] | join(" ")' "$T_DIR/by.yaml")"
+check_eq "the default author is the user; --by afk of an old call is the orchestrator" "user orchestrator null" "$(yq -r '[.questions[] | .answered_by // "null"] | join(" ")' "$T_DIR/by.yaml")"
 
 echo "== timestats: answer_stats counts every question answered today, never a sample =="
 # 25 answered by the user today (waits 60 s to 1500 s), 3 by AFK, 2 old answers with no author,

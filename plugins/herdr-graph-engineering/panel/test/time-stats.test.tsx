@@ -144,7 +144,7 @@ test('stats popup: the numbers equal the engine sums, each line names its source
   assert.match(t, /your answers today\s+7/);
   assert.match(t, /\+ 2 with no author recorded \(before --by\)/);
   assert.match(t, /median time to your answer\s+10m 00s/, 'the median of all 7 waits (600 s)');
-  assert.match(t, /AFK answers today\s+3/);
+  assert.match(t, /orchestrator answers today\s+3/);
   assert.match(t, /withdrawn or dismissed today\s+3/);
   assert.match(t, /longest-running node now\s+a · tests 1h 20m|longest-running node now\s+b · tests 1h 20m/);
   assert.match(t, /open retries\s+1 node/, 'the closed lane a is not counted');
@@ -168,7 +168,7 @@ test('stats popup: an old view.json without the new fields shows n/a: engine too
     return e;
   };
   const t = text(statsLines(snapOf([bare('a'), bare('b')]), 80));
-  for (const label of ['entered DONE, MERGED or CLOSED today', 'your answers today', 'median time to your answer', 'AFK answers today', 'withdrawn or dismissed today', 'node runs started an hour, last 12 h']) {
+  for (const label of ['entered DONE, MERGED or CLOSED today', 'your answers today', 'median time to your answer', 'orchestrator answers today', 'withdrawn or dismissed today', 'node runs started an hour, last 12 h']) {
     assert.match(t, new RegExp(`${label.replace(/[()]/g, '\\$&')}\\s+n/a: engine too old`), label);
   }
   // a mix: the lanes that report count, and the line says how many do

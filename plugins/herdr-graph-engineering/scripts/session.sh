@@ -26,9 +26,7 @@
 #   session.sh afk on [--until ISO-TIME]   nobody is here (references/needs-person.md): the way of work stays the same, and
 #                                         what needs a person is one digest line. --tiers, --lanes, --no-queued and
 #                                         --cleanup of an older call are taken with a note and do nothing
-#   session.sh afk off | status           AFK (off by default; only the afk skill sets it). Default scope:
-#                                         tiers 1,2, all lanes, queued ideas (still only under a standing
-#                                         worktree approval), no worktree removal, until the user returns
+#   session.sh afk off | status           AFK (off by default; only the afk skill sets it)
 #   session.sh automerge on|off|status [--repo DIR [--lane L]]
 #                                         auto-merge (off by default; only the auto-merge skill sets it), for
 #                                         the session, one repository or one lane; the narrowest wins. A plain

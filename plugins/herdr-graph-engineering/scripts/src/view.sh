@@ -1085,8 +1085,8 @@ view_build() {
           | ([$today[] | select((.withdrawn == true or ((.answer | tostring) | startswith("(withdrawn"))) | not)]) as $ans
           | ([$ans[] | select(.answered_by == "user")]) as $au
           | ([$au[] | ((.asked_at // .at) | epoch) as $from | select($from != null) | {a: ._at, w: ([._at - $from, 0] | max)}] | sort_by(.a) | map(.w)) as $user_waits
-          | ({answered_user: ($au | length), answered_afk: ([$ans[] | select(.answered_by == "afk")] | length),
-              answered_unknown: ([$ans[] | select((.answered_by // "") | IN("user", "afk") | not)] | length), withdrawn: $wd,
+          | ({answered_user: ($au | length), answered_afk: ([$ans[] | select(.answered_by | IN("afk", "orchestrator"))] | length),
+              answered_unknown: ([$ans[] | select((.answered_by // "") | IN("user", "afk", "orchestrator") | not)] | length), withdrawn: $wd,
               wait_s_user: ($user_waits | .[-500:] | sort)}
              + (if ($user_waits | length) > 500 or ($user_waits | length) < ($au | length) then {wait_total: ($au | length)} else {} end)) as $astats
           # the end states the lane entered today, from its history: "state <from> -> <to>: ..." and "lane closed";

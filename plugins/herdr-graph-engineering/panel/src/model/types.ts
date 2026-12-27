@@ -713,7 +713,7 @@ export interface LaneCosts {
     readonly withOrchestrator: {readonly tokens: Tokens; readonly cost: number}};
 }
 
-/** One decide.sh record: tier 1 or 2 is an AFK decision; merge, lane-close, auto-record, agent-dispose are the engine's own. */
+/** One decide.sh record: tier orchestrator (older: 1 or 2) is a decision of the orchestrator; merge, lane-close, auto-record, agent-dispose are the engine's own. */
 export interface Decision {
   readonly id: number | null;
   readonly at: string;
