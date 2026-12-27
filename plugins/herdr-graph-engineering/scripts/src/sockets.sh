@@ -8,11 +8,13 @@
 #   macOS    netstat -an: no right needed (lsof shows only the user's own programs)
 # Bash 3.2, any awk.
 # shellcheck source-path=SCRIPTDIR source=files.sh
-[ "$(type -t file_system)" = function ] || . "${BASH_SOURCE[0]%/*}/files.sh"
+# declare -F, not type -t: that searches the PATH for a name that is no function, and on WSL the Windows folders in it
+# take 60 ms
+declare -F file_system >/dev/null || . "${BASH_SOURCE[0]%/*}/files.sh"
 # shellcheck source=browser.sh
-[ "$(type -t browser_win_tool)" = function ] || . "${BASH_SOURCE[0]%/*}/browser.sh"
+declare -F browser_win_tool >/dev/null || . "${BASH_SOURCE[0]%/*}/browser.sh"
 # shellcheck source=proc.sh
-[ "$(type -t run_limit)" = function ] || . "${BASH_SOURCE[0]%/*}/proc.sh"
+declare -F run_limit >/dev/null || . "${BASH_SOURCE[0]%/*}/proc.sh"
 
 # Each reader prints one line per socket that waits for anyone: PROTO <tab> ADDRESS <tab> PORT <tab> SIDE, then
 # one line for itself: side <tab> SIDE <tab> ok, or why it cannot be read. ADDRESS is 0.0.0.0 or :: for every
@@ -43,7 +45,7 @@ sockets_linux() {
             else if (substr(a, 1, 24) == "0000000000000000FFFF0000") a = v4(substr(a, 25))
             else a = "another"
             print proto "\t" a "\t" hex(l[2]) "\tLinux"
-        }' "${files[@]}" && printf 'side\tLinux\tok\n'
+        }' ${files[@]+"${files[@]}"} && printf 'side\tLinux\tok\n'
 }
 
 sockets_windows() {

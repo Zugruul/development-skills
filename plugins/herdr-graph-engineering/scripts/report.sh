@@ -31,7 +31,7 @@
 # Prints REPORTED <lane> <node> <result>, then the tick's lines for the lane, but its DO lines: those
 # are the orchestrator's (each one raises its own event), never the node agent's to act on.
 # An agent can forget to register its server: the rule is one line of a long brief, and nothing checked it. So a
-# server of this computer that the ask or the report names (http://localhost:4300), that answers and is not in
+# server of this computer that the ask or the report names (http://localhost:4300, 127.0.0.1:4000/udp), that answers and is not in
 # the SERVERS list is added to it (servers.sh lane-report), with one line SERVER ADDED.
 # Exit codes: 0 reported (or kept late), 2 usage or a word the role does not allow, 6 no such lane or
 # node, the node is not running and its result is the recorded one, or --run names a run that ended

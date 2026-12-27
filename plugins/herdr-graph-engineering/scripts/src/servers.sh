@@ -150,7 +150,7 @@ SERVERS_JQ='
             | (if $c.worktree != null then .worktree = $c.worktree
                elif .worktree == "" and .type == "local" and .repo != "" and .repo == $cwd.repo then .worktree = $cwd.worktree else . end)
             | (if $c.lane == null and .lane == "" and .type == "local" and .repo != "" and .repo == $cwd.repo then .lane = ($cwd.lane // "") else . end)
-            # registered again after its end, or with a new process: it started now, so a result from before counts no more
+            # registered again after its end, or with a new process: it started now, so a result for an earlier start counts no more
             | (.until != "" and (.type == "local" or $c.pid != null) and (.until | fromdateiso8601) <= $now) as $again
             | (if $again then .until = "" else . end)
             | (if $again or $c.pid != null and [$c.pid, $c.pid_ident] != [.pid, .pid_ident] then .started = ($now | floor | todateiso8601) else . end)
@@ -190,12 +190,12 @@ SERVERS_JQ='
         | if .until != "" and ((.until | fromdateiso8601) <= $now) then {state: "ended", why: "ended \(.until)", at: ""}
           elif $l == null then {state: "unknown", why: "no link", at: ""}
           else ([$results[] | select(.url == $l.url and .how == $l.how)][0]) as $r
-              | if $r == null or $r.at < $started then {state: "unknown", why: "not checked yet", at: ""}
+              | if $r == null or ($r.started // "") < $started then {state: "unknown", why: "not checked yet", at: ""}
                 elif $r.denied == true then {state: "unknown", why: $r.why, at: $r.at}
                 elif ($now - ($r.at | fromdateiso8601)) > 300 then {state: "unknown", why: "last check \((($now - ($r.at | fromdateiso8601)) / 60) | floor) min ago", at: $r.at}
                 else {state: $r.state, why: $r.why, at: $r.at} end end;
     def ended_for($seconds): .until != "" and ((.until | fromdateiso8601) + $seconds) <= $now;
-    # the addresses that give a state, each once: {how, url, host, port, denied, runs, due}. $hosts: the permitted
+    # the addresses that give a state, each once: {how, url, host, port, denied, runs, started, due}. $hosts: the permitted
     # ones. runs: the process of its server is there; until its port is open, 2 s are enough for the next look
     def addresses($results; $hosts): [.servers[] | select(ended_for(0) | not) | (.pid != null) as $runs | (.started // "") as $started | address | select(. != null) | .runs = $runs | .started = $started]
         | group_by([.how, .url]) | map(
@@ -204,7 +204,7 @@ SERVERS_JQ='
         | ([$results[] | select(.url == $a.url and .how == $a.how)][0]) as $r
         | if .how == "socket" then .denied = false
           else .host = (.url | url_host) | .port = (.url | url_port) | .host as $h | .denied = (($h | loopback | not) and ($hosts | index($h)) == null) end
-        | .due = ($r == null or $r.at < $a.started or ($r.denied == true) != .denied or (.denied | not) and (($now - ($r.at | fromdateiso8601)) | . < 0 or . >= (if $a.runs and $r.state != "up" then 2 else 60 end))));
+        | .due = ($r == null or ($r.started // "") < $a.started or ($r.denied == true) != .denied or (.denied | not) and (($now - ($r.at | fromdateiso8601)) | . < 0 or . >= (if $a.runs and $r.state != "up" then 2 else 60 end))));
     # what the sockets of this computer say of one address: {state, why}. $table: the lines of src/sockets.sh
     def socket_means($table): .host as $h | (.host | ltrimstr("[") | rtrimstr("]")) as $ip | "\(.proto) port \(.port)" as $what
         | [.proto, "\(.port)"] as $k | ($h | loopback) as $self
@@ -218,8 +218,9 @@ SERVERS_JQ='
           elif $blind != null then {state: "unknown", why: "the sockets of \($blind[1]) cannot be read: \($blind[2])"}
           elif $sides == [] then {state: "unknown", why: "the sockets of this computer cannot be read"}
           else {state: "down", why: "no program listens on \($what) (\($sides | map(.[1]) | join(" and ")))"} end;
+    # a new result with what its address says of the servers: the start it is for, and
     # a server whose process is there is not down: its port is not open yet
-    def still_runs: if .state == "down" then .state = "unknown" | .why = "its program runs, but \(.why)" else . end;
+    def for_server($a): (if $a.started == "" then . else .started = $a.started end) | if $a.runs and .state == "down" then .state = "unknown" | .why = "its program runs, but \(.why)" else . end;
     # what one answer means: {state, why}. A port: rc 0 open, 1 refused, 2 no such name, else no answer.
     # curl: its exit code, the HTTP code (000: none), the redirect address, refused (0 or 1)
     def port_means: if .rc == 0 then {state: "up", why: "the port is open"} elif .rc == 1 then {state: "down", why: "the port refuses the connection"}

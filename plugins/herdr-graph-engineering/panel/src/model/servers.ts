@@ -62,7 +62,7 @@ export function parseResults(text: string): ServerResult[] {
   return document(text, 'results').flatMap((r): ServerResult[] => {
     const {how, state} = r;
     if ((how !== 'port' && how !== 'http' && how !== 'socket') || (state !== 'up' && state !== 'down' && state !== 'unknown') || typeof r['url'] !== 'string') return [];
-    return [{how, url: r['url'], state, why: line(r['why']), at: line(r['at']), denied: r['denied'] === true}];
+    return [{how, url: r['url'], state, why: line(r['why']), at: line(r['at']), denied: r['denied'] === true, ...(stored(r['started']) ? {started: line(r['started'])} : {})}];
   });
 }
 
@@ -94,7 +94,7 @@ export function serverState(s: Server, results: readonly ServerResult[], now: nu
   if (!gate) return {state: 'unknown', why: 'no link'};
   const [how, url] = gate.kind === 'port' ? ['socket', `${gate.port.proto}://${hostPort(gate.port)}`] : [s.type === 'local' ? 'port' : 'http', gate.link.url];
   const r = results.find((x) => x.how === how && x.url === url);
-  if (!r || (s.started && Date.parse(r.at) < Date.parse(s.started))) return {state: 'unknown', why: 'not checked yet'};
+  if (!r || (r.started ?? '') < (s.started ?? '')) return {state: 'unknown', why: 'not checked yet'};
   if (r.denied) return {state: 'unknown', why: r.why};
   const age = now - Date.parse(r.at);
   if (!(age <= STALE_MS)) return {state: 'unknown', why: Number.isNaN(age) ? 'not checked yet' : `last check ${Math.floor(age / 60_000)} min ago`};

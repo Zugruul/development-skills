@@ -658,7 +658,7 @@
         },
         "pid": {"description": "The process of the server, when the registration named it: the entry ends when it is gone. Only servers.sh reads it.", "type": "integer"},
         "pid_ident": {"description": "What tells that process from a later one with the same pid.", "type": "string"},
-        "started": {"description": "When it was started again, or got its process (RFC 3339, UTC): a check result from before does not count.", "type": "string"},
+        "started": {"description": "When it was started again, or got its process (RFC 3339, UTC): only a check result with the same or a later started counts.", "type": "string"},
         "items": {
           "type": "array",
           "items": {
@@ -691,6 +691,7 @@
               "state": {"enum": ["up", "down", "unknown"]},
               "why": {"type": "string"},
               "at": {"type": "string"},
+              "started": {"description": "The started of the server that this result is for; absent when it has none.", "type": "string"},
               "denied": {"description": "The host waits for servers.sh allow.", "type": "boolean"}
             }
           }

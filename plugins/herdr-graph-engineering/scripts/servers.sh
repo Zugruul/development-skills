@@ -77,7 +77,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/servers.sh
 . "$HERE/src/servers.sh"
 # shellcheck source=src/proc.sh
-[ "$(type -t run_limit)" = function ] || . "$HERE/src/proc.sh"
+declare -F run_limit >/dev/null || . "$HERE/src/proc.sh"
 # shellcheck source=src/sockets.sh
 . "$HERE/src/sockets.sh"
 epoch_guard
@@ -362,7 +362,7 @@ look() {
     ! jq -e 'any(.due[]; .how == "socket")' <<<"$OUT" >/dev/null || jq -c '[.due[] | select(.how == "socket")]' <<<"$OUT" | socket_states >"$TMP/r.sockets"
     # the old results, the addresses in use, then each new result
     new="$({ results; jq -c .all <<<"$OUT"; cat "$TMP"/r.* 2>/dev/null; } | jq -cs --argjson now "$CLOCK" "$SERVERS_JQ"' .[0] as $old | .[1] as $all
-        | (.[2:] | map(. as $r | if any($all[]; .runs and .how == $r.how and .url == $r.url) then still_runs else . end)) as $new
+        | (.[2:] | map(. as $r | for_server([$all[] | select(.how == $r.how and .url == $r.url)][0]))) as $new
         | ($old | map(select(. as $o | any($new[]; .how == $o.how and .url == $o.url) | not))) + $new
         | {v: 1, results: map(select(. as $r | any($all[]; .how == $r.how and .url == $r.url)))}')" || die "the check results could not be read"
     write_file "$STATE_FILE" "$new"

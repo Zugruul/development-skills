@@ -194,13 +194,19 @@ Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.
 
 ## Servers
 
-The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, or an environment such as production, preview or staging. A lane agent registers the servers that it starts. When it forgets one and its report names the address (`http://localhost:4300`), `report.sh` adds the server if it answers, and says it in one line. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
+The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, or an environment such as production, preview or staging. A lane agent registers the servers that it starts. When it forgets one and its report names the address (`http://localhost:4300`), `report.sh` adds the server if it answers, and says it in one line. The same holds for `127.0.0.1:4000/udp`. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
 
 ```bash
 bash scripts/servers.sh add --type ephemeral --id pr-1234 --project shop --version a1b2c3 --link app=https://pr-1234.example.test --link logs=https://logs.example.test/pr-1234
 bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Search finds a product by name"
 bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Payment" --cannot "no test card here"
 bash scripts/servers.sh list
+```
+
+A server that is not a web page, such as a game server or a database, has a port and a protocol in place of a link. `run` registers it, starts it, and ends its entry when it ends:
+
+```bash
+bash scripts/servers.sh run --id game --port 4000/udp -- ./game-server --map test
 ```
 
 The type is the name of the environment:
@@ -218,12 +224,14 @@ The type is the name of the environment:
 
 - **The list** shows each server as `type - id` with its state (`●` up, `×` down, `?` unknown, `–` ended) and its test list as `2/5`.
 - **The ports**: a `local` server shows the ports of its links, for example `local - my-feature  :4300`. One press on a port opens its first link in the browser. In a narrow pane the last ports become `+2`, and the name stays whole. `o` opens the first link of the selected server. `servers.sh list` prints the ports too.
+- **A server that is not a web page** shows its port with the protocol, for example `local - game  :4000 udp`. Nothing opens it in a browser. In the detail, `y` or `[copy]` copies `127.0.0.1:4000`.
 - **The detail** shows its project, lane and version, its links and what to test. In a wide pane it is beside the list. In a narrow pane, Enter shows it on the whole pane, and Esc goes back.
 - **Keys in the detail**: `↑` `↓` select a link or a check, Space ticks a check, `o` opens a link, `y` copies it. A click on `[open]`, `[copy]` or a box does the same. `x` twice removes the server.
 - **A tick is for one version.** After a new version, an old tick shows "tested on the version before", and it is not counted.
-- **The state** comes from the first link, or from the link with `--check`. A `local` server is checked by its port, each other one by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
+- **The state** comes from the first link, or from the link with `--check`. With no link, it comes from the first port. A link of a `local` server is checked by its port, each other link by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
+- **The state of a `--port`** comes from the list of open sockets of this computer. No packet goes to the server. Linux and macOS need no permission for it. On WSL the list of Windows is read too (`netstat.exe`), and only when Linux does not have the port: WSL must be able to start Windows programs, which it can by default. When a list cannot be read, for example in a sandbox, or the host is not this computer, the state is `unknown` with the reason. Another program on the same port shows as `up` too: the list does not say whose it is.
 - **Another host is asked only after you permit it**: `servers.sh allow pr-1234.example.test`. Until then the state is `unknown`.
-- **The end**: `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
+- **The end**: an entry of `run`, or of `add --pid <process id>`, ends when that process ends. `servers.sh end` ends an entry by hand. It shows `ended`, keeps its checks, and leaves the list 24 hours later. `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
 - **Copy** uses `clip.exe`, `pbcopy`, `wl-copy` or `xclip`. With none of them, the panel asks the terminal (OSC 52) and shows the link, because the terminal gives no answer.
 - **No secret is stored.** A text or URL that looks like one is refused. A secret in the path of a URL cannot be found: do not register such a link.
 
@@ -288,7 +296,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
-| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
+| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |

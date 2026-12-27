@@ -832,7 +832,7 @@ export interface Server {
   readonly links: readonly ServerLink[];
   /** Absent: it has none. */
   readonly ports?: readonly ServerPortEntry[];
-  /** When it was started again (ISO): a result from before does not count. */
+  /** When it was started again (ISO): a result for an earlier start does not count. */
   readonly started?: string;
   readonly items: readonly ServerItem[];
 }
@@ -840,6 +840,8 @@ export interface Server {
 /** One check result of servers-state.json: of an address (url), by its port, by HTTP, or by the listening sockets of this computer (socket: url is udp://HOST:PORT or tcp://HOST:PORT). denied: the host waits for servers.sh allow. */
 export interface ServerResult {
   readonly how: 'port' | 'http' | 'socket';
+  /** The start of the server that it is for (Server.started). */
+  readonly started?: string;
   readonly url: string;
   readonly state: 'up' | 'down' | 'unknown';
   readonly why: string;

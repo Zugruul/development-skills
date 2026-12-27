@@ -368,6 +368,14 @@ test('the state of a server that is not a web page: up, down and unknown, in the
   assert.doesNotMatch(unknown, /LINKS|\[open\]|:\/\//);
 });
 
+test('a server that started again: a result for an earlier start does not count', () => {
+  const at = Date.parse(NOW);
+  const again = {...GAME, started: AT};
+  assert.equal(serverState(again, [gameRes('up', '')], at).why, 'not checked yet');
+  assert.equal(serverState(again, [{...gameRes('up', ''), started: '2026-12-22T09:58:59Z'}], at).why, 'not checked yet');
+  assert.equal(serverState(again, [{...gameRes('up', ''), started: AT}], at).state, 'up');
+});
+
 test('a port is never opened: a press selects, o says why, y copies host:port', () => {
   const p = panel(snapOf([FIX, GAME], []), 60);
   p.pick('fix-login');
