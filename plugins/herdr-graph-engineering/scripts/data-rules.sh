@@ -2619,7 +2619,7 @@ cmd_needs() {
     esac
     printf 'DATA RULES %s: %s Run: /herdr-graph-engineering:data-rules\n' "$DR_STATE" "$line"
     text="$line Until then no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs. Type the command below; the setup itself runs in a terminal."
-    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --title "Set the data rules" --text "$text" \
+    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --person access --title "Set the data rules" --text "$text" \
         --prompt "/herdr-graph-engineering:data-rules" >/dev/null 2>&1 || true
 }
 
@@ -2786,13 +2786,13 @@ Allow once starts a fetch agent on that profile in its own tab; the lane gets on
         --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" \
         '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at, state: "asked"}')" \
         "data request $id: $src ($tw) for ${node:-the lane}; it waits for the user"
-    q="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" ${node:+--node "$node"} --kind data-request --source "$id" --title "Data request $id: $src" \
+    q="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" ${node:+--node "$node"} --person secret --kind data-request --source "$id" --title "Data request $id: $src" \
         --text "$text" --option "Allow once (Recommended)" --option "Deny" 2>&1)" || die "the data request question could not be recorded: $(head -1 <<<"$q")" 1
     q="$(awk '/^QUESTION/ {print $2; exit}' <<<"$q")"
     dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg q "$q" '{id: $id, question: ($q | tonumber? // null)}')" "data request $id is question $q"
     [ -z "$act" ] || dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --argjson a "$act" '{id: $id, action: $a}')" "data request $id is a write upstream: $(jq -r .kind <<<"$act")"
     dr_req_audit "$repo" "$lane" "$node" "data request $id: $src ($tw) asked; question $q"
-    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; NEEDS YOU question %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$q"
+    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$([ -n "$q" ] && echo "NEEDS YOU question $q" || echo "a digest line; the lane works without the data")"
 }
 
 # protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]: the orchestrator's own

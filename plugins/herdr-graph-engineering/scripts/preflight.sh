@@ -50,7 +50,7 @@ needs_you() { # tool plugin command
     echo "PREFLIGHT NEEDS YOU $1 ($2): $3"
     bash "$HERE/session.sh" show --json --session "$session" 2>/dev/null \
         | jq -e --arg t "$title" 'any(.needs[]?; .title == $t)' >/dev/null 2>&1 && return 0
-    bash "$HERE/session.sh" add --list needs --session "$session" --title "$title" \
+    bash "$HERE/session.sh" add --list needs --person access --session "$session" --title "$title" \
         --text "The $2 decision hub needs $1 to accept TCP (until then it falls back to node or python3, when one is installed). It could not be installed without a prompt. Run: $3.$how" >/dev/null 2>&1 \
         || echo "PREFLIGHT could not add the NEEDS YOU item to session $session"
 }

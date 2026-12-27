@@ -356,7 +356,7 @@ out="$(jq -r '
     | (.nodes[] | select(.drift != null) | . as $n | .drift as $d | "--node \($n.node)" as $at2
        | "DRIFT \($l.lane)/\($n.node) "
          + if $d.kind == "question" then
-               "question: \($n.agent) asks: \($d.ask // $d.ref) | lane.sh ask \($at) \($at2) --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
+               "question: \($n.agent) asks: \($d.ask // $d.ref) | decide it now: decide.sh add --lane \($l.lane) --node \($n.node), then answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
                + ([($d.files // [])[] | " --file " + ((if (.label // "") != "" then "\(.label) | " else "" end) + .path | q)] | join(""))
            elif $d.kind == "pass" then
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"
@@ -369,14 +369,14 @@ out="$(jq -r '
            elif $d.kind == "result-skipped" then
                "finished skipped \($d.ref): read its reason, then | lane.sh node \($at) \($at2) --status skipped --by agent --text REASON --ref \($d.ref | q)"
            elif $d.kind == "refused" then
-               "refused: \($n.agent) stopped after an action was refused (\($d.ref)) | tell the user: they go on with it in its pane (herdr agent focus \($n.agent)); send the agent nothing"
+               "refused: \($n.agent) stopped after an action was refused (\($d.ref)) | the engine tells it once to leave that action out and do the rest; never try the action in another way"
            elif $d.kind == "blocked" and ($d.source // "") == "permission-hook" then
                "blocked: \($n.agent) waits for approval (\($d.ref)) | tell the user: only the user answers it, in its pane (herdr agent focus \($n.agent))"
            elif $d.kind == "blocked" then
                "blocked: \($n.agent) " + (if ($d.ref // "") != "" then "waits for approval (\($d.ref))" else "waits on its screen" end)
-               + " | herdr agent read \($n.agent) --source visible --lines 80; a permission prompt: only the user answers it, in its pane; a question: lane.sh ask \($at) \($at2) --text QUESTION"
+               + " | herdr agent read \($n.agent) --source visible --lines 80; a permission prompt: only the user answers it, in its pane; with AFK on start a fresh agent for the rest, that action left out; a question: decide it and answer the agent"
            elif $d.kind == "agent-failed" then
-               "agent-failed: \($n.agent): \($d.ref) | herdr agent read \($n.agent) --source visible --lines 80, then tell the user"
+               "agent-failed: \($n.agent): \($d.ref) | herdr agent read \($n.agent) --source visible --lines 80, then start a fresh agent (decide.sh add --class replace-agent)"
            elif ($d.kind | startswith("step-")) then
                "\($d.kind): \($n.agent): \($d.ref) | verify it, then lane.sh step \($at) \($at2) --name \($d.name) --result \(if $d.result == "pass" then "pass" else "fail" end)"
                + (if $d.stepref != "" then " --ref \($d.stepref | q)" else "" end)
