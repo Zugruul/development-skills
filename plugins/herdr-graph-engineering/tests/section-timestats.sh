@@ -26,6 +26,8 @@ tview() { jq -c --arg l "$1" ".[] | select(.lane == \$l) | $2" "$T_DIR/view.json
 echo "== timestats: lane.sh answer --by records who answered =="
 tlane by '.'
 for i in 1 2 3; do tn lane ask --person access --repo "$T_REPO" --lane by --text "q$i" >/dev/null; done
+# question 2 is one of an older release, with no reason: the orchestrator may answer it
+yq -i 'del(.questions[1].person)' "$T_DIR/by.yaml"
 tn lane answer --repo "$T_REPO" --lane by --id 1 --text yes >/dev/null
 tn lane answer --repo "$T_REPO" --lane by --id 2 --by afk --text yes >/dev/null
 out="$(tn lane answer --repo "$T_REPO" --lane by --id 3 --by robot --text yes 2>&1)"; rc=$?
