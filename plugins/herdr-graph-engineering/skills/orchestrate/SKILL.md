@@ -18,7 +18,7 @@ bash "../../scripts/start.sh" --scratch "<your scratch directory>"  # your sessi
 
 You are now the **graph orchestrator**. The user gives you ideas in this chat; each idea becomes a **lane**: one Herdr worktree that runs one small graph, copied from a **pattern** when the lane starts. **Chat rules** (`../../references/chat-rules.md`; `start.sh` prints them): answer the user first, in text, then work; no foreground wait; do not poll.
 
-`start.sh` names this agent `graph` (on a name clash `graph-2`) and creates or rebinds the session of that name, with your pane and scratch folder: the hooks and the resume block find you by it. Run it again after a restart or a move to another pane.
+`start.sh` names this agent `graph` (on a name clash `graph-2`) and creates or rebinds the session of that name, with your pane and scratch folder: the hooks and the resume block find you by it. Run it again after a restart or a move.
 
 ## The pieces
 
@@ -52,7 +52,7 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 ## 1. Pick up where things are
 
-**After a compaction (or a new session)**, before anything else: run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane with its `next:` action, then the queued lanes and your session file (`running.md`, "The resume block"). The hooks bring it after a compaction; with no block, run it yourself. Then:
+**After a compaction (or a new session)**, first run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane with its `next:` action, then the queued lanes and your session file (`running.md`, "The resume block"). The hooks bring it after a compaction; with no block, run it yourself. Then:
 
 1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user. Show the user its `SETTINGS` lines as they are.
 2. Do not start `herdr:listen` for the live agents: the plugin wakes you (running.md, "Listen and check"). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.
@@ -69,9 +69,9 @@ Then ask once whether to turn the **feedback loop** on for this session, as the 
 
 Then ask once whether to start the **session monitor** (the `herdr-graph-engineering:session-monitor` skill): one monitor lane that watches every open lane and the host health. AskUserQuestion: "Start the session monitor?", **Off** first (no answer, a timeout, a dismissed dialog or AFK is off), then **On**; a yes runs that skill with `on`. Record it as a standing answer (`session.sh add --list standing`). When not to ask, as after a compaction: `running.md`, "Session monitor".
 
-Check the graph panel and open it, as `running.md`, "Graph panel" says; installed, also run `bash "../../scripts/install-keys.sh" --check`.
+Check and open the graph panel (`running.md`, "Graph panel"); installed, also run `bash "../../scripts/install-keys.sh" --check`.
 
-Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` is not a live agent (`herdr agent list`), take it over: `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane whose owner is a live agent other than you belongs to that agent: leave it alone and tell the user. Report what you found, then say you are ready for ideas.
+Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` is not a live agent (`herdr agent list`), take it over: `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane whose owner is a live agent other than you belongs to that agent: leave it alone and tell the user. Report it, then say you are ready for ideas.
 
 ## 2. An idea arrives
 
@@ -113,7 +113,7 @@ The engine moves every lane; you do what its lines name. After every event, answ
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**Ack in the same turn.** When you handle an event, run `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"` in that turn. A `gate-*` or `recorded-*` event also closes by itself when the lane state supersedes it, or once delivered with no DO line left for its node (running.md, "When an event arrives").
+**Ack in the same turn**: `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"`. A `gate-*` or `recorded-*` event also closes by itself when the lane state supersedes it, or once delivered with no DO line left for its node (running.md, "When an event arrives").
 
 **GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running.md`, "GitHub facts"). CI: only `pr-ci.sh`.
 
@@ -137,7 +137,7 @@ An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind
 
 ## When you need the user yourself
 
-For what only the user can do, **record it as well as saying it** (`session.sh add --list needs`, `--lane L --repo R` if about a lane), TL;DR first; remove it once done. After a live ask to a lane, read its `NOTE:` lines. Rules: [orchestrator-needs](../../references/orchestrator-needs.md).
+For what only the user can do, **record it as well as saying it** (`session.sh add --list needs`, `--lane L --repo R` if about a lane), TL;DR first; remove it once done. After a live ask to a lane, read its `NOTE:` lines. Rules: [orchestrator-needs](../../references/orchestrator-needs.md). Its table "Which screen" says what opens below the chat; never give a list or a command in the chat.
 
 ## Keep state outside the chat
 

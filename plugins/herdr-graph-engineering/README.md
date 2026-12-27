@@ -245,6 +245,20 @@ The type is the name of the environment:
 - **Copy** uses `clip.exe`, `pbcopy`, `wl-copy` or `xclip`. With none of them, the panel asks the terminal (OSC 52) and shows the link, because the terminal gives no answer.
 - **No secret is stored.** A text or URL that looks like one is refused. A secret in the path of a URL cannot be found: do not register such a link.
 
+## Guided set-up
+
+Some work only you can do: make an application on another site, copy an ID and a secret, invite a bot. The orchestrator then opens a screen below the chat:
+
+- It shows all steps with their state, and the active step with its instructions.
+- `↑` `↓` choose, `Enter` does it, `←` `→` go to another step at any time. You can do a step again.
+- It opens an address in your browser and copies a text to your clipboard.
+- You paste a value on any line. A secret never shows: the screen says how many characters came in.
+- A check asks the site if the value is good. When another step is wrong, it takes you there.
+- `Ctrl+C` stops. All that you gave is saved, and the next start goes on from there.
+- At the end it can add the values to an env file of your project that Git ignores. It asks first.
+
+The values are in one file for you alone (`~/.local/state/herdr-graph/setups/<id>/values.json`). The agents get the states of the steps, never a value. It needs Node.js 20; without it, the orchestrator gives you the steps in the chat. The rules for the orchestrator: [guided-setup.md](references/guided-setup.md).
+
 ## How a lane ends
 
 1. The gate and the reviews pass. The draft pull request is open.

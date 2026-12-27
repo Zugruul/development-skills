@@ -525,6 +525,7 @@ message() { # pending JSON
              + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
                 elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason == "monitor-finding" then " \(.ref | safe)" elif (.reason | startswith("terminal-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason | startswith("setup-") then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
 
@@ -1040,6 +1041,18 @@ terminal_event() { # session, repo, lane or "session", terminal id, revision, re
     state_change "$1" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: ("terminal-" + $res), ref: $id, run: "", rev: 0, report: true,
             deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
         --arg k "$2|$3||terminal|$4|$5" --arg r "$2" --arg l "$3" --arg id "$4" --arg res "$6" --argjson now "$(clock)"
+}
+# A guided set-up of the user ended (setup.sh): one event for its session, reason setup-<result>, ref its id, never
+# a text of it. It stays (report) until it is acknowledged, or the set-up is opened again or closed (result close).
+setup_event() { # session, repo, lane or "session", id, round, result or close
+    if [ "$6" = close ]; then
+        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("setup-")) and .value.ref == $id
+            then .value += {acked: true, ack_note: "the set-up was opened again or closed", due: false, notify_due: false, manual: false} else . end)' --arg id "$4"
+        return 0
+    fi
+    state_change "$1" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: ("setup-" + $res), ref: $id, run: "", rev: 0, report: true,
+            deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+        --arg k "$2|$3||setup|$4|$5" --arg r "$2" --arg l "$3" --arg id "$4" --arg res "$6" --argjson now "$(clock)"
     [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$1"
 }
 

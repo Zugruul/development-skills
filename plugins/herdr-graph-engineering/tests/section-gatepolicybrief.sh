@@ -113,7 +113,14 @@ pw node --lane pnew --node impl --status "done" --result pass
 pw node --lane pnew --node tests --status "done" --result pass
 check "the reviewer has the section" "$SEC" "$(pbrief pnew review)"
 # the section itself, for each role
-gpb() { (cd "$P_REPO" && . "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/afk.sh" && gp_brief graph "$P_REPO" pair pnew "$1"); }
+gpb() (
+    cd "$P_REPO" || exit
+    # shellcheck source=plugins/herdr-graph-engineering/scripts/src/common.sh
+    . "$PLUGIN/scripts/src/common.sh" || exit
+    # shellcheck source=plugins/herdr-graph-engineering/scripts/src/afk.sh
+    . "$PLUGIN/scripts/src/afk.sh" || exit
+    gp_brief graph "$P_REPO" pair pnew "$1"
+)
 for role in implementer fast-implementer hotfix-implementer atomic-implementer reviewer pr-reviewer browser-checker browser-validator asserter my-own-implementer; do
     check "role $role has it" "$SEC" "$(gpb "$role")"
 done

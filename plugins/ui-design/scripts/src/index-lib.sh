@@ -6,7 +6,8 @@
 #   entries/<id>.json   one indexed card: {id, url, hub, lane, repo, title, state,
 #                       started, heartbeat, hubState, worktree}
 #   saved/<id>/         the card's state, so a torn-down hub can be restored with
-#                       no answer lost: page.html, card.json, answers/*.json
+#                       no answer lost: page.html, card.json, answers/*.json, and
+#                       images/ (the images of its notes, which the answers name)
 #   pid, port, hub-id   the running index
 # The list is read from entries/ on every request: a restarted index rebuilds it.
 #
@@ -62,8 +63,21 @@ ui_index_put() {
     printf '%s\n' "$3" >"$1/entries/$2.json.tmp.$$" && mv -f "$1/entries/$2.json.tmp.$$" "$1/entries/$2.json"
 }
 
+# ui_index_images <from> <to> -- copy each image that is not there yet, whole or not at all.
+ui_index_images() {
+    local f n
+    [[ -d "$1" ]] || return 0
+    mkdir -p "$2"
+    for f in "$1"/*; do
+        n="${f##*/}"
+        [[ -f "$f" && ! -f "$2/$n" ]] || continue
+        cp -p "$f" "$2/.$n.$$" && mv -f "$2/.$n.$$" "$2/$n"
+    done
+    return 0
+}
+
 # ui_index_snapshot <index-state> <id> <hub-state> -- keep the card's page, its card
-# file and every answer of it (final and kept fixes) in saved/<id>/.
+# file, every answer of it (final and kept fixes) and their images in saved/<id>/.
 ui_index_snapshot() {
     local is="$1" id="$2" hs="$3" d f x
     d="$is/saved/$id"
@@ -72,6 +86,7 @@ ui_index_snapshot() {
     for x in inbox parked archive/asked; do
         if [[ -f "$hs/$x/$id.json" ]]; then cp -p "$hs/$x/$id.json" "$d/card.json"; break; fi
     done
+    ui_index_images "$hs/images/$id" "$d/images"
     for f in "$hs/outbox/$id.json" "$hs/outbox/$id".fix-*.json "$hs/archive/answers/$id.json" "$hs/archive/answers/$id".fix-*.json; do
         [[ -f "$f" ]] && cp -p "$f" "$d/answers/"
     done
@@ -109,6 +124,7 @@ ui_index_restore() {
     d="$is/saved/$id"
     mkdir -p "$hs/inbox" "$hs/outbox" "$hs/html" "$hs/archive/answers" "$hs/parked"
     [[ ! -f "$hs/html/$id.html" && -f "$d/page.html" ]] && cp -p "$d/page.html" "$hs/html/$id.html"
+    ui_index_images "$d/images" "$hs/images/$id"   # before the answers that name them
     for f in "$d/answers"/*.json; do
         [[ -f "$f" ]] || continue
         n="${f##*/}"

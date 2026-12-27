@@ -3309,6 +3309,8 @@ loop() {
             [ ! -e "$LOOP_STATE/servers.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &)
             # the prepared terminals (terminal.sh check): one whose program is gone is lost, a reported one closes, the next one opens
             [ ! -e "$LOOP_STATE/terminals.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/terminal.sh" check </dev/null >/dev/null 2>&1 &)
+            # the guided set-ups (setup.sh sweep): one whose program is gone has ended
+            [ ! -d "$LOOP_STATE/setups" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/setup.sh" sweep </dev/null >/dev/null 2>&1 &)
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
             loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
             # a test run's loop whose scratch folder went away during the fetch or the tick ends now,

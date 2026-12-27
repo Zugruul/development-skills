@@ -45,6 +45,27 @@ gpr '[{"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": "", "nam
 check "ci-browser: a check that runs is waited for" "CI checks not passed: e2e" "$(gmc)"
 gpr '[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS", "name": "e2e"}]'
 check "ci-browser: a passed CI lands" "MERGE READY g" "$(gmc)"
+echo "== gate-policy: each script that loads src/ci.sh has the functions it calls =="
+# the policy (ci-browser) is set and the head has no check: each one must see that CI is required
+gpr '[]'
+gmc >/dev/null # the facts cache of the engine and of pr-ci.sh
+for s in $(cd "$PLUGIN/scripts" && grep -l '^ *\. .*/src/ci\.sh"' -- *.sh); do
+    case "$s" in
+        merge.sh) out="$(gmc)"; want="no CI check passed on head" ;;
+        engine.sh) out="$(gc engine tick --no-gh --repo "$G_REPO" 2>&1; gc engine status --repo "$G_REPO" 2>&1)"; want="no CI check passed on head" ;;
+        pr-ci.sh) out="$(gc pr-ci --pr https://github.com/o/r/pull/9 2>&1)"; want="CI running" ;;
+        *) out="$s loads src/ci.sh: add its run to this test"; want="a run of $s" ;;
+    esac
+    check "$s sees the policy" "$want" "$out"
+    check_absent "$s: no missing function" "command not found" "$out"
+done
+# shellcheck disable=SC2016  # the inner shell expands it
+check_eq "src/ci.sh brings the policy itself, for a caller that loads only common.sh and gh.sh" "ok" \
+    "$(bash -c '. "$1/common.sh" && . "$1/gh.sh" && . "$1/ci.sh" && declare -F setting_state gp_ci_ignored gp_ci_required >/dev/null && echo ok' _ "$PLUGIN/scripts/src" 2>&1)"
+# shellcheck disable=SC2016
+check_eq "and loads nothing a second time" "mine" \
+    "$(bash -c '. "$1/common.sh" && . "$1/gh.sh" && . "$1/afk.sh" && gp_ci_required() { echo mine; } && . "$1/ci.sh" && gp_ci_required' _ "$PLUGIN/scripts/src" 2>&1)"
+
 gpr '[]'
 gc session setting ignore-ci on --repo "$G_REPO" --lane g >/dev/null
 check "an explicit ignore-ci on wins" "MERGE READY g" "$(gmc)"

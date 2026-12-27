@@ -101,6 +101,8 @@ copy_handover data-rules.sh ${1+"$@"}
 . "$HERE/src/proc.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/setupguard.sh
+. "$HERE/src/setupguard.sh"
 
 USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W] | sanitize --check | fetch-write --lane L --id ID [--format json|md] [--repo DIR] | handoff --lane L --id ID [--repo DIR]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
@@ -2277,6 +2279,9 @@ cmd_guard() {
     DR_GUARD_T0=$SECONDS
     in="$(cat)"
     dr_terminal_guard "$in"
+    # the pane of a guided set-up is the user's (src/setupguard.sh)
+    msg="$(setup_guard "$in")"
+    [ -z "$msg" ] || { printf 'DENIED: %s\n' "$msg" >&2; exit 2; }
     ! dr_guard_harmless "$in" "$client" || exit 0
     # the complete check
     c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""

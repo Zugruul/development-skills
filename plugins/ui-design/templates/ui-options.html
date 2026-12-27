@@ -129,10 +129,14 @@
   #a11y-body ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
   #a11y-body li { list-style: none; }
   #a11y-body li label { display: flex; gap: .45rem; align-items: baseline; cursor: pointer; font-weight: 400; }
-  .a11y-actions { display: flex; gap: .5rem; align-items: center; padding: .35rem 0 .1rem; }
+  .a11y-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .35rem 0 .1rem; }
   .a11y-actions input { flex: 1; border: 1px solid #ffffff59; background: #ffffff1a; color: #fff; border-radius: 6px; padding: .3rem .55rem; font: inherit; font-size: 13px; }
   .a11y-actions input::placeholder { color: #ffffffb3; }
-  .a11y-actions button { background: #fff; color: #7a1712; border: 0; border-radius: 6px; padding: .32rem .7rem; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  .a11y-actions button, .a11y-group > button { background: #fff; color: #7a1712; border: 0; border-radius: 6px; padding: .32rem .7rem; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  /* more than one group: its own "Select all" at the end of the title line, beside the summary and not in it */
+  .a11y-group { position: relative; }
+  .a11y-group > button { position: absolute; top: 0; inset-inline-end: 0; min-height: 24px; padding: 0 .55rem; font-size: 12px; }
+  .a11y-group > details > summary { line-height: 24px; padding-inline-end: 6rem; }
   /* N4 text-spacing probe (WCAG 1.4.12 values), on for a moment during the audit */
   .preview.ts-probe, .preview.ts-probe * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }
   .preview.ts-probe p { margin-bottom: 2em !important; }
@@ -140,12 +144,12 @@
      rest. The runtime builds these from the static markup, so an upgraded page has them too. */
   html { scroll-padding: calc(var(--bar, 4rem) + 1rem) 0 calc(var(--foot, 0px) + 1rem); }
   body > header, body > .hint, body > .toggles, #hub-answered, .option > .head, .tab[data-tab="review"], #review-panel { display: none; }
-  #bar, #bar *, #answer, #answer *, #note-pop, #note-pop *, #shots, #shots * { box-sizing: border-box; }
-  #bar [hidden], #answer [hidden], #answer[hidden], #note-pop[hidden], #hint-pop[hidden] { display: none; }
-  #bar button, #answer button, #note-pop button, #hint-pop button, #shots button, #home { font: inherit; font-size: .875rem; font-weight: 600; line-height: 1.25; min-height: 2.25rem;
+  #bar, #bar *, #answer, #answer *, #note-pop, #note-pop *, #shots, #shots *, #big, #big * { box-sizing: border-box; }
+  #bar [hidden], #answer [hidden], #answer[hidden], #note-pop[hidden], #note-pop [hidden], #hint-pop[hidden] { display: none; }
+  #bar button, #answer button, #note-pop button, #hint-pop button, #shots button, #big button, #home { font: inherit; font-size: .875rem; font-weight: 600; line-height: 1.25; min-height: 2.25rem;
     padding: .4rem .8rem; border: 1px solid transparent; border-radius: .55rem; background: none; color: var(--fg); cursor: pointer; }
-  #bar button:hover, #answer button:hover, #note-pop button:hover, #shots button:hover, #home:hover { background: var(--surface); }
-  #bar :focus-visible, #answer :focus-visible, #note-pop :focus-visible, #hint-pop :focus-visible, #shots :focus-visible { outline: 3px solid var(--link); outline-offset: 1px; }
+  #bar button:hover, #answer button:hover, #note-pop button:hover, #shots button:hover, #big button:hover, #home:hover { background: var(--surface); }
+  #bar :focus-visible, #answer :focus-visible, #note-pop :focus-visible, #hint-pop :focus-visible, #shots :focus-visible, #big :focus-visible { outline: 3px solid var(--link); outline-offset: 1px; }
   #bar { position: sticky; top: 0; z-index: 160; margin: 0 -.75rem .75rem; background: var(--card); color: var(--fg); border-bottom: 1px solid var(--edge); font: 1rem/1.4 system-ui, sans-serif; }
   .bar-row { display: flex; align-items: center; gap: .5rem .75rem; padding: .4rem .75rem; }
   #home { display: inline-grid; place-items: center; min-width: 2.25rem; padding: .2rem; text-decoration: none; font-size: 1.25rem; margin-inline-end: -.4rem; }
@@ -207,6 +211,7 @@
   #answer .show { display: block; width: calc(100% + 1rem); margin: 0 -.5rem; padding: .3rem .5rem; text-align: start; font-weight: 400; font-size: .9375rem; min-height: 1.75rem; }
   #answer .show b { display: block; font-size: .8125rem; color: var(--link); }
   #answer .away { display: block; margin-top: .2rem; color: var(--muted); font-size: .8125rem; } #answer .away[hidden] { display: none; }
+  #answer .pics { display: block; margin-top: .2rem; font-size: .8125rem; font-weight: 600; }
   #answer .small { min-height: 1.75rem; padding: .15rem .5rem; margin-inline-start: -.5rem; margin-inline-end: .5rem; font-size: .8125rem; color: var(--link); }
   #answer label.text { display: block; font-size: .875rem; font-weight: 600; margin-top: 1.1rem; }
   #answer textarea, #note-pop textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--edge); border-radius: .55rem; min-height: 5.5rem; margin: .3rem 0 .6rem; font: 1rem/1.4 system-ui, sans-serif; resize: vertical; }
@@ -219,7 +224,20 @@
   .preview [data-note] { outline: 2px solid var(--link) !important; outline-offset: 2px; }
   .preview [data-point], .preview [data-flash] { outline: 3px solid #d9480f !important; outline-offset: 2px; }
   html.pointing .preview, html.pointing .preview * { cursor: crosshair !important; }
-  #note-pop { position: fixed; z-index: 210; width: min(21rem, calc(100vw - 1.5rem)); background: var(--card); color: var(--fg); border: 1px solid var(--edge); border-radius: .8rem; box-shadow: 0 10px 30px #0005; padding: .9rem 1rem; font: .9375rem/1.4 system-ui, sans-serif; }
+  #note-pop { position: fixed; z-index: 210; width: min(21rem, calc(100vw - 1.5rem)); background: var(--card); color: var(--fg); border: 1px solid var(--edge); border-radius: .8rem; box-shadow: 0 10px 30px #0005; padding: .9rem 1rem; font: .9375rem/1.4 system-ui, sans-serif;
+    max-height: calc(100vh - var(--foot, 0px) - 1rem); overflow: auto; }
+  #note-pop.over { outline: 3px dashed var(--link); outline-offset: -5px; }
+  #note-images { list-style: none; display: flex; flex-wrap: wrap; gap: .7rem; margin: .2rem 0 .7rem; padding: 0; }
+  #note-images li { position: relative; }
+  #note-pop .look { display: block; width: 4.5rem; height: 4.5rem; padding: 0; overflow: hidden; border-color: var(--edge); background: var(--surface); cursor: zoom-in; }
+  #note-images img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  #note-pop .del { position: absolute; top: -.45rem; inset-inline-end: -.45rem; width: 1.625rem; min-height: 1.625rem; padding: 0; border: 1px solid var(--edge); border-radius: 50%; background: var(--card); font-size: 1rem; line-height: 1; }
+  #note-pop .add { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; margin-bottom: .6rem; font-size: .8125rem; color: var(--muted); }
+  #note-pop #note-attach { border-color: var(--edge); min-height: 2rem; padding: .2rem .7rem; font-size: .8125rem; }
+  #note-said { margin: 0; font-size: .8125rem; overflow-wrap: anywhere; } #note-said:not(:empty) { margin-bottom: .6rem; }
+  #big { max-width: 96vw; max-height: 96vh; overflow: auto; padding: .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--edge); border-radius: .8rem; }
+  #big::backdrop { background: #000a; } #big button { border-color: var(--edge); }
+  #big img { display: block; max-width: 100%; max-height: calc(96vh - 6rem); margin-top: .6rem; }
   #note-pop label { font-weight: 600; display: block; overflow-wrap: anywhere; } #note-pop .acts { display: flex; gap: .4rem; }
   #hint-pop, #status:not(:empty) { position: fixed; z-index: 205; left: 50%; transform: translateX(-50%); bottom: calc(var(--foot, 0px) + var(--report, 0px) + 1rem); width: max-content; max-width: calc(100vw - 1.5rem); display: flex; gap: .75rem; align-items: center;
     background: var(--fg); color: var(--bg); border-radius: .75rem; padding: .7rem 1.1rem; font: 600 .9375rem/1.35 system-ui, sans-serif; box-shadow: 0 8px 24px #0005; }
@@ -392,7 +410,7 @@ el$('bar').after(html$(`<aside id="answer" lang="en" aria-labelledby="answer-h" 
   el$('notes-label').after(notes); notes.removeAttribute('placeholder');
   const d = html$('<details><summary>The text that the agent gets</summary></details>');
   copy.textContent = 'Copy instead'; copy.type = 'button'; copy.className = 'small'; d.append(el$('out')); el$('ask').append(copy, d);
-  d.addEventListener('toggle', () => { if (d.open && !_sending) el$('out').textContent = answerText(); });
+  d.addEventListener('toggle', () => { if (d.open && !_sending) el$('out').textContent = answerText(AS_FILES); });
   send.type = 'button'; el$('answer-row').append(send);
   el$('status').remove(); document.body.append(html$('<div id="status" role="status" lang="en"></div>'));
 }
@@ -652,7 +670,7 @@ for (const ev of ['click', 'change']) el$('pop-own').addEventListener(ev, e => {
 {
   const help = el$('pop-help'), about = document.querySelector('body > header > div'), hint = document.querySelector('body > .hint');
   help.append(html$(`<div><h2>How to answer</h2><ol><li>Look at the design. It works: click in it${tabbar.querySelectorAll('.tab').length > 2 ? ', and use the tabs' : ''}.</li>
-    <li>Choose <b>Approve this design</b>, or <b>Ask for changes</b>. <b>Annotate</b> puts a note on a part of the design.</li><li>Press <b>Send</b>. Before that, nothing is sent.</li></ol></div>`));
+    <li>Choose <b>Approve this design</b>, or <b>Ask for changes</b>. <b>Annotate</b> puts a note on a part of the design; a note can hold images too.</li><li>Press <b>Send</b>. Before that, nothing is sent.</li></ol></div>`));
   const more = el$('own-text'), std = !about?.textContent.trim() || /^Switch between options with the tabs below/.test(about.textContent.trim());
   if (!std || more.children.length) help.append(html$('<h2>About this design</h2>'), ...(std ? [] : [about]), more);
   if (hint) { hint.classList.remove('hint'); help.append(html$('<h2>This mode, and the way back to the agent</h2>'), hint); }
@@ -676,7 +694,7 @@ for (const ev of ['click', 'change']) el$('pop-own').addEventListener(ev, e => {
 // window.__a11yIssueObjects. A page whose banner shows (in either theme) must
 // NOT be served to the human. ?audit=all (ui-gate.sh) loops both themes and
 // every language in one load and writes the result into #audit-result.
-const UI_OPTIONS_TEMPLATE_VERSION = 5;
+const UI_OPTIONS_TEMPLATE_VERSION = 7;
 const AUDIT_ALL = _qp.get('audit') === 'all';
 // rule id -> [score category, WCAG reference]
 const RULES = {
@@ -1376,6 +1394,15 @@ function renderA11yReport(issues) {
     (errors && warns ? ` (${warns} warning${warns > 1 ? 's' : ''})` : '');
   const body = bar.querySelector('#a11y-body');
   body.innerHTML = '';
+  // "Select all" for the boxes in root; "Clear all" when all are ticked. Each one shows the state of its boxes.
+  const alls = [], syncAlls = () => alls.forEach(f => f());
+  const allButton = (root, of) => {
+    const b = document.createElement('button'); b.type = 'button';
+    const boxes = [...root.querySelectorAll('.a11y-pick')], full = () => boxes.every(c => c.checked);
+    alls.push(() => { b.textContent = full() ? 'Clear all' : 'Select all'; if (of) b.setAttribute('aria-label', b.textContent + ': ' + of); });
+    b.addEventListener('click', () => { const on = !full(); boxes.forEach(c => { c.checked = on; }); syncAlls(); });
+    return b;
+  };
   for (const k of names) {
     const d = document.createElement('details'); d.open = true;
     const su = document.createElement('summary');
@@ -1388,17 +1415,23 @@ function renderA11yReport(issues) {
       const lab = document.createElement('label');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.value = text; cb.className = 'a11y-pick'; cb.setAttribute('aria-label', 'select issue to fix');
+      cb.addEventListener('change', syncAlls);
       lab.appendChild(cb); lab.appendChild(document.createTextNode(text));
       li.appendChild(lab); ul.appendChild(li);
     }
-    d.appendChild(ul); body.appendChild(d);
+    d.appendChild(ul);
+    if (names.length === 1) { body.appendChild(d); continue; }
+    const g = document.createElement('div'); g.className = 'a11y-group';
+    g.append(allButton(d, k === 'Page' ? 'Page-wide' : 'Option ' + k), d); body.appendChild(g);
   }
   // tick the issues you want fixed, add an optional note, send — the card stays open
   const act = document.createElement('div'); act.className = 'a11y-actions';
   const note = document.createElement('input');
   note.id = 'a11y-note'; note.placeholder = 'optional note for the agent'; note.setAttribute('aria-label', 'note for the agent');
   const send = document.createElement('button'); send.type = 'button'; send.id = 'a11y-send'; send.textContent = 'Send selected to agent';
-  act.appendChild(note); act.appendChild(send); body.appendChild(act);
+  const all = allButton(body); all.id = 'a11y-all';
+  act.appendChild(note); act.appendChild(all); act.appendChild(send); body.appendChild(act);
+  syncAlls();
   send.addEventListener('click', () => {
     const picked = [...bar.querySelectorAll('.a11y-pick:checked')].map(c => c.value);
     if (!picked.length) { send.textContent = 'Select issues first'; setTimeout(() => { send.textContent = 'Send selected to agent'; }, 1500); return; }
@@ -1417,17 +1450,26 @@ const HUB_ID = location.pathname.startsWith('/decision/') ? decodeURIComponent(l
 let INDEX_URL = '';   // the list of all designs, from the hub
 const EMBEDDED = window.top !== window;   // a card on the hub's own page
 async function hubState() { return (await fetch('/api/state')).json(); }
-if (HUB_ID && !_measured) hubState().then(st => { INDEX_URL = st.indexUrl || ''; if (INDEX_URL && !EMBEDDED) { el$('home').href = INDEX_URL; el$('home').hidden = false; } }).catch(() => {});
+if (HUB_ID && !_measured) hubState().then(st => { Object.assign(LIMIT, st.images); INDEX_URL = st.indexUrl || ''; if (INDEX_URL && !EMBEDDED) { el$('home').href = INDEX_URL; el$('home').hidden = false; } }).catch(() => {});
 const wait$ = ms => new Promise(r => setTimeout(r, ms));
 let _sending = false;
-async function deliver(text, forceCopy = false, keep = false) {
+// images: [{note, data}], the number of the element note and the file as base64; the hub saves them
+async function deliver(text, forceCopy = false, keep = false, images = []) {
   const out = el$('out');
   out.textContent = text; out.style.display = 'block';
   if (HUB_ID && !forceCopy) {
     for (let turn = 0; turn < 6; turn++) {
       try {
+        if (images.length && !(await hubState()).images) {
+          say('Not sent: the hub of this page is older, and it takes no images. Ask the agent to start the hub again, or remove the images.', true);
+          return false;
+        }
         const r = await fetch('/api/answer', { method: 'POST', headers: {'Content-Type': 'application/json'},
-                                               body: JSON.stringify({ id: HUB_ID, selection: text, keep }) });
+                                               body: JSON.stringify({ id: HUB_ID, selection: text, keep, ...(images.length ? { images } : {}) }) });
+        if (!r.ok && images.length) {   // the hub says what is wrong with an image
+          say('Not sent: ' + ((await r.json().catch(() => ({}))).error || 'the hub did not take the images.') + ' Your notes are still here.', true);
+          return false;
+        }
         if (!r.ok) break;
         if (keep) { say('Sent to the agent. You can still answer here.'); return true; }
         say('Thank you. Your answer is sent.', true);
@@ -1443,6 +1485,9 @@ async function deliver(text, forceCopy = false, keep = false) {
       }
     }
   }
+  // a copy is text only: the hub makes the files at Send, so there is no path to name before it
+  const left = keep ? 0 : answerNotes().reduce((n, x) => n + imagesOf(x).length, 0);
+  if (left) out.textContent = text = answerText(NOT_COPIED);
   let copied = false;
   try { await navigator.clipboard.writeText(text); copied = true; } catch {}
   if (!copied) {
@@ -1453,11 +1498,12 @@ async function deliver(text, forceCopy = false, keep = false) {
     ta.remove();
   }
   const lost = HUB_ID && !forceCopy ? 'Not sent: this page has no connection. ' : '';
-  if (copied) say(lost + 'Your answer is copied. Paste it to the agent.', true);
+  const without = left ? ` without its ${count(left, 'image')}: only Send gives them to the agent` : '';
+  if (copied) say(lost + `Your answer is copied${without}. Paste it to the agent.`, true);
   else {
     openAnswer(true); out.closest('details').open = true;
     window.getSelection().selectAllChildren(out);
-    say(lost + 'Your answer is selected. Press Ctrl+C or Cmd+C, and paste it to the agent.', true);
+    say(lost + `Your answer is selected${without}.` + ' Press Ctrl+C or Cmd+C, and paste it to the agent.', true);
   }
   return false;
 }
@@ -1465,7 +1511,7 @@ async function deliver(text, forceCopy = false, keep = false) {
 // ---- the answer: Approve or Ask for changes, then one Send ------------------
 const OPTIONS = [...document.querySelectorAll('.option.panel')];
 const optionOf = o => OPTIONS.find(s => s.dataset.option === o);
-const Answer = { choice: null, closest: null, notes: [] };   // a note: {option, path, quote, name, note, state} and what aboutEl adds
+const Answer = { choice: null, closest: null, notes: [] };   // a note: {option, path, quote, name, note, state, images?} and what aboutEl adds
 const DRAFT = 'ui-draft-' + (HUB_ID || location.pathname);
 let _seen = null;   // the option the user looks at, or looked at last
 const chosen = () => _seen || OPTIONS[0];
@@ -1649,13 +1695,18 @@ async function showNoted(n, open) {
   const el = n.el; el.setAttribute('data-flash', ''); setTimeout(() => el.removeAttribute('data-flash'), 2500);
   if (away) { say('The design is back in the state of this note.'); if (open) writeNote(n, el); }
 }
-// one line for each note as always, and under it only what the agent needs to find the element
-function elementNotes(option, indent) {
+// one line for each note as always, and under it only what the agent needs to find the element;
+// imageWords: what the text says of the images of a note (nothing at Send: the hub names the files)
+const NOT_COPIED = ', not in this text (only Send gives them to the agent)', AS_FILES = ', sent as files';
+const imagesOf = n => n.images || [];
+const answerNotes = () => Answer.choice === 'approve' && !ONE_DESIGN ? Answer.notes.filter(n => n.option === chosen().dataset.option) : Answer.notes;
+function elementNotes(option, indent, imageWords) {
   return Answer.notes.filter(n => !option || n.option === option).flatMap(n => {
     const [of, nth] = n.twins || [1, 0], twins = of > 1;   // equal ones for the agent: the same path and text
-    return [`${indent}- Option ${n.option} [${n.path}] "${n.quote}": ${n.note}`,
+    return [`${indent}- Option ${n.option} [${n.path}] "${n.quote}": ${n.note || (imagesOf(n).length ? 'See the image.' : '')}`,
       ...(n.state?.length ? [`${indent}  - State: ${n.state.join('; ')}`] : []),
-      ...(twins && n.id ? [`${indent}  - Element: test id ${n.id}`] : twins && n.around ? [`${indent}  - Element: in “${n.around}”`] : twins ? [`${indent}  - Element: number ${nth + 1} of ${of}`] : [])];
+      ...(twins && n.id ? [`${indent}  - Element: test id ${n.id}`] : twins && n.around ? [`${indent}  - Element: in “${n.around}”`] : twins ? [`${indent}  - Element: number ${nth + 1} of ${of}`] : []),
+      ...(imageWords && imagesOf(n).length ? [`${indent}  - Images: ${imagesOf(n).length}${imageWords}`] : [])];
   });
 }
 
@@ -1664,27 +1715,27 @@ function withNotes(lines) {
   if (notes) lines.push(`- Notes: ${notes}`);
   return lines.join('\n');
 }
-function approved() {
+function approved(imageWords) {
   const s = chosen();
   const lines = [`### UI selection — __DESIGN_ID__`,
                  `- Use: Option ${s.dataset.option} — ${s.dataset.name} (as-is, final)`];
   if (ONE_DESIGN && OPTIONS.length > 1) lines.push('- Applies to: ' + OPTIONS.map(o => o.dataset.name).join(', '));
-  const en = elementNotes(ONE_DESIGN ? null : s.dataset.option, '  ');
+  const en = elementNotes(ONE_DESIGN ? null : s.dataset.option, '  ', imageWords);
   if (en.length) lines.push('- Element notes (apply to the chosen option):', ...en);
   return withNotes(lines);
 }
-function composed() {
+function composed(imageWords) {
   const fav = Answer.closest && optionOf(Answer.closest);
   const lines = ['### UI selection — __DESIGN_ID__'];
   if (fav) lines.push(`- Favorite: Option ${fav.dataset.option} — ${fav.dataset.name}`);
   else lines.push('- Favorite: (none picked)');
   const liked = OPTIONS.filter(s => likedOf(s).length).map(s => `  - Option ${s.dataset.option} (${s.dataset.name}): ${likedOf(s).join(', ')}`);
   if (liked.length) lines.push('- Liked aspects:', ...liked);
-  const en = elementNotes(null, '  ');
+  const en = elementNotes(null, '  ', imageWords);
   if (en.length) lines.push('- Element notes:', ...en);
   return withNotes(lines);
 }
-const answerText = () => (Answer.choice === 'approve' ? approved() : composed());
+const answerText = imageWords => (Answer.choice === 'approve' ? approved(imageWords) : composed(imageWords));
 // why Send cannot go yet, or '' when it can
 function missing() {
   if (!Answer.choice) return 'First choose “Approve this design” or “Ask for changes”.';
@@ -1701,6 +1752,7 @@ function choose(c) {
   Answer.choice = c; openAnswer(!again); refreshAnswer();
 }
 const count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const pics$ = n => (n ? `<small class="pics">${count(n, 'image')}</small>` : '');   // a closed note says how many it has
 function refreshAnswer() {
   if (document.documentElement.classList.contains('sent')) return;
   const yes = Answer.choice === 'approve', s = chosen(), many = OPTIONS.length > 1 && !ONE_DESIGN;
@@ -1719,7 +1771,7 @@ function refreshAnswer() {
   el$('notes-h').textContent = yes ? 'Small changes that go with it' : 'Your notes (' + mine.length + ')';
   const ul = el$('notes-list'); ul.innerHTML = '';
   for (const n of mine) {
-    const li = html$(`<li><button type="button" class="show"><b>On ${text$(n.name)}</b>${text$(n.note)}<small class="away" hidden></small></button><button type="button" class="small">Edit</button><button type="button" class="small">Remove</button></li>`);
+    const li = html$(`<li><button type="button" class="show"><b>On ${text$(n.name)}</b>${text$(n.note)}${pics$(imagesOf(n).length)}<small class="away" hidden></small></button><button type="button" class="small">Edit</button><button type="button" class="small">Remove</button></li>`);
     const [show, edit, del] = li.querySelectorAll('button');
     show.title = 'Show it in the design'; edit.setAttribute('aria-label', 'Edit the note on ' + n.name); del.setAttribute('aria-label', 'Remove the note on ' + n.name);
     li.note = n; show.addEventListener('click', () => showNoted(n, true)); edit.addEventListener('click', () => writeNote(n, findNoted(n)));
@@ -1742,7 +1794,7 @@ el$('b-fav').addEventListener('click', () => {
 });
 el$('b-annot').addEventListener('click', () => point(!pointing()));
 function removeNote(n) {
-  Answer.notes = Answer.notes.filter(x => x !== n);
+  Answer.notes = Answer.notes.filter(x => x !== n); sweepImages();
   placeNotes(); refreshAnswer(); refreshTabDone();
 }
 el$('c-approve').addEventListener('click', () => choose('approve'));
@@ -1750,14 +1802,17 @@ el$('c-change').addEventListener('click', () => choose('change'));
 el$('answer-hide').addEventListener('click', () => { openAnswer(false); (document.querySelector('#answer-row [aria-pressed="true"]') || el$('b-sent')).focus(); });
 el$('notes').addEventListener('input', refreshAnswer);
 el$('send').addEventListener('click', async () => {
+  if (_turns) await _busy;   // an image that is not ready yet goes too
   if (_sending) return;
-  if (_editing && el$('note-text').value.trim()) closeNote(true);   // the note that is open goes too
+  if (_editing && (el$('note-text').value.trim() || _open.length)) closeNote(true);   // the note that is open goes too
   const m = missing();
   if (m) { say(m); if (Answer.choice) openAnswer(true); return; }
   _sending = true; refreshAnswer();
-  if (!await deliver(answerText())) { _sending = false; refreshAnswer(); }
+  let images = null;
+  try { images = await imagesToSend(); } catch { say('Not sent: an image cannot be read again. Remove it and add it again.', true); }
+  if (!images || !await deliver(answerText(), false, false, images)) { _sending = false; refreshAnswer(); }
 });
-el$('copy').addEventListener('click', () => deliver(answerText(), true));
+el$('copy').addEventListener('click', () => deliver(answerText(NOT_COPIED), true));
 if (OPTIONS.length > 1 && !ONE_DESIGN) {
   for (const [v, name] of [...OPTIONS.map(s => [s.dataset.option, s.dataset.name]), ['', 'None of them yet']]) {
     const l = html$(`<label><input type="radio" name="closest" value="${text$(v)}">${text$(name)}</label>`);
@@ -1773,11 +1828,14 @@ function keepDraft() {
   if (_measured) return;
   const d = { choice: Answer.choice, closest: Answer.closest, notes: Answer.notes.map(bare), text: el$('notes').value,
               liked: OPTIONS.flatMap(s => likedOf(s).map(v => [s.dataset.option, v])) };
-  if (_editing) d.writing = { at: Answer.notes.indexOf(_editing), note: bare(_editing), text: el$('note-text').value };
-  try { if (!d.choice && !d.writing) localStorage.removeItem(DRAFT); else localStorage.setItem(DRAFT, JSON.stringify(d)); } catch {}
+  if (_editing) d.writing = { at: Answer.notes.indexOf(_editing), note: bare(_editing), text: el$('note-text').value, images: _open };
+  try { if (!d.choice && !d.writing) localStorage.removeItem(DRAFT); else localStorage.setItem(DRAFT, JSON.stringify(d)); _full = false; }
+  catch (e) { if (e.name === 'QuotaExceededError' && !_full) { _full = true; say(FULL + ' Your notes are on this page, but a reload loses them. Send your answer first.', true); } }
 }
+let _full = false;   // it is said once
+const FULL = 'The storage of the browser is full.';
 const bare = ({ el, live, away, ...n }) => n;   // a note without its element
-function dropDraft() { try { localStorage.removeItem(DRAFT); } catch {} }
+function dropDraft() { try { localStorage.removeItem(DRAFT); } catch {} ImageStore.clear().catch(() => {}); }
 function readDraft() {
   let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT)); } catch {}
   if (!d || _measured) return;
@@ -1785,18 +1843,149 @@ function readDraft() {
   for (const [o, v] of d.liked || []) optionOf(o)?.querySelectorAll('.aspects input').forEach(i => { if (i.value === v) i.checked = true; });
   for (const n of Answer.notes) if (!n.ways) { const el = findNoted(n); if (el) Object.assign(n, aboutEl(el), { path: n.path }); }
   placeNotes(); _writing = d.writing;
+  const images = [...Answer.notes.flatMap(imagesOf), ...(d.writing?.images || [])];
+  if (images.length) inTurn(() => loadImages(images));
 }
 let _writing = null;   // a note that was open when the page went away
 function writeOn() {
   const w = _writing; if (!w) return;
   _writing = null; const n = Answer.notes[w.at] || w.note;
   writeNote(n, findNoted(n)); el$('note-text').value = w.text;
+  _open = w.images || []; renderImages(); keepDraft();
+}
+
+// ---- the images of a note ---------------------------------------------------
+// A note holds {id, bytes} for each image. The file itself is in Images, and in the store of the
+// browser for a reload (IndexedDB: localStorage is too small, and it holds the text). At Send
+// the hub checks each file again, saves it and names its path in the answer.
+const LIMIT = { one: 5242880, all: 20971520, count: 20 };   // of the hub: GET /api/state says them
+const FILE_MAX = 50 * 1048576, SIDE = 2560;   // a larger file is refused, a larger picture is made smaller
+const MB = n => Math.floor(n / 1048576) + ' MB';
+const Images = new Map();   // id -> {blob, url}
+let _open = [];   // the images of the open note
+let _busy = Promise.resolve(), _turns = 0;   // work with images goes one after the other
+function inTurn(work) { _turns++; _busy = _busy.then(work).catch(() => {}).then(() => { _turns--; }); return _busy; }
+const ImageStore = (() => {
+  let db = null;
+  const open = () => db || (db = new Promise((ok, no) => {
+    const r = indexedDB.open('ui-design-images', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('images');
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  }));
+  const run = async (mode, ask) => {
+    const d = await open();
+    return new Promise((ok, no) => { const t = d.transaction('images', mode), r = ask(t.objectStore('images')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error || r.error); });
+  };
+  const mine = () => IDBKeyRange.bound(DRAFT + '/', DRAFT + '/\uffff');   // of this card only
+  return { put: (id, blob) => run('readwrite', s => s.put(blob, id)), get: id => run('readonly', s => s.get(id)), drop: id => run('readwrite', s => s.delete(id)),
+           clear: () => run('readwrite', s => s.delete(mine())), count: () => run('readonly', s => s.count(mine())) };
+})();
+async function imageType(file) {   // by its first bytes: a name and a type can be wrong
+  const s = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  return s.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png' : s.startsWith('\xff\xd8\xff') ? 'image/jpeg' : /^GIF8[79]a/.test(s) ? 'image/gif' : /^RIFF[^]{4}WEBP/.test(s) ? 'image/webp' : '';
+}
+const loadImage = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+// fitImage -- the file as it goes to the hub: {blob, smaller}; or {no: why it cannot go}
+async function fitImage(file, name) {
+  const large = max => ({ no: `${name} is too large: the limit is ${MB(max)}.` });
+  if (file.size > FILE_MAX) return large(FILE_MAX);
+  const type = await imageType(file);
+  if (!type) return { no: `${name} is not a PNG, JPEG, WebP or GIF image.` };
+  const blob = new Blob([await file.arrayBuffer()], { type }), url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url), long = Math.max(img.naturalWidth, img.naturalHeight), small = blob.size <= LIMIT.one;
+    if (small && (long <= SIDE || type === 'image/gif')) return { blob };
+    if (type === 'image/gif') return large(LIMIT.one);   // a smaller copy would not move
+    const k = Math.min(1, SIDE / long), c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const as = (t, q) => new Blob([Uint8Array.from(atob(c.toDataURL(t, q).split(',')[1]), x => x.charCodeAt(0))], { type: t });
+    let out = type === 'image/jpeg' ? as(type, .9) : as('image/png');
+    if (out.size > LIMIT.one) { g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); out = as('image/jpeg', .85); }
+    return out.size > LIMIT.one ? large(LIMIT.one) : { blob: out, smaller: true };
+  } catch { return { no: `${name} cannot be read as an image.` }; } finally { URL.revokeObjectURL(url); }
+}
+const tellNote = text => { el$('note-said').textContent = text; if (_editing) placeNote(); };
+// addImages -- each file goes into the note that is open now, or its reason is said in the note
+function addImages(files) {
+  const n = _editing; if (!n || !files.length) return;
+  inTurn(async () => {
+    const said = [], tell = t => (_editing === n ? tellNote(t) : say(t, true)); let added = 0, list = null;
+    for (const f of files) {
+      const name = f.name ? `“${f.name}”` : 'The image', r = await fitImage(f, name);
+      list = _editing === n ? _open : Answer.notes.includes(n) ? (n.images = imagesOf(n)) : null;
+      if (!list) return;   // the note is gone
+      const all = [...Answer.notes.filter(x => x !== n).flatMap(imagesOf), ...list];
+      if (r.no) { said.push(r.no); continue; }
+      if (all.length >= LIMIT.count) { said.push(`${name} is not added: an answer takes ${count(LIMIT.count, 'image')}.`); continue; }
+      if (all.reduce((sum, i) => sum + i.bytes, r.blob.size) > LIMIT.all) { said.push(`${name} is not added: the images of an answer are too large together. The limit is ${MB(LIMIT.all)}.`); continue; }
+      const id = DRAFT + '/' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+      Images.set(id, { blob: r.blob, url: URL.createObjectURL(r.blob) }); list.push({ id, bytes: r.blob.size }); added++;
+      if (r.smaller) said.push(`${name} was very large, so it is smaller now.`);
+      ImageStore.put(id, r.blob).catch(e => tell((e && e.name === 'QuotaExceededError' ? FULL : 'The browser cannot store the image.') + ' The image is in your note, but a reload of this page loses it. Send your answer first.'));
+    }
+    if (added) said.unshift(`${added === 1 ? 'Image' : count(added, 'image')} added. This note has ${count(list.length, 'image')}.`);
+    if (_editing === n) { renderImages(); keepDraft(); } else refreshAnswer();
+    if (said.length) tell(said.join(' '));
+  });
+}
+function renderImages() {
+  const ul = el$('note-images'); ul.innerHTML = ''; ul.hidden = !_open.length;
+  _open.forEach((im, i) => {
+    const li = html$(`<li><button type="button" class="look" aria-label="Enlarge image ${i + 1}"><img alt="" draggable="false"></button><button type="button" class="del" aria-label="Remove image ${i + 1}" title="Remove"><span aria-hidden="true">×</span></button></li>`);
+    const [look, del] = li.querySelectorAll('button'), at = Images.get(im.id);
+    if (at) li.querySelector('img').src = at.url;
+    look.addEventListener('click', () => {
+      const d = el$('big'), img = d.querySelector('img'), x = Images.get(im.id); if (!x) return;
+      img.src = x.url; img.alt = `Image ${i + 1} of the note on ${_editing.name}`; d.showModal();
+    });
+    del.addEventListener('click', () => {
+      _open = _open.filter(x => x !== im); renderImages(); sweepImages(); keepDraft();
+      tellNote(`Image ${i + 1} is removed. This note has ${_open.length ? count(_open.length, 'image') : 'no image'}.`);
+      (ul.children[Math.min(i, _open.length - 1)]?.querySelector('.del') || el$('note-attach')).focus();
+    });
+    ul.append(li);
+  });
+  placeNote();
+}
+// sweepImages -- an image that no note has any more leaves the browser
+function sweepImages() {
+  const used = new Set([...Answer.notes.flatMap(imagesOf), ..._open].map(i => i.id));
+  for (const [id, x] of Images) if (!used.has(id)) { URL.revokeObjectURL(x.url); Images.delete(id); ImageStore.drop(id).catch(() => {}); }
+}
+// loadImages -- after a reload: the files of the draft. One that the browser did not keep is said.
+async function loadImages(images) {
+  const lost = new Set();
+  for (const { id } of images) {
+    if (Images.has(id)) continue;
+    const blob = await ImageStore.get(id).catch(() => null);
+    if (blob) Images.set(id, { blob, url: URL.createObjectURL(blob) }); else lost.add(id);
+  }
+  if (lost.size) {
+    const here = i => !lost.has(i.id);
+    _open = _open.filter(here);
+    for (const n of Answer.notes) if (n.images) { n.images = n.images.filter(here); if (!n.images.length) delete n.images; }
+    Answer.notes = Answer.notes.filter(n => n.note || n.images || n === _editing);
+    say(`${count(lost.size, 'image')} of your notes ${lost.size === 1 ? 'is' : 'are'} lost: the browser could not store ${lost.size === 1 ? 'it. Add it' : 'them. Add them'} again.`, true);
+  }
+  refreshAnswer(); if (_editing) renderImages();
+}
+const base64Of = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+async function imagesToSend() {   // note: the number of the note in the text, from 1
+  const out = [];
+  for (const [i, n] of answerNotes().entries()) for (const { id } of imagesOf(n)) out.push({ note: i + 1, data: await base64Of(Images.get(id).blob) });
+  return out;
 }
 
 // ---- point at a part of the design, and write a note on it -------------------
 document.body.append(html$(`<div id="hint-pop" lang="en" hidden><span id="hint-text"></span><button type="button" id="hint-stop">Stop</button></div>`),
-  html$(`<div id="note-pop" role="dialog" aria-labelledby="note-h" lang="en" hidden><label for="note-text" id="note-h"></label><textarea id="note-text"></textarea>
-    <div class="acts"><button type="button" id="note-save">Save the note</button><button type="button" id="note-cancel">Cancel</button></div></div>`));
+  html$(`<div id="note-pop" role="dialog" aria-labelledby="note-h" lang="en" hidden><label for="note-text" id="note-h"></label><textarea id="note-text" aria-describedby="note-hint"></textarea>
+    <ul id="note-images" aria-label="Images of this note" hidden></ul>
+    <div class="add"><button type="button" id="note-attach">Attach images</button><span id="note-hint">or paste or drop them here</span></div>
+    <input type="file" id="note-file" aria-label="Images for this note" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+    <p id="note-said" role="status"></p>
+    <div class="acts"><button type="button" id="note-save">Save the note</button><button type="button" id="note-cancel">Cancel</button></div></div>`),
+  html$(`<dialog id="big" lang="en" aria-label="The image, large"><button type="button">Close</button><img alt=""></dialog>`));
 const POINT_HINT = 'Click the part that you want to change.';
 let _at = null, _editing = null;
 const pointing = () => document.documentElement.classList.contains('pointing');
@@ -1852,42 +2041,70 @@ function take(el) {
 }
 function writeNote(n, el) {
   if (_editing && _editing !== n) keepNote(el$('note-text').value);
+  if (_editing !== n) { _open = [...imagesOf(n)]; el$('note-said').textContent = ''; }
   _editing = n; const pop = el$('note-pop');
   el$('note-h').textContent = 'What must change on ' + n.name + '?';
   el$('note-text').value = n.note; pop.hidden = false;
-  const r = el && el.getClientRects().length ? el.getBoundingClientRect() : { left: innerWidth / 2 - 160, bottom: innerHeight / 3, top: innerHeight / 3 };
   if (el) el.setAttribute('data-flash', '');
+  _beside = el; renderImages(); el$('note-text').focus(); keepDraft();
+}
+let _beside = null;   // the element that the open note stands beside
+function placeNote() {
+  const pop = el$('note-pop'), el = _beside;
+  const r = el && el.getClientRects().length ? el.getBoundingClientRect() : { left: innerWidth / 2 - 160, bottom: innerHeight / 3, top: innerHeight / 3 };
   const low = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--foot')) || 0, h = pop.offsetHeight, room = innerHeight - low - h - 8;
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
   pop.style.top = Math.max(8, Math.min(r.bottom + 10 <= room ? r.bottom + 10 : r.top - h - 10 >= 8 ? r.top - h - 10 : room, room)) + 'px';
-  el$('note-text').focus(); keepDraft();
 }
-// keepNote -- the words of the open note go into the list
+// keepNote -- the words and the images of the open note go into the list
 function keepNote(text) {
   const n = _editing, t = text.trim().replace(/\s*\n\s*/g, ' ');
-  if (!t) return false;
-  n.note = t; if (!Answer.notes.includes(n)) Answer.notes.push(n);
+  if (!t && !_open.length) return false;
+  n.note = t; if (_open.length) n.images = [..._open]; else delete n.images;
+  if (!Answer.notes.includes(n)) Answer.notes.push(n);
   if (!Answer.choice) Answer.choice = 'change';
   return true;
 }
 function closeNote(save) {
   const n = _editing; if (!n) return;
   const kept = save && keepNote(el$('note-text').value);
-  _editing = null; el$('note-pop').hidden = true;
+  _editing = null; _open = []; el$('note-pop').hidden = true;
   document.querySelectorAll('[data-flash]').forEach(x => x.removeAttribute('data-flash'));
   if (kept) say('Note saved. Nothing is sent yet.');
   else if (save && Answer.notes.includes(n)) removeNote(n);
-  openAnswer(true); refreshAnswer(); refreshTabDone(); el$('point').hidden ? el$('answer-hide').focus() : el$('point').focus();
+  sweepImages(); openAnswer(true); refreshAnswer(); refreshTabDone(); el$('point').hidden ? el$('answer-hide').focus() : el$('point').focus();
 }
 el$('point').addEventListener('click', () => point(!pointing()));
 el$('hint-stop').addEventListener('click', () => { point(false); openAnswer(true); el$('point').focus(); });
-el$('note-save').addEventListener('click', () => closeNote(true));
+async function saveNote() { if (_turns) await _busy; closeNote(true); }   // an image that is not ready yet goes too
+el$('note-save').addEventListener('click', saveNote);
 el$('note-cancel').addEventListener('click', () => closeNote(false));
 el$('note-text').addEventListener('input', keepDraft);
 el$('note-pop').addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.stopPropagation(); closeNote(false); }
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) closeNote(true);
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNote();
 });
+
+// the ways in for an image: the button, a paste, a drop
+el$('note-attach').addEventListener('click', () => el$('note-file').click());
+el$('note-file').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addImages(files); });
+el$('note-pop').addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])], text = e.clipboardData?.getData('text/plain').trim();
+  // words that bring a picture of themselves (a cell of a table) stay words; the name of a copied file is no text
+  if (!files.length || (text && !text.split(/\r?\n/).every(l => files.some(f => f.name === l.trim().split(/[\\/]/).pop())))) return;
+  e.preventDefault(); addImages(files);
+});
+for (const ev of ['dragover', 'dragleave', 'drop'])
+  document.addEventListener(ev, e => {
+    if (!_editing || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
+    const inNote = !!e.target.closest?.('#note-pop');
+    el$('note-pop').classList.toggle('over', ev === 'dragover' && inNote);
+    if (ev === 'dragleave') return;
+    e.preventDefault();   // beside the note too: the browser would open the file in place of this page
+    if (ev === 'dragover') e.dataTransfer.dropEffect = inNote ? 'copy' : 'none';
+    else if (inNote) addImages([...e.dataTransfer.files]);
+  });
+el$('big').addEventListener('click', e => { if (e.target.matches('#big, button')) el$('big').close(); });
 
 // ---- tabs: one option at a time -----------------------------------------------
 const tabs = [...document.querySelectorAll('.tab')];
@@ -1949,7 +2166,7 @@ function showSent(box) {
     if (d.path !== undefined) {
       const n = { option: d.option, path: d.path, quote: d.quote, note: d.note, id: d.part || '', of: 1, state: d.state ? d.state.split('; ') : null }, el = findNoted(n);
       SENT.push(n); item.note = n;
-      const b = html$(`<button type="button" class="show" title="Show it in the design"><b>On ${text$(el ? nameOf(el) : d.quote ? '“' + d.quote + '”' : 'a part of the design')}</b>${text$(d.note)}<small class="away" hidden></small></button>`);
+      const b = html$(`<button type="button" class="show" title="Show it in the design"><b>On ${text$(el ? nameOf(el) : d.quote ? '“' + d.quote + '”' : 'a part of the design')}</b>${text$(d.note)}${pics$(+d.images || 0)}<small class="away" hidden></small></button>`);
       b.addEventListener('click', () => showNoted(n)); item.append(b);
     } else item.textContent = li.textContent;
     el$('sent-list').append(item);
