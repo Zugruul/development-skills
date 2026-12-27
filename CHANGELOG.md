@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.163.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): a step that needs the user opens in a pane below the chat (#1122) (`8db3df00`)
+
 ### v0.162.0 — 2026-12-27
 
 - fix(herdr-graph-engineering): SERVERS holds a server that is not a web page, with its true state and its end (#1130) (`f2fd566a`)
