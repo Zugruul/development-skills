@@ -211,6 +211,22 @@ Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES
 
 This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr pane.
 
+## Side panes
+
+A long program does not open a pane by default. An agent runs a build, a test or a download in the background shell of its own client, and reads the result there.
+
+Some programs are for you to watch or to use: a dev server, a play session, a live log. Such a program opens in a **side pane, beside the agent of the lane that owns it**.
+
+- **It has the name of the task**, starts at once, and never takes the focus. The agent keeps the larger part of the window.
+- **In a narrow window** it opens below the agent, or in a tab of the lane. A second program of the lane opens below the first one.
+- **You can type in it.** No agent does.
+- **When the program ends**, its last lines and the exit code stay. Enter closes the pane. Ctrl+C ends the program.
+- **When you close the pane**, the program ends too.
+- **A running program is never stopped without your word.** The close of its lane asks first, and the tab of a finished agent stays open while a program runs beside it.
+- **The section TERMINALS** of the panel lists it.
+
+The table [Where a task runs](references/orchestrator-needs.md#where-a-task-runs) has the rule for the agents, and the background shell of each client.
+
 ## Servers
 
 The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, or an environment such as production, preview or staging. A lane agent registers the servers that it starts. When it forgets one and its report names the address (`http://localhost:4300`), `report.sh` adds the server if it answers, and says it in one line. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
@@ -309,6 +325,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
+| Open a long program that you watch, beside the agent of its lane | `bash scripts/terminal.sh side --lane <lane> --title <task> --cwd <folder> --cmd <command>` ([Side panes](#side-panes)) |
 | Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |

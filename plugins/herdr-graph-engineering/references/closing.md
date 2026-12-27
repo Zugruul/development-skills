@@ -28,7 +28,7 @@ What you do for each check of the pattern's done list; the engine does the rest:
 - `{human: <question>}`: ask the user (a `DO <lane> ask` line). While AFK and auto-merge are on for the lane, decide it at once instead, as the `settings` skill's `afk` section, "Human nodes while AFK and auto-merge are on" says.
 - `posted-review`: section "Reviews" below passed for every pull request of the lane.
 
-At lane done, run `close-done.sh --lane L --repo R`: every agent and gate tab of the lane closes (except one still `working` or `blocked`: run it again when that agent settles). Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
+At lane done, run `close-done.sh --lane L --repo R`: every agent and gate tab of the lane closes (except one still `working` or `blocked`: run it again when that agent settles; and one with a side pane whose program runs: ask the user, then `terminal.sh close --id N --yes`). Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
 
 You may commit and push the lane branch without asking, and the lane's implementer opens its draft pull request without asking. **Ask before** marking a pull request ready, posting to a pull request or issue, or anything outside the lane's checkout. **Never** merge unless auto-merge is on for that lane, and then only with `bash "../../scripts/merge.sh" run --lane L --repo R` (the `settings` skill (`auto-merge`); it also marks the draft ready). **Never** approve, force-push or delete a branch.
 

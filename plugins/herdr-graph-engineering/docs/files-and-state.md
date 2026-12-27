@@ -91,6 +91,7 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 The steps that wait for you ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
 
 - It holds the texts that you read, the computer, the folder, the command, the state, the exit code and the times. Of a declined step it keeps a hash. It never holds output or typed text.
+- A side pane ([Side panes](../README.md#side-panes)) is an entry with `side: true`.
 - The lock folder is `terminals/`.
 - Close the terminals with `terminal.sh close` before you delete the file. A pane whose entry is gone starts nothing.
 

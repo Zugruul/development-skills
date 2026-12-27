@@ -10,6 +10,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 epic.sh make|set|rename|merge|order|park|open|close|undo|restore|show|find|count|week   the only writer of epics and initiatives (README.md, "Epics"); lane.sh and engine.sh also take --task for --lane
 herdr-lists.sh config|write|startup|event                the epics in Herdr's own lists (herdr-lists.md): config prints the text for the user's Herdr configuration; the others write the lists
+terminal.sh side --lane L --title T --cwd D --cmd C     a side pane: a long program that a person watches, beside the agent of its lane (references/orchestrator-needs.md, "Where a task runs")
 terminal.sh add|set|restage|wait|result|close|list      the only writer of the prepared terminals: one step that only the user can do, in a pane below the chat (README.md, "Prepared terminals")
 servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow   the only writer of the servers you can test (README.md, "Servers"); check finds their state and removes the ended ones; report.sh adds the local ones that a report names (lane-report)
 setup.sh check|trial|open|result|list|close|plain       a guided set-up: steps and values that only the user can give, in a screen below the chat (../references/guided-setup.md); run, open-url and sweep are for the plugin itself
