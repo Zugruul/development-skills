@@ -17,7 +17,7 @@ import {splitWidth} from '../src/model/layout.js';
 import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {effectTarget, INITIAL, interactiveAt, listScroll, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
 import {serversHeadLine} from '../src/model/servers-cells.js';
 import {createStore} from '../src/state/store.js';
@@ -467,6 +467,18 @@ test('a click on the header while the detail of a lane is open gives the keys ba
   assert.equal(p.state.mode, 'detail');
   assert.deepEqual(clickHead(p), SAVE(false));
   assert.deepEqual([p.state.mode, p.state.cursorId], ['list', SERVERS_HEADER_ID]);
+});
+
+test('a fold from deep in a long section shows the header', () => {
+  const many = Array.from({length: 40}, (_, i) => srv('local', `s-${i}`));
+  const notes = Array.from({length: 30}, (_, i) => ({session: 'g', name: `n${i}`, entries: []}));
+  const p = panel({...snapOf(many), notes}, 60, 20);
+  p.pick('s-39');
+  assert.ok(p.ctx().rows.findIndex((r) => r.id === SERVERS_HEADER_ID) < p.state.scroll, 'the header is above the screen');
+  p.key('-');
+  const c = p.ctx();
+  const top = listScroll(p.state, c);
+  assert.ok(p.at() >= top && p.at() < top + c.layout.listRows, `row ${p.at()} is not on the screen from ${top}`);
 });
 
 test('- on a note does not fold SERVERS above it', () => {
