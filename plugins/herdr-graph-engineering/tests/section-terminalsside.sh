@@ -88,6 +88,18 @@ check "a folder that is not there" "no such folder" "$(ex terminal side --repo "
 check "it is never staged again" "NOT STAGED" "$(ex terminal restage --id "$s_id")"
 check_eq "only the good one is there" 1 "$(ef '.terminals | length')"
 
+echo "== side pane: a server =="
+E_SERVERS="$E_TMP/state/herdr-graph/servers.json"
+out="$(side "Game 7" "game-server" --port game=7777/udp --link app=http://localhost:4300)"
+check "it says that it is a server of the lane" "SERVER local - fix-game-7" "$out"
+check_eq "the entry keeps its port and link" '["--port","game=7777/udp","--link","app=http://localhost:4300"]' "$(ef '.terminals[-1].serve | tojson')"
+check_eq "nothing is registered before its program runs" no "$([ -e "$E_SERVERS" ] && echo yes || echo no)"
+n="$(ef '.terminals | length')"
+check "a wrong port opens nothing" "NOT OPENED" "$(side "Bad port" "game-server" --port 7777)"
+check "a link with a credential opens nothing" "NOT OPENED" "$(side "Bad link" "game-server" --link "app=http://localhost:4300/?token=abcdef0123456789")"
+check_eq "no entry is left" "$n" "$(ef '.terminals | length')"
+eset '.terminals |= .[:1]'
+
 echo "== side pane: the lane owns it =="
 eset '.terminals[0] += {state: "running", pid: '"$$"', started_at: "2026-01-01T00:00:00Z"}'
 eset '.terminals[0].ident = "'"$(bash -c '. "$1/scripts/src/common.sh"; proc_ident "$2"' _ "$PLUGIN" "$$")"'"'
@@ -131,6 +143,32 @@ ekey '\r'
 eclose
 ex terminal check
 check_eq "after Enter it leaves the list" 0 "$(ef '.terminals | length')"
+echo "== side pane: a server is in SERVERS while its program runs =="
+s_server() { jq -r '.servers[0] | "\(.id) \(.lane) \(if (.until // "") == "" then "runs" else "ended" end) \([(.ports // [])[] | "\(.port)/\(.proto)"] | join(" "))"' "$E_SERVERS" 2>/dev/null; }
+s_is() { [ "$(s_server)" = "$1" ]; }
+s3() { ex terminal side --repo "$E_REPO" --lane fix2 --title "Game" --cwd "$E_REPO" --cmd "$1" --port 47777/udp >/dev/null; s_id="$(ef '.terminals[-1].id')"; E_WAIT='Runs in' E_IN="$(ef '.terminals[-1].pane')" eopen "$s_id"; }
+s3 "echo listening; read -r x; exit 3"
+euntil eshows "listening"
+check_eq "registered with its lane and port" "fix2-game fix2 runs 47777/udp" "$(s_server)"
+ekey '\r'
+euntil eshows "Ended (exit code 3)"
+check "the exit code is the one of the program" "Ended (exit code 3)" "$(cat "$E_TMP/scr")"
+euntil s_is "fix2-game fix2 ended 47777/udp"
+check_eq "its entry ends with the program" "fix2-game fix2 ended 47777/udp" "$(s_server)"
+sleep 1
+ekey '\r'
+eclose
+ex terminal check
+s3 "echo \$\$ >'$E_TMP/pid3'; sleep 60"
+euntil test -s "$E_TMP/pid3"
+euntil s_is "fix2-game fix2 runs 47777/udp"
+check_eq "a new start: the same entry runs again" "fix2-game fix2 runs 47777/udp" "$(s_server)"
+s_up="$(ps -o ppid= -p "$(ef '.terminals[-1].pid')" | tr -d ' ')"
+case "$(ps -o args= -p "$s_up")" in script*) kill -KILL "$s_up" ;; esac
+euntil s_is "fix2-game fix2 ended 47777/udp"
+check_eq "a closed pane ends the entry too" "fix2-game fix2 ended 47777/udp" "$(s_server)"
+exec 7>&-
+ex terminal check
 echo "== side pane: Ctrl+C, and a pane that is closed =="
 s2 "Dev server" "sleep 60"
 euntil estate "$s_id" running
