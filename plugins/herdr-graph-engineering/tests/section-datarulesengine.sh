@@ -221,14 +221,15 @@ out="$(istart i2)"
 check "plugin list unreadable: the agent verifies and starts" "STARTED i2 impl claude-i2-impl" "$out"
 check "plugin list unreadable: the tool guard is passed inline" "data-rules.sh guard" "$(dset '.hooks.PreToolUse[].hooks[].command')"
 check_eq "plugin list unreadable: with the matcher of hooks.json" "$(jq -r '.hooks.PreToolUse[0].matcher' "$PLUGIN/hooks/hooks.json")" "$(dset '.hooks.PreToolUse[].matcher')"
-# a profile with inline settings of its own: they win over the lane's, so the hook joins them
-yq -i '.profiles.claude-enterprise.args = ["--settings", "{\"spinnerTipsEnabled\":false}"]' "$D_FILE"; d_confirm
+# a profile with a settings file of its own: it wins over the lane's settings, so without the plugin's
+# hook nothing verifies and the start fails (never a start with no check)
+yq -i '.profiles.claude-enterprise.args = ["--settings", "/no/such/settings.json"]' "$D_FILE"; d_confirm
 dlane i3
 dq mark --repo "$D_REPO" --lane i3 --tags pii >/dev/null
 dst '{}'
-out="$(istart i3)"
-check "settings of the profile: the agent verifies" "STARTED i3 impl claude-i3-impl" "$out"
-check_eq "settings of the profile: they stay" "false" "$(dset .spinnerTipsEnabled)"
+out="$(istart i3)"; rc=$?
+check_rc "settings file of the profile, no plugin hook: the start fails" 1 "$rc"
+check "settings file of the profile, no plugin hook: it says so" "no verify file" "$out"
 d_rules
 cp "$D_TMP/claude.verify" "$D_BIN/claude"
 
