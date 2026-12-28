@@ -284,3 +284,19 @@ test('the footer: a conflict that is not on the screen shows no legend, and each
 test('the help explains the * in one line', () => {
   assert.ok(helpLines(200).some((l) => /^#12\* .*conflict/.test(lineText(l))));
 });
+
+test('a lane row has no component of its own for each piece: a view change draws every row again', () => {
+  const Head = (LaneHead as unknown as {type: (p: object) => unknown}).type;
+  const names: string[] = [];
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) { x.forEach(walk); return; }
+    if (!x || typeof x !== 'object') return;
+    const e = x as {type?: unknown; props?: {children?: unknown}};
+    if (typeof e.type === 'function') names.push(e.type.name);
+    walk(e.props?.children);
+  };
+  walk(Head({lane: make('fence', [HIT, pr(12)]), folded: true, selected: false, width: 80}));
+  // each is one element more to make, compare and lay out, on each row; PrNumber is the link of a number
+  assert.deepEqual([...new Set(names)].filter((n) => !['Text', 'Box', 'PrNumber'].includes(n)), []);
+  assert.equal(names.filter((n) => n === 'PrNumber').length, 2);
+});
