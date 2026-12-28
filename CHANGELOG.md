@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.164.2 — 2026-12-27
+
+- fix(herdr-graph-engineering): with AFK on, what only you can do is a real NEEDS YOU item again (#1134) (`deb00e25`)
+
 ### v0.164.1 — 2026-12-27
 
 - fix(herdr-graph-engineering): one retry gives one advice note, and a note is never a retry or a review round (#1133) (`243161a5`)
