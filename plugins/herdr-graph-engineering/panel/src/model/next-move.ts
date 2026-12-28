@@ -409,7 +409,7 @@ export interface CardButton {
   /** Why it does nothing now (cardOff): it is grey, and a press says this. */
   readonly off?: string;
   /** A PR button: the PR it opens, and its "#943" drawn in the colour of the PR's state. */
-  readonly pr?: {readonly url: string; readonly num: string; readonly tone: PrTone};
+  readonly pr?: {readonly url: string; readonly num: string; readonly tone: PrTone; readonly conflict?: true};
   /** [+N more]: the N PRs without a button of their own; it opens the lane view (act show). */
   readonly more?: number;
 }
@@ -498,7 +498,7 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
     const out = prs.slice(0, CARD_PRS).map((p, i): CardButton => {
       const num = `#${p.number}`;
       const b = keyed('o', i ? num : `open PR ${num}`, 'openPr', [`open:${p.url}`], bold && !i, p.url);
-      return {...b, pr: {url: p.url, num, tone: prTone(p)}};
+      return {...b, pr: {url: p.url, num, tone: prTone(p), ...(p.conflict ? {conflict: true} : {})}};
     });
     return prs.length > CARD_PRS ? [...out, moreButton(prs.length - CARD_PRS)] : out;
   };

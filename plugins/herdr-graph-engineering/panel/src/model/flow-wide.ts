@@ -9,7 +9,8 @@
 // WHY and a legend close it.
 
 import {fit} from './derive.js';
-import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {MARK_SEG, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {flagNumbers, withMarks} from './pr-mark.js';
 import {loopNote, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {viewSwitch, STATUS_MARK} from './flow-cells.js';
 import {currentTitle, phaseName, phaseSection} from './flow-tall.js';
@@ -192,7 +193,8 @@ export function wideLines(lane: Lane, f: FlowModel, now: string, width: number, 
     const color: ColorName | undefined = st.status === 'next' ? 'blue' : st.status === 'now' || st.status === 'paused' ? 'amber' : st.status === 'ahead' || st.status === 'slot' ? 'dim' : st.label.startsWith('?') ? 'dim' : undefined;
     row.put(x(c), fit(label, room), {color, bold: main.i === cursor});
   }
-  out.push(...labels.map((l) => l.line()));
+  const conflicts = f.stations.flatMap((s) => s.conflict ?? []);
+  out.push(...labels.map((l) => withMarks(flagNumbers(l.line(), conflicts), width, MARK_SEG)));
   }
   if (f.old) out.push([seg('n/a: engine too old · no loop counts, no post-PR steps', 'amber')]);
   if (f.asOf) out.push([seg(`post-PR facts ${f.asOf}`, 'dim')]);

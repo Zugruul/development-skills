@@ -29,6 +29,8 @@ export interface Station {
   readonly node?: GraphNode;
   /** Its short state: ×4, 2/3, you, patch, ? … */
   readonly label: string;
+  /** "#489" in its label, when that pull request conflicts (model/pr-mark.ts). */
+  readonly conflict?: string;
   /** The kept rounds of a node, oldest first (view.json runs, at most 10). */
   readonly rounds: readonly Run[];
   /** Every round of the node in the history (runs_total). */
@@ -178,7 +180,7 @@ function postStations(lane: Lane, depth0: number): Station[] {
   const err = post.error ?? '';
   const out: Station[] = [];
   const make = (step: PostStep, status: StationStatus, label: string, target = pr?.url ?? ''): void => {
-    out.push({id: `post:${step}`, name: POST_NAME[step], kind: 'post', status, label, rounds: [], roundsTotal: 0, target, phase: POST_PHASE[step], depth: depth0 + out.length});
+    out.push({...(step === 'pr' && pr?.conflict ? {conflict: `#${pr.number}`} : {}), id: `post:${step}`, name: POST_NAME[step], kind: 'post', status, label, rounds: [], roundsTotal: 0, target, phase: POST_PHASE[step], depth: depth0 + out.length});
   };
   for (const step of POST_STEPS) {
     if (step === 'deployed') { make(step, 'slot', 'later', ''); continue; }

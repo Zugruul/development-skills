@@ -11,7 +11,7 @@ import {detailLines} from '../src/model/detail-lines.js';
 import {epicsLines} from '../src/model/epics-cells.js';
 import {epicsScreen} from '../src/model/epics.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {lineText, seg, type Line} from '../src/model/lines.js';
+import {lineText, MARK_SEG, seg, type Line} from '../src/model/lines.js';
 import {cardLines, cardTargetAt} from '../src/model/next-move-cells.js';
 import {moveButtons, moves} from '../src/model/next-move.js';
 import {helpLines} from '../src/model/popup-lines.js';
@@ -63,7 +63,7 @@ function sameBut(marked: Line, before: Line, width: number, what: string): void 
 function onlyStar(lines: readonly Line[], what: string, link = true): number {
   let n = 0;
   for (const l of lines) l.forEach((s, i) => {
-    if (!s.mark) { assert.doesNotMatch(s.text, /#\d+\*/, what); return; }
+    if (!s.star) { assert.doesNotMatch(s.text, /#\d+\*/, what); return; }
     n += 1;
     assert.deepEqual([s.text, s.color, s.open], ['*', 'red', undefined], what);
     assert.match(l[i - 1]?.text ?? '', /#\d+$/, `${what}: right after the number`);
@@ -75,7 +75,7 @@ function onlyStar(lines: readonly Line[], what: string, link = true): number {
 
 test('withMarks: free columns first, then a gap, then the space after the number; the line never grows past its width', () => {
   const num = {text: '#12', color: 'blue' as const, conflict: true as const};
-  const at = (l: Line, w: number): string => lineText(withMarks(l, w));
+  const at = (l: Line, w: number): string => lineText(withMarks(l, w, MARK_SEG));
   assert.equal(at([num, seg(' draft')], 20), '#12* draft');
   assert.equal(at([num, seg(' draft')], 9), '#12*draft', 'full: in the place of the space');
   assert.equal(at([num, seg(' a    b')], 10), '#12* a   b', 'the text at the right keeps its column');
@@ -88,7 +88,9 @@ test('a lane row: #489* with only the * red, every number that conflicts, each n
   const l = make('one-pr', [HIT, pr(12), pr(13, {conflict: true})]);
   const out = render(<LaneHead lane={l} folded selected={false} width={100} />).lastFrame() ?? '';
   assert.ok(plain(out).includes(' #489* #12 #13*'), plain(out));
-  assert.ok(out.includes(`\x1b]8;;${HIT.url}\x07#489\x1b]8;;\x07`), 'the link holds the number alone');
+  // Ink may put colour codes inside the link
+  const bare = out.replace(/\x1b\[[0-9;]*m/g, '');
+  assert.ok(bare.includes(`\x1b]8;;${HIT.url}\x07#489\x1b]8;;\x07*`), 'the link holds the number alone');
   assert.match(out, new RegExp(`${rgb(theme.red)}m\\*`), 'the * is red');
   assert.ok(out.includes(rgb(theme.link)), 'the number keeps the link colour');
 });
@@ -163,7 +165,7 @@ test('the details: the pull requests above the map, the map, the time view, the 
     const bar = actionBarLine(buttons, width);
     assert.ok(bar.reduce((n, s) => n + s.text.length, 0) <= width);
     if (buttons.some((b) => b.text.includes('#489'))) assert.match(bar.map((s) => s.text).join(''), /#489\*\]/);
-    assert.ok(bar.every((s) => !s.mark || (s.color === 'red' && s.button === undefined)));
+    assert.ok(bar.every((s) => !s.star || (s.color === 'red' && s.button === undefined)));
   }
 });
 
@@ -199,12 +201,12 @@ test('the standup screen: the number of a change that still goes', () => {
 });
 
 test('the card: the buttons of the pull requests and the reason in its title; the same buttons, no line wider', () => {
-  const l = make('ready', [HIT, pr(490, {conflict: true}), pr(12)], 'landable', {ci_ignored: false});
-  const failing = make('red-checks', [{...HIT, checks: 'fail'}]);
+  const l = make('ready', [HIT, pr(490, {conflict: true}), pr(12)], 'landable', {next_step: {station: 'merge', kind: 'post', waits_for: 'you: auto-merge is off'}});
+  const failing = make('red-checks', [{...HIT, checks: 'fail'}], 'working', {stuck_after: 1});
   for (const x of [l, failing]) for (let width = 30; width <= 110; width += 1) {
     const lines = (y: Lane) => {
       const snap: ViewSnapshot = {...FIXTURE, lanes: [y], needs: []};
-      const ms = moves(snap);
+      const ms = moves(snap, '');
       const m = ms[0];
       assert.ok(m);
       return cardLines({moves: ms, index: 0, now: snap.now, filter: '', working: [], buttons: moveButtons(m, {row: undefined, pending: NONE, outcomes: NONE, real: new Map()})}, width, 4);
@@ -212,8 +214,8 @@ test('the card: the buttons of the pull requests and the reason in its title; th
     const [a, b] = [lines(x), lines(clean(x))];
     assert.equal(a.length, b.length);
     a.forEach((y, i) => sameBut(y as unknown as Line, (b[i] ?? []) as unknown as Line, width, `card ${width}`));
-    a.forEach((y, row) => { let col = 0; for (const s of y) { if (s.mark) { assert.equal(s.color, 'red'); assert.equal(cardTargetAt(a, row, col), null, 'the * is no button'); } col += s.text.length; } });
-    if (width >= 60) assert.ok(a.flat().some((s) => s.mark), `${x.lane} ${width}`);
+    a.forEach((y, row) => { let col = 0; for (const s of y) { if (s.star) { assert.equal(s.color, 'red'); assert.equal(cardTargetAt(a, row, col), null, 'the * is no button'); } col += s.text.length; } });
+    if (width >= 60) assert.ok(a.flat().some((s) => s.star), `${x.lane} ${width}`);
   }
 });
 

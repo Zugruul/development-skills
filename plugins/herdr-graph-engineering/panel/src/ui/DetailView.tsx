@@ -4,7 +4,7 @@ import {detailLines} from '../model/detail-lines.js';
 import type {GraphView} from '../model/flow.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {detailBodyRows} from '../model/layout.js';
-import {actionButtons, tabSegments} from '../model/targets-cells.js';
+import {actionBarLine, actionButtons, tabSegments} from '../model/targets-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import type {TabData} from '../model/data-tab.js';
 import type {EpicsShow, Lane} from '../model/types.js';
@@ -13,6 +13,7 @@ import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
 import {ButtonText} from './ButtonText.js';
 import {LinesView} from './LinesView.js';
+import {ConflictMark} from './PrLink.js';
 import {sectionColor, theme} from './theme.js';
 import {type AuditFilter, type ObsTab} from '../model/observe.js';
 import {obsSegments} from '../model/observe-cells.js';
@@ -97,12 +98,10 @@ function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab;
 
 /** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
 function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number}) {
-  const buttons = actionButtons(lane, narrow, pending, outcomes, width);
+  const line = actionBarLine(actionButtons(lane, narrow, pending, outcomes, width), width);
   return (
     <Text wrap="truncate-end">
-      {buttons.map((b, i) => (
-        <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} off={b.off !== undefined} /></Text>
-      ))}
+      {line.map((s, i) => (s.star ? <ConflictMark key={i} /> : s.button ? <ButtonText key={i} text={s.text} off={s.button.off !== undefined} /> : <Text key={i}>{s.text}</Text>))}
     </Text>
   );
 }

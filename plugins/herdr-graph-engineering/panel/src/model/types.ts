@@ -121,7 +121,7 @@ export interface PostEvent {
 
 /** The steps after the PR (view.json flow.post): each from the facts cache or the lane file, bounded with totals. */
 export interface FlowPost {
-  readonly pr: {readonly number: number; readonly url: string; readonly draft: boolean; readonly state: string; readonly opened_at: string | null; readonly merged_at: string | null} | null;
+  readonly pr: {readonly number: number; readonly url: string; readonly draft: boolean; readonly state: string; readonly opened_at: string | null; readonly merged_at: string | null; readonly conflict?: boolean} | null;
   /** The facts read failed (.facts.pr.error). */
   readonly error: string | null;
   readonly events: readonly PostEvent[];
@@ -312,6 +312,8 @@ export interface PullRequest {
   readonly isDraft: boolean;
   readonly reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
   readonly mergedAt: string | null;
+  /** It is open and conflicts with its base (view.json): a red * after its number (model/pr-mark.ts). */
+  readonly conflict?: boolean;
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
@@ -421,6 +423,8 @@ export interface Standup {
 /** view-standup.json (src/standup.sh su_summary): the standup summary of every lane of a repository. */
 export type StandupStatus = 'in_progress' | 'in_review' | 'blocked' | 'needs_you';
 export interface StandupPr {
+  /** It is open and conflicts with its base. */
+  readonly conflict?: true;
   readonly n: number;
   readonly url: string;
 }

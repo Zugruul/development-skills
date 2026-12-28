@@ -74,6 +74,7 @@ cell model/rows-cache.ts
 cell model/servers-cells.ts
 cell model/terminals-cells.ts
 cell model/lines.ts
+cell model/pr-mark.ts
 cell model/detail-lines.ts
 cell model/lifecycle-lines.ts
 cell model/popup-lines.ts
@@ -106,5 +107,6 @@ cell model/next-move-cells.ts
 cell model/afk-card-cells.ts
 cell model/epics-cells.ts
 cell model/editor-cells.ts
+cell state/conflict-shown.ts
 cell state/context.ts
 cell state/hit.ts

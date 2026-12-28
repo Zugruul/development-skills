@@ -12,7 +12,8 @@ import {duration, fit, nodeMark, seconds} from './derive.js';
 import {checkTone, ciVerdict, flowFor, NO_TIME} from './flow.js';
 import {checkWords} from './flow-tall.js';
 import {isPaused} from './pause.js';
-import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {fitSegs, MARK_SEG, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {conflictNums, flagNumbers, withMarks} from './pr-mark.js';
 import {clockText, laneOverDay, slowNode, spansDay, type Slow} from './stats.js';
 import {STATUS_COLOR} from './tones.js';
 import type {GraphNode, Lane, Run} from './types.js';
@@ -326,7 +327,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
   } else {
     const pr = p.pr;
     out.push(...axisRow(a, 'PR', [...point(pr.opened_at, 'blue'), ...point(pr.merged_at, 'purple')],
-      `#${pr.number} ${pr.state.toLowerCase()}${pr.opened_at ? ` ${stamp(pr.opened_at)}` : ` ${NO_TIME}`} · checks: head commit only`));
+      `#${pr.number} ${pr.state.toLowerCase()}${pr.opened_at ? ` ${stamp(pr.opened_at)}` : ` ${NO_TIME}`} · checks: head commit only`).map((l) => withMarks(flagNumbers(l, conflictNums([pr])), a.width, MARK_SEG)));
     // CI: one row a check; a narrow pane merges them into one row
     const total = p.checks_total ?? p.checks.length;
     const cut = p.checks_total !== null && p.checks_total > p.checks.length ? ` · checks ${p.checks.length} of ${p.checks_total}` : '';

@@ -18,7 +18,7 @@
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
 # --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain (each pull request with its
-#            CI checks, as the panel shows them), then the CLOSED names, then one line per
+#            CI checks, as the panel shows them; #12* has a merge conflict), then the CLOSED names, then one line per
 #            orchestrator session: whether its chat uses the chat rules (src/chatrules.sh)
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them

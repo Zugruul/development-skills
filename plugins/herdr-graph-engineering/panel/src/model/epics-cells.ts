@@ -10,7 +10,8 @@ import {buttonTone, type ButtonTone} from './button-state.js';
 import {duration, fit, prParts, wrap, type PrTone} from './derive.js';
 import {EPIC_COLUMN_TEXT, EPIC_SORT_TEXT, EPIC_STATE_TEXT, EPICS_CONFIG, EPICS_CONFIG_ROWS, filterText, type EpicColumn, type EpicsConfig, type EpicsConfigRow} from './epics-config.js';
 import {DONE_DAYS, type EpicEntry, type EpicPull, type EpicTableItem, type EpicsView} from './epics.js';
-import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {MARK_SEG, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {withMarks} from './pr-mark.js';
 import {windowFor} from './scroll.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Epic, EpicWork, Section} from './types.js';
@@ -84,7 +85,7 @@ export const PULL_COLOR: Readonly<Record<PrTone, ColorName>> = {merged: 'purple'
 export function pullCells(pulls: readonly EpicPull[], room: number, dash = true): Seg[] {
   if (room <= 0) return [];
   if (!pulls.length) return dash ? [seg('-', 'dim')] : [];
-  const cell = (p: EpicPull): Seg => ({text: p.text, color: PULL_COLOR[p.tone], ...(p.url ? {open: p.url} : {})});
+  const cell = (p: EpicPull): Seg => ({text: p.text, color: PULL_COLOR[p.tone], ...(p.url ? {open: p.url} : {}), ...(p.conflict ? {conflict: true} : {})});
   const spaced = (ps: readonly EpicPull[]): Seg[] => ps.flatMap((p, i) => (i ? [seg(' '), cell(p)] : [cell(p)]));
   const len = (ps: readonly EpicPull[]): number => ps.reduce((n, p) => n + p.text.length, 0) + Math.max(0, ps.length - 1);
   if (len(pulls) <= room) return spaced(pulls);
@@ -116,11 +117,11 @@ function inColumns(name: readonly Seg[], cells: {readonly state?: readonly Seg[]
 }
 
 /** A pull request on one line after `indent` spaces, as ui/PrLink.tsx draws it: the sign, the number (the link), the state words, cut to the width. */
-export function prLine(p: {readonly label: string; readonly tone: PrTone; readonly url: string}, indent: number, width: number): Seg[] {
+export function prLine(p: {readonly label: string; readonly tone: PrTone; readonly url: string; readonly conflict?: true}, indent: number, width: number): readonly Seg[] {
   const {num, rest} = prParts(p.label);
   const used = indent + 2;
   const number = fit(num, Math.max(1, width - used));
-  return [seg(' '.repeat(indent)), {text: '● ', pr: p.tone}, {text: number, pr: p.tone, ...(p.url ? {open: p.url} : {})}, {text: fit(rest, width - used - number.length), pr: p.tone}];
+  return withMarks<Seg>([seg(' '.repeat(indent)), {text: '● ', pr: p.tone}, {text: number, pr: p.tone, ...(p.url ? {open: p.url} : {}), ...(p.conflict && number === num ? {conflict: true} : {})}, {text: fit(rest, width - used - number.length), pr: p.tone}], width, MARK_SEG);
 }
 
 /** [set up epics] as drawn now: off when a press does nothing, and the note under it that says why. */
@@ -134,7 +135,10 @@ const WHAT_THEY_ARE = ['An initiative is the reason for several epics.', 'An epi
 const TONE_COLOR: Readonly<Record<ButtonTone, ColorName>> = {start: 'blue', confirm: 'red', on: 'blue', off: 'grey', ok: 'green', bad: 'red'};
 
 /** The lines of one item, without its cursor column. */
-function itemLines(i: EpicTableItem, width: number, now: string, config: EpicsConfig): Seg[][] {
+function itemLines(i: EpicTableItem, width: number, now: string, config: EpicsConfig): (readonly Seg[])[] {
+  return itemRows(i, width, now, config).map((l) => (i.kind === 'pr' ? l : withMarks(l, width, MARK_SEG)));
+}
+function itemRows(i: EpicTableItem, width: number, now: string, config: EpicsConfig): (readonly Seg[])[] {
   const wide = width >= WIDE_EPICS;
   const cols = columnsOf(config);
   const on = (c: EpicColumn): boolean => !config.off.includes(c);

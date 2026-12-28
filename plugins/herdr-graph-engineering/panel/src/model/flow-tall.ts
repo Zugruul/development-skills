@@ -9,7 +9,8 @@
 // folds the legend, then folds each finished lane state to one line.
 
 import {duration, fit, seconds} from './derive.js';
-import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {fitSegs, MARK_SEG, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {conflictNums, flagNumbers, withMarks} from './pr-mark.js';
 import {checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {isPaused} from './pause.js';
 import {viewSwitch, roundMark, STATUS_MARK} from './flow-cells.js';
@@ -80,7 +81,7 @@ export function checkWords(c: FlowCheck, now: string): {readonly mark: string; r
 }
 
 interface Row {
-  readonly segs: Seg[];
+  readonly segs: readonly Seg[];
   /** The station drawn on this row, else -1. */
   readonly station: number;
   /** Rows of a station's notes stay with it; a gutter is drawn on every row. */
@@ -113,7 +114,7 @@ function roundSegs(st: Station): Seg[] {
 
 const segsWidth = (segs: readonly Seg[]): number => segs.reduce((n, s) => n + s.text.length, 0);
 
-function stationRow(st: Station, i: number, width: number, cursor: number): Seg[] {
+function stationRow(st: Station, i: number, width: number, cursor: number): readonly Seg[] {
   const m = STATUS_MARK[st.status];
   const right = roundSegs(st);
   const rw = segsWidth(right);
@@ -126,7 +127,7 @@ function stationRow(st: Station, i: number, width: number, cursor: number): Seg[
   const lab = label && labelRoom > 0 ? ` ${fit(label, labelRoom)}` : '';
   const color: ColorName | undefined = st.status === 'next' ? 'blue' : st.status === 'ahead' || st.status === 'slot' || st.status === 'skipped' ? 'dim' : undefined;
   const pad = ' '.repeat(Math.max(0, width - lead - name.length - lab.length - rw));
-  const body: Seg[] = [
+  const plain: Seg[] = [
     // the Look's motion spinner: the now station's mark turns while it runs
     seg(st.status === 'now' ? spinnerCell() ?? m.mark : m.mark, m.color),
     seg(i === cursor ? '›' : ' ', 'blue', true),
@@ -135,6 +136,7 @@ function stationRow(st: Station, i: number, width: number, cursor: number): Seg[
     seg(pad),
     ...right,
   ];
+  const body = st.conflict ? withMarks(flagNumbers(plain, [st.conflict]), width, MARK_SEG) : plain;
   // the now row is inverted (the gutter stays as it is)
   return st.status === 'now' ? body.map((s) => ({...s, inverse: true, color: s.color === 'grey' || s.color === 'dim' ? undefined : s.color})) : body;
 }
@@ -150,7 +152,8 @@ function build(lane: Lane, f: FlowModel, now: string, width: number, cursor: num
   const sw: Seg[] = viewSwitch('map');
   const pr = lane.flow?.post.pr ?? null;
   const left = `${lane.lane} · ${lane.section}${pr ? ` · #${pr.number}` : lane.prs[0] ? ` · #${lane.prs[0].number}` : ''}`;
-  head.push([seg(fit(left, Math.max(1, width - 11)), SECTION_COLOR[lane.section], true), seg(' '.repeat(Math.max(1, width - Math.min(left.length, width - 11) - 10))), ...sw]);
+  const title: Line = [seg(fit(left, Math.max(1, width - 11)), SECTION_COLOR[lane.section], true), seg(' '.repeat(Math.max(1, width - Math.min(left.length, width - 11) - 10))), ...sw];
+  head.push(withMarks(flagNumbers(title, conflictNums(pr ? [pr] : lane.prs.slice(0, 1))), width, MARK_SEG));
   head.push([seg(fit(`▶ now ${f.now}`, width), 'amber')]);
   head.push([seg(fit(`▷ next ${f.next}`, width), 'blue')]);
   const waiting = waitingText(lane);
