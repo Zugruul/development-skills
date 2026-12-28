@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.165.2 — 2026-12-28
+
+- fix(herdr-graph-engineering): no agent starts on a Claude profile where this plugin is missing or disabled (#1137) (`4947ae39`)
+
 ### v0.165.1 — 2026-12-28
 
 - fix(herdr-graph-engineering): a question of an agent stands in words, several asks are numbered, and a document is only an extra (#1136) (`54849fc2`)
