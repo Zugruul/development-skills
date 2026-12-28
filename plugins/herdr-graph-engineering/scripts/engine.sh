@@ -3701,13 +3701,29 @@ data_need() {
     bash "$HERE/session.sh" add --session "$1" --list needs --person access --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
 # data_need_done SESSION LANE NODE: the node runs, so its start items are done ("No allowed profile",
-# "Profile not verified", "agy is not signed in" and "Brief not sent" of that lane and node; the lane's other needs stay)
+# "Profile not verified", "Plugin not enabled", "agy is not signed in" and "Brief not sent" of that lane and node; the lane's other needs stay)
 data_need_done() {
     local id
-    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" --arg d "Brief not sent: $2 $3" \
-        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c or .title == $d) | .id // empty' 2>/dev/null); do
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" --arg d "Brief not sent: $2 $3" --arg e "Plugin not enabled: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c or .title == $d or .title == $e) | .id // empty' 2>/dev/null); do
         bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
     done
+}
+# plugin_missing CHECKOUT [KEY=VALUE...]: 0 when Claude Code, in a profile's env, says that this plugin is
+# not installed or is disabled; prints which and the command that fixes it. Its SessionStart hook writes
+# the verify file, so without the plugin no agent of the profile can verify. No readable answer: 1 (the
+# agent's own check still decides).
+plugin_missing() {
+    local id=herdr-graph-engineering@development-skills cwd="${1:-.}" list found pre="" kv
+    shift
+    list="$(cd "$cwd" 2>/dev/null && run_limit 20 env -u CLAUDE_CONFIG_DIR "$@" claude plugin list --json 2>/dev/null </dev/null)"
+    found="$(jq -r 'if type != "array" then "unknown" else [.[] | select((.id // "") | startswith("herdr-graph-engineering@"))]
+        | if length == 0 then "missing" elif any(.[]; .enabled != false) then "enabled" else .[0].id end end' 2>/dev/null <<<"$list")"
+    case "$found" in '' | unknown | enabled) return 1 ;; esac
+    for kv in "$@"; do case "$kv" in CLAUDE_CONFIG_DIR=*) pre="CLAUDE_CONFIG_DIR=$(printf '%q' "${kv#*=}") " ;; esac; done
+    if [ "$found" = missing ]; then
+        printf 'is not installed; fix: %sclaude plugin marketplace add Zugruul/development-skills && %sclaude plugin install %s\n' "$pre" "$pre" "$id"
+    else printf 'is disabled; fix: %sclaude plugin enable %s\n' "$pre" "$found"; fi
 }
 # verify_wait FILE PROFILE: waits for a started agent's own verify file (data-rules.sh verify --self) for
 # HERDR_GRAPH_VERIFY_WAIT seconds (30); prints what it found. 0 only for VERIFIED of PROFILE.
@@ -3996,7 +4012,7 @@ start_node() {
     lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
     [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     # a start that goes on keeps the agent it has: no kind is picked, no agent is made
-    local rule tgt profile="" vfile="" tenv=() kv mine=""
+    local rule tgt profile="" vfile="" tenv=() penvs="" kv mine=""
     if [ -n "$pend" ]; then name="$pname" mine="$ppane"; else
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
@@ -4030,7 +4046,8 @@ start_node() {
     # the profile (kind.sh PROFILE, ENV): its env and the session's profile go to herdr tab create --env;
     # the started agent verifies the profile itself into its verify file (data-rules.sh verify --self)
     profile="$(awk '$1 == "PROFILE" {print $2; exit}' <<<"$out")"
-    while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done < <(sed -n 's/^ENV //p' <<<"$out")
+    penvs="$(sed -n 's/^ENV //p' <<<"$out")"
+    while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done <<<"$penvs"
     if [ -n "$profile" ]; then
         vfile="$(lane_dir "$r")/protected/verify/$name.json"
         tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
@@ -4210,6 +4227,16 @@ start_node() {
             { start_halted; return 1; }
     else
     start_ok || { start_halted; return 1; }
+    # a marked lane on a Claude profile without this plugin: its agent could never verify, so none starts
+    if [ -n "$dtags" ] && [ "$kind" = claude ] && [[ "$args" != *--plugin-dir* ]]; then
+        local penv=() pmiss
+        while IFS= read -r kv; do [ -z "$kv" ] || penv+=("$kv"); done <<<"$penvs"
+        if pmiss="$(plugin_missing "$co" ${penv[@]+"${penv[@]}"})"; then
+            data_need "$(lane_session "" "$kowner")" "Plugin not enabled: $n $node" \
+                "Lane $n is marked $dtags, and its node $node runs on profile $profile. In that profile the plugin herdr-graph-engineering $pmiss. No agent was started. Run that command, then: engine.sh start --lane $n --node $node." "$r" "$n"
+            fail_start "data rules: in profile $profile the plugin herdr-graph-engineering $pmiss"; return 1
+        fi
+    fi
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     if [ -n "$vfile" ]; then
