@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.165.0 — 2026-12-28
+
+- feat(herdr-graph-engineering): a red * after the number of a pull request that has a merge conflict (#1135) (`5d519680`)
+
 ### v0.164.2 — 2026-12-27
 
 - fix(herdr-graph-engineering): with AFK on, what only you can do is a real NEEDS YOU item again (#1134) (`deb00e25`)
