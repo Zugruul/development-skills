@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.165.1 — 2026-12-28
+
+- fix(herdr-graph-engineering): a question of an agent stands in words, several asks are numbered, and a document is only an extra (#1136) (`54849fc2`)
+
 ### v0.165.0 — 2026-12-28
 
 - feat(herdr-graph-engineering): a red * after the number of a pull request that has a merge conflict (#1135) (`5d519680`)
