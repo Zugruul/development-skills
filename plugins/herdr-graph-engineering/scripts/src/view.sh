@@ -138,7 +138,7 @@ SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktre
 # VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
 # none of them keeps the cache. When view_build comes to use a jq program or a function of another file
 # for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
-VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals person queue startwhen state uiasks view"
+VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals person queue startwhen state uiasks view askwords"
 
 # view_cache_code: the checksum of the VIEW_CODE_FILES. It covers the rules by which engine.sh skips a
 # cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is not in it, so a rule a cached lane
@@ -701,7 +701,7 @@ view_build() {
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
     view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s,"terms":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)" "$(open_terminals_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$PERSON_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$PERSON_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ$ASK_WORDS_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -719,11 +719,11 @@ view_build() {
                    {kind: "step-\(.result)", ref: ([.name, .result, .ref] | map(select((. // "") != "")) | join(" ")), name: .name, result: .result, stepref: (.ref // "")}
                else {kind: "stopped"} end)
             | if . == null then null else . + {source: ($o.source // "screen"), at: ($o.seen_at // $o.at // "")} end;
-        # what an agent asks, in words: its ask, else its ref; a ref that is only a path says so, and its
-        # file is the one the item is about
-        def ref_path: ((.ask // "") == "") and ((.ref // "") | test("^/\\S+$"));
-        def ask_words: if ref_path then "a question, written in \(.ref)" else (.ask // .ref // "") end;
-        def ask_files: if ((.files // []) | length) > 0 then .files elif ref_path then [{path: .ref, kind: "file"}] else [] end;
+        # the files of an ask (ask_words, src/askwords.sh, has its words): those the agent names, and its report
+        def ask_files: (.files // []) as $f | (.ref // "") as $r
+            | $f + (if ($r | test("^/\\S+$")) and (any($f[]; .path == $r) | not) then [{path: $r, kind: "file"}] else [] end);
+        # an agent that asks with no words at all is no item of the user: the orchestrator writes its question
+        def wordless: .drift.kind == "question" and (.drift | ask_words) == "";
         # how often a lane went back to node $n (run again after it ended), and the last reason
         # its history gives: a failure, a review asking for changes, or the note of the new run
         def rounds($n):
@@ -963,7 +963,7 @@ view_build() {
           | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0]) // ""
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "" | tostring | split("\n")[0] // "")] | join(" | ") end) as $q
           # a NEED DATA ask with a recorded data request is no live ask: the request (and its question) holds it
-          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
+          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l) and (wordless | not)) | "\(.node) (\(.agent)) asks: \(.drift | ask_words)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
@@ -971,7 +971,8 @@ view_build() {
           | $own as $merged
           | ($merged != null) as $is_merged
           | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
-               if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
+               if .kind == "question" and ask_words == "" then "\($n): \($ag) asks, and the orchestrator writes its question in words"
+               elif .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(ask_words)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
                elif .kind == "refused" then "\($n): \($ag): an action was refused (\(.ref)); the engine tells it to leave that out"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
@@ -1045,7 +1046,7 @@ view_build() {
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
           # a live question of an agent that names a reason (NEED ACCESS: ...; src/person.sh); each other one is answered
           # by the orchestrator, as is a refused action (the engine tells the agent to leave it out)
-          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and ((.drift.ask // "") | test("^[^A-Za-z]*NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b"))) as $user_ask
+          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and ((.drift.ask // "") | test("(^[^A-Za-z]*|\\([0-9]+\\) )NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b"))) as $user_ask
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
           # question for the user, a permission prompt or a blocked node needs the user too
           # a file in closed/ is closed whatever its state; else closed > done > merged > needs >
@@ -1179,7 +1180,7 @@ view_build() {
                  # the files it is about (lane.sh ask --file, references/file-refs.md)
                  + (if ((.files // []) | length) > 0 then {files} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
-             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
+             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l) and (wordless | not)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
                  | {node, agent: (.agent // ""), text: (.drift | ask_words), gen: ask_gen($t; .run; .seq)} + (if ($f | length) > 0 then {files: $f} else {} end)],
              # each agent that waits for the user in its own pane: only [focus], nothing the panel or the orchestrator sends
              blocks: $blocks,

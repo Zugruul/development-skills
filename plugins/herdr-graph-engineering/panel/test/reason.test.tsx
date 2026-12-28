@@ -12,6 +12,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {splitWidth} from '../src/model/layout.js';
 import {moveButtons, moves, type Move} from '../src/model/next-move.js';
 import {fitButtons} from '../src/model/next-move-cells.js';
+import {answerLines} from '../src/model/popup-lines.js';
 import {reasonOf, type ReasonLink} from '../src/model/reason.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
@@ -208,8 +209,23 @@ test('narrow or short: the Reason wraps, then is cut with …; the link, the but
 test('a live ask whose ask is only its report: plain words, also in the words of the view', () => {
   for (const text of ['/p/report.md', 'a question, written in /p/report.md']) {
     const r = reasonOf(one(snapOf([mk('a', 'needs', {asks: [{node: 'sheet', agent: 'x', text, gen: 'g'}]})])));
-    assert.equal(r.text, 'The sheet step has a question for you. The question is in its report. Read the report, then answer the agent.', text);
+    assert.equal(r.text, 'The sheet step has a question, but gave only a file. The orchestrator writes the question in words.', text);
     assert.deepEqual([r.refs, r.label], [['/p/report.md'], 'open report']);
+  }
+});
+
+test('a live ask in words: the question itself, several asks numbered, the report only a link; the answer window shows it all', () => {
+  const files = [{path: '/p/report.md', kind: 'file' as const}];
+  const one1 = snapOf([mk('a', 'needs', {asks: [{node: 'sheet', agent: 'x', text: 'NEED DECISION: Keep the old flag?', gen: 'g', files}]})]);
+  assert.equal(reasonOf(one(one1)).text, 'Keep the old flag?');
+  const text = '(1) NEED DECISION: Keep the old flag? (2) NEED LIMIT: May the run take 2 h? (3) Which port?';
+  const lane = mk('a', 'needs', {asks: [{node: 'sheet', agent: 'x', text, gen: 'g', files}]});
+  assert.equal(reasonOf(one(snapOf([lane]))).text, '(1) Keep the old flag? (2) May the run take 2 h? (3) Which port?');
+  for (const width of [30, 90]) {
+    const lines = answerLines(lane, {kind: 'live', node: 'sheet', agent: 'x', gen: 'g'}, width).map((l) => l.map((s) => s.text).join(''));
+    const all = lines.join(' ').replace(/\s+/g, ' ');
+    assert.ok(all.includes(text), all);
+    assert.ok(all.indexOf('report.md') > all.indexOf('Which port?'), 'the file is under the question');
   }
 });
 

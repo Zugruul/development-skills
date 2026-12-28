@@ -3,9 +3,11 @@
 # report.sh -- an agent node reports its own completion, so the engine records it at once and the
 # orchestrator is woken: no wait for its screen to settle or for a client hook.
 # Usage: report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--closed PR-URL]...
-#                  [--ask "NEED DECISION: <the ask>"] [--file "LABEL | PATH"]...
-#   --ask     with a question: the ask itself, one line, as NEEDS YOU shows it. Without it, the NEED line of the
-#             agent's screen; with neither, the item can only name the ref
+#                  [--ask "NEED DECISION: <the ask>" [--option "<answer>"]...]... [--file "LABEL | PATH"]...
+#   --ask     with a question: the ask itself, one line, as NEEDS YOU shows it, once for each ask: several are
+#             numbered in order. Without it, the NEED lines of the agent's screen; with neither, or with only a
+#             path, the question is refused (NO QUESTION, exit 2): references/orchestrator-needs.md
+#   --option  an answer of the --ask before it, repeatable; the recommended one ends with "(Recommended)"
 #   --file    with a question: a file or folder the user must see to answer it (references/file-refs.md),
 #             repeatable: the panel shows an open button for each. One that does not exist is said and kept
 #   --artifact a link of a pull request artifact the agent uploaded (artifact-proofs), repeatable: recorded
@@ -68,8 +70,10 @@ add_servers() {
     } | sed -E "s/:$hub([^0-9]|\$)/\\1/g" | bash "$HERE/servers.sh" lane-report --repo "$repo" --lane "$lane" 2>/dev/null || true
 }
 
-USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--ask TEXT] [--file 'LABEL | PATH']... [--closed PR-URL]... [--artifact LINK]..."
-repo="$(pwd)" lane="" node="" result="" ref="" run="" closed="" ask="" files='[]' noted="" artifacts="" said='{}'
+USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--ask TEXT [--option TEXT]...]... [--file 'LABEL | PATH']... [--closed PR-URL]... [--artifact LINK]..."
+# shellcheck disable=SC2016
+ONE_LINE='def one_line($n): gsub("[\\p{Cc}\\p{Cf}\\s]+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:$n];'
+repo="$(pwd)" lane="" node="" result="" ref="" run="" closed="" ask="" asks='[]' files='[]' noted="" artifacts="" said='{}'
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -78,7 +82,11 @@ while [ $# -gt 0 ]; do
         --result) need_value "$1" $#; result="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
         --run) need_value "$1" $#; run="$2"; shift 2 ;;
-        --ask) need_value "$1" $#; ask="$(printf '%s' "$2" | jq -Rrs 'gsub("[\\p{Cc}\\p{Cf}\\s]+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:300]')"; shift 2 ;;
+        --ask) need_value "$1" $#
+            asks="$(jq -c --arg t "$2" "$ONE_LINE"'. + [{t: ($t | one_line(300)), o: []}]' <<<"$asks")"; shift 2 ;;
+        --option) need_value "$1" $#
+            [ "$asks" != '[]' ] || die "--option belongs to the --ask before it" 2
+            asks="$(jq -c --arg t "$2" "$ONE_LINE"'.[-1].o += [$t | one_line(120)]' <<<"$asks")"; shift 2 ;;
         --file) need_value "$1" $#
             ! looks_secret "$2" || die "SECRET: that looks like a token, key or password; it is never stored" 2
             one="$(file_ref "$2" 2>&1 >/dev/null)"; rc=$?
@@ -94,6 +102,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$lane" ] && [ -n "$node" ] || usage "$USAGE"
 require_tools jq yq git
+if [ "$asks" != '[]' ]; then
+    [ "$(jq 'length > 1 and any(.[]; .t | startswith("NEED DATA:"))' <<<"$asks")" = false ] || die "a NEED DATA ask stands alone: report it by itself" 2
+    # an ask that is only a path is none
+    ask="$(jq -r "$ASK_WORDS_JQ"'map(select(.t | only_path | not) | .t + (if (.o | length) > 0 then " Options: "
+        + ([.o | to_entries[] | "\([65 + .key] | implode). \(.value)"] | join("; ")) + "." else "" end)) | number_asks' <<<"$asks")"
+fi
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
@@ -132,9 +146,11 @@ if [ "$st" != running ]; then
     # the same result again is no news; a new one (a follow-up after the node ended, or after the
     # merge) is kept for the orchestrator: every tick says it as a DO line until it is handled
     [ "$ref" != "$(NODE="$node" yq -r '.nodes[strenv(NODE)].ref // ""' "$file")" ] || die "NOT RUNNING: node $node of lane $lane is $st" 6
+    # the words of a late question go with it, unless they look like a secret
+    if [ "$result" != question ] || looks_secret "$ask"; then ask=""; fi
     lf="$(late_file "$(lane_dir "$repo")" "$lane" "$node")"
-    if ! mkdir -p "$(dirname "$lf")" || ! jq -cn --arg res "$result" --arg ref "$ref" --arg st "$st" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        '{result: $res, ref: $ref, status: $st, at: $at}' >"$lf"; then
+    if ! mkdir -p "$(dirname "$lf")" || ! jq -cn --arg res "$result" --arg ref "$ref" --arg st "$st" --arg ask "$ask" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        '{result: $res, ref: $ref, status: $st, at: $at} + (if $ask != "" then {ask: $ask} else {} end)' >"$lf"; then
         die "could not keep the late result of $lane/$node" 1
     fi
     # this late result is the follow-up round's event: no followup-result line for the same round
@@ -163,6 +179,8 @@ if [ "$result" = question ]; then
     said="$(jq -c --arg a "$ask" --argjson f "$files" '
         (if $a != "" then .ask = $a else . end) | (if ($f | length) > 0 then .files = $f else . end)' <<<"$said")"
     if looks_secret "$(jq -r '.ask // ""' <<<"$said")"; then said='{}'; fi
+    [ -n "$(jq -r "$ASK_WORDS_JQ"'ask_words' <<<"$said")" ] ||
+        die 'NO QUESTION: a path is no question. Write the question in words: --ask "<the question>" for each ask, then --option "<answer>" for each answer it has' 2
 fi
 cf="$(claim_file "$(lane_dir "$repo")" "$lane" "$node")"
 mkdir -p "$(dirname "$cf")" || die "could not write the claim of $lane/$node" 1

@@ -119,7 +119,7 @@ test('the Reason of a stuck lane: what happened and who must act, in plain words
 test('the Reason of a live ask that is only a report path: no path and no agent name', () => {
   const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('price-table', 'needs', {asks: [{node: 'sheet', agent: 'claude-price-table-sheet', text: REPORT, gen: 'g1'}]})]};
   const card = cardText(INITIAL, snap).join(' ').replace(/ ▌ /g, ' ');
-  assert.match(card, /Reason: The sheet step has a question for you\. The question is in its report\. Read the report, then answer the agent\./);
+  assert.match(card, /Reason: The sheet step has a question, but gave only a file\. The orchestrator writes the question in words\./);
   assert.doesNotMatch(card, /\/work|\.md|claude-/);
 });
 

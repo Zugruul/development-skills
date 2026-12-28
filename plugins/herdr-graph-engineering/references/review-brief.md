@@ -31,6 +31,7 @@ Leads to verify (claims, not facts): <the user's words, or leave out>
 
 Write your draft to <draft file path>. When it is complete, say so and stop.
 When you must choose, take the option you recommend, write it under "Decisions" in your draft, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set, on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`) and holds the whole ask. First do all work that does not depend on it.
+The question itself stands in that line, in words that the user can answer without opening a file. Several asks: one `NEED <WHAT>:` line each, in order. A document is only an extra, never the question. A `question` result also takes the words in its report command: one `--ask "<the NEED line>"` for each ask, and after it one `--option "<answer>"` for each answer it has (the recommended one ends with `(Recommended)`). A question that is only a path is refused.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 ```
 

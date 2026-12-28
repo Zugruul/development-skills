@@ -35,9 +35,9 @@ const HAS_IT = 'The orchestrator has it.';
 
 const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
-/** A text in its own words, on one line: each path only by its file name, no "NEED DECISION:" mark. */
+/** A text in its own words, on one line: each path only by its file name, no "NEED DECISION:" mark, also not on each of several numbered asks. */
 function ownWords(text: string): string {
-  return cleanText(text.split('\n')[0] ?? '').replace(/^\s*NEED [A-Z ]+:\s*/, '')
+  return cleanText(text.split('\n')[0] ?? '').replace(/(^\s*|\(\d+\) )NEED [A-Z ]+:\s*/g, (_, lead: string) => lead.trimStart())
     .replace(PATH, (p) => baseName(p.replace(END, '')) + (END.exec(p)?.[0] ?? '')).replace(/\s+/g, ' ').trim();
 }
 
@@ -215,13 +215,13 @@ export function reasonOf(m: Move): Reason {
   }
   if (r?.ref.kind === 'ui') return {text: `${ownWords(r.title.replace(/^UI decision: /, ''))} waits for your choice. Open the decision hub and pick an option.`, refs: [], label: 'open file'};
   if (r) {
-    // the view says "a question, written in <path>" for an ask that is only a path (src/view.sh ask_words)
+    // an older view.json can still hold an ask that is only a path (now src/view.sh leaves it out)
     const text = r.text.trim().replace(/^a question, written in (?=\S)/, '');
     const step = r.node ? `The ${r.node} step` : 'An agent';
     // the ask waits on a ui-design hub card (model/requests.ts hubCardOf): the card's title is the question
     if (r.hub) return {text: `${step} waits for your choice: ${ended(ownWords(r.hub.title))} Open the decision, pick an option and send it.`, refs: text && onlyPath(text) ? refsOf(lane.root, '', text) : reportsOf(lane, r.node), label: 'open report'};
-    // the ask is only a reference (a report, a commit): its question is not in the data
-    if (text && onlyPath(text)) return {text: `${step} has a question for you. The question is in its report. Read the report, then answer the agent.`, refs: refsOf(lane.root, '', text), label: 'open report'};
+    // the ask is only a reference (a report, a commit): never ask the user to find the question in it
+    if (text && onlyPath(text)) return {text: `${step} has a question, but gave only a file. The orchestrator writes the question in words.`, refs: refsOf(lane.root, '', text), label: 'open report'};
     if (!text || /^[0-9a-f]{7,40}$/.test(text)) return {text: `${step} has a question for you, but its text is not recorded. Open the agent to read it.`, refs: reportsOf(lane, r.node), label: 'open report'};
     return {text: ownWords(text), refs: refsOf(lane.root, text), label: 'open file'};
   }
