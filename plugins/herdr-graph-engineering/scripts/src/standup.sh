@@ -413,6 +413,8 @@ STANDUP_JQ="$PR_CONFLICT_JQ"'
            key: ($ticket // ($own[0].url // null) // $l.lane), name: $nm.name, from: $nm.from, own: $own,
            # the pull requests of an open lane that conflict with their base (pr_conflict), by URL
            conflicts: (if ($l._where // "open") != "open" then [] else [($l.facts.pr // empty), ($l.facts.mentioned // [])[] | objects | select(pr_conflict) | .url // empty | ascii_downcase] end),
+           # the merge status of each pull request (pr_status), by URL: those of a closed lane are not read again
+           statuses: (if ($l._where // "open") != "open" then {} else [($l.facts.pr // empty), ($l.facts.mentioned // [])[] | objects | select(.url) | {(.url | ascii_downcase): pr_status}] | add // {} end),
            fin: $fin, finat: $finat,
            status: $status, now: $now, start: ($st0 // ([$own[] | (.createdAt // "") | su_nz | select(. != null)] | min) // ($l.created | su_nz)),
            started_ats: [$all[] | select(.type == "started") | .at // empty],
@@ -453,7 +455,8 @@ STANDUP_JQ="$PR_CONFLICT_JQ"'
            start: ([$ls[].start | select(. != null)] | min),
            status: $top.status, now: $top.now,
            pr: (($open | last) // ($own | last) | if . == null then null else {n: .number, url: .url}
-               + (if (.url // "" | ascii_downcase) as $u | any($ls[].conflicts[]; . == $u) then {conflict: true} else {} end) end),
+               + (if (.url // "" | ascii_downcase) as $u | any($ls[].conflicts[]; . == $u) then {conflict: true} else {} end)
+               + (([(.url // "" | ascii_downcase) as $u | $ls[].statuses[$u] // empty][0] // pr_status) as $ms | if $ms then {merge_status: $ms} else {} end) end),
            lines: (if $kind == "abandoned" then []
                    elif ($own | length) == 0 then
                        (if $kind != "done" then []
@@ -466,7 +469,7 @@ STANDUP_JQ="$PR_CONFLICT_JQ"'
                        | {at: ($d.at // (($p.mergedAt // "") | su_nz) // $finat),
                           name: (if $own_name then $h.name else ($p.title | su_name($h.ticket)) end),
                           name_from: (if $own_name then $h.from else "pr" end),
-                          pr: {n: $p.number, url: $p.url}}] end)};
+                          pr: {n: $p.number, url: $p.url, merge_status: "merged"}}] end)};
     # su_summary($now; $off; $days): the standup summary of a list of lanes (each with _where), the object
     # of view-standup.json: since (the day of the oldest started change, at most $days back), today (the
     # local day of $now), still_going (newest start first) and days (newest first, each with its done

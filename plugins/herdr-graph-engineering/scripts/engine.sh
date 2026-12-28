@@ -676,7 +676,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
         # a final one is not read again
         out="$(jq -c --arg u "$u" '[.[] | select(.url == $u and (.state == "MERGED" or .state == "CLOSED"))][0] // empty' <<<"$old")"
         if [ -z "$out" ]; then
-            out="$(cache_pr "$u")" && out="$(jq -ce "$PR_CONFLICT_JQ"'objects | {number, url, state, isDraft, reviewDecision, mergedAt} + (if pr_conflict then {conflict: true} else {} end)' <<<"$out" 2>/dev/null)" ||
+            out="$(cache_pr "$u")" && out="$(jq -ce "$PR_CONFLICT_JQ"'objects | {number, url, state, isDraft, reviewDecision, mergedAt} + (if pr_conflict then {conflict: true} else {} end) + {merge_status: pr_status}' <<<"$out" 2>/dev/null)" ||
                 out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {number: ($u | capture("/pull/(?<k>[0-9]+)") | .k | tonumber), url: $u, state: "UNKNOWN"}) + {error: "no GitHub facts yet"}' <<<"$old")"
         fi
         facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"

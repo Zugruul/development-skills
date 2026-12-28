@@ -28,7 +28,7 @@
 #   <git-common-dir>/herdr-graph/gh-facts.json   per repository (schema 1):
 #       {schema, repo, fetched_at, ok_at, stale_since, backoff_until, error,
 #        prs: {"<number>": {number url title state isDraft mergedAt updatedAt headRefOid headRefName
-#              baseRefName isCrossRepository reviewDecision createdAt mergeable conflict mergedBy checkState
+#              baseRefName isCrossRepository reviewDecision createdAt mergeable conflict merge_status mergedBy checkState
 #              checks: [gh pr view's statusCheckRollup shape, with startedAt completedAt of a
 #              CheckRun, createdAt of a StatusContext] checksTotal reviews: [{login type state
 #              commit submittedAt}] reviewsTotal threads: {total unresolved fetched}}},
@@ -324,8 +324,8 @@ fetch_repo() {
     now="$(now)" c="$(cache_read "$r")"
     c="$(jq -c --argjson d "$(jq -c .data <<<"$body")" --argjson w "$w" --argjson b "$(jq -c .branches <<<"$q")" --arg nwo "$nwo" --arg now "$now" \
         --arg e "$(jq -r '[(.errors // [])[].message] | join("; ")' <<<"$body")" "$PR_CONFLICT_JQ$NORM"'
-        # the conflict mark: a known conflict stays while GitHub works out mergeable (src/prconflict.sh)
-        def kept($old): norm | .conflict = conflict_next($old);
+        # the conflict mark and the merge status: a known one stays while GitHub works out mergeable (src/prconflict.sh)
+        def kept($old): norm | .conflict = conflict_next($old) | .merge_status = status_next($old);
         .schema = 1 | .repo = $nwo | .fetched_at = $now | .ok_at = $now | .stale_since = null | .backoff_until = null
         | .error = (if $e == "" then null else $e end)
         | .prs //= {} | .branches //= {} | .foreign //= {}
