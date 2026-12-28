@@ -28,6 +28,9 @@ ai_ask gone --person access --text "Open the record" >/dev/null; ai_ask gone --p
 check_eq "a marked lane: the same question is there once" 1 "$(neopen gone)"
 ai_ask gone --person access --text "Open the other record" >/dev/null
 check_eq "a marked lane: another question is another item" 2 "$(neopen gone)"
+ai_ask gone --node first --person access --text "Open it here" >/dev/null; nenode gone first --status running
+ai_ask gone --node first --person access --text "Open it here" >/dev/null
+check_eq "a marked lane: a node that ran again waits again, with one item" "blocked 3" "$(nel gone .nodes.first.status) $(neopen gone)"
 unset HERDR_GRAPH_IN_TICK
 
 echo "== afk items: AFK goes off, and each open item is asked once =="

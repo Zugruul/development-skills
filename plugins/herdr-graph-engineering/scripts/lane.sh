@@ -1812,7 +1812,7 @@ ask)
     fi
     # the open question the engine recorded on this node, or its plan item: this ask replaces its text
     # in place (same id), never a second entry
-    over=""
+    over="" again=false
     case "$kind" in '' | agent | human | failed)
         [ -z "$node" ] || over="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[]
             | select(.answer == null and (.node // "") == $n and ((.engine // "") != "" or .plan == true)) | .id][0] // ""')" ;;
@@ -1830,7 +1830,10 @@ ask)
         if [ -z "$over" ]; then
             for o in $(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" '(.questions // [])[]
                 | select(.answer == null and .protected == true and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s) | .id'); do
-                [ "$(tail -n +3 "$qdir/$lane-$o.md" 2>/dev/null)" != "$qbody" ] || { printf 'QUESTION %s (already raised)\n' "$o"; exit 0; }
+                [ "$(tail -n +3 "$qdir/$lane-$o.md" 2>/dev/null)" = "$qbody" ] || continue
+                # a node that ran again meanwhile waits again, with the same question
+                if [ -z "$node" ] || [ "$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")" = blocked ]; then printf 'QUESTION %s (already raised)\n' "$o"; exit 0; fi
+                over="$o" again=true; break
             done
         fi
         qnext="${over:-$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')}"
@@ -1844,14 +1847,14 @@ ask)
         title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
     # the same question of an agent or of the orchestrator again, still open: one item, one number. With other options,
-    # files or another --ref these replace the old ones
+    # files or another --ref these replace the old ones; a node that ran again meanwhile waits again
     if [ -z "$over" ] && [ "$qprot" = false ]; then case "$kind" in '' | agent | human | failed)
-        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" --arg r "$qref" --argjson o "$options" --argjson f "$fj" '[(.questions // [])[]
+        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" --arg r "$qref" --argjson o "$options" --argjson f "$fj" '(.nodes[$n].status // "") as $st | [(.questions // [])[]
             | select(.answer == null and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s and (.title // "") == $t and .text == $q)
-            | "\(.id) \(($o == [] or $o == .options) and ($f == [] or $f == .files) and ($r == "" or $r == .ref))"][0] // ""')"
+            | "\(.id) \(($n == "" or $st == "blocked") and ($o == [] or $o == .options) and ($f == [] or $f == .files) and ($r == "" or $r == .ref))"][0] // ""')"
         case "$had" in
             *" true") printf 'QUESTION %s (already raised)\n' "${had% *}"; exit 0 ;;
-            *" false") over="${had% *}" ;;
+            *" false") over="${had% *}" again=true ;;
         esac ;;
     esac; fi
     # an older release wrote a digest line in place of this question: it goes once the question is there
@@ -1881,10 +1884,12 @@ ask)
             | (if ($op | length) > 0 then .options = $op else . end)
             | (if ($fj | length) > 0 then .files = $fj else . end)
             | (if $qp then .protected = true | del(.title) else . end)
-            | (if $pw then .plan = true else . end)) | sync
+            | (if $ag and $aseq != "" then .agent_seq = $aseq else . end)
+            | (if $pw then .plan = true else . end))
+            | (if $ag and $n != "" then .nodes[$n].status = "blocked" else . end) | sync
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
-            --arg per "$person" --argjson qo "$qopened" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+            --arg per "$person" --argjson qo "$qopened" --argjson ag "$again" --arg aseq "$aseq" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
         line_over
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
