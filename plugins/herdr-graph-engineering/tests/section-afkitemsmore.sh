@@ -72,6 +72,13 @@ ai_ask again --person limit --text "Go past the limit?" --option yes --option no
 check "the same number" "QUESTION 1" "$(ai_ask again --person limit --text "Go past the limit?" --option now --option later)"
 check_eq "one item, with the new options" '1 ["now","later"]' "$(ne lane show --repo "$NE_REPO" --lane again --json | jq -r '"\(.questions | length) \(.questions[0].options | tojson)"')"
 
+echo "== afk items: a node that runs again asks the same question =="
+ai_ask again --node look --person access --text "The code of the shop" >/dev/null
+nenode again look --status running
+check "the same number" "QUESTION 2" "$(ai_ask again --node look --person access --text "The code of the shop")"
+check_eq "the node waits again" "blocked" "$(nel again .nodes.look.status)"
+check_eq "and there is one item of it" 1 "$(nel again '[.questions[] | select(.node == "look")] | length')"
+
 echo "== afk items: a need with no repository follows its lane too =="
 ne session add --list needs --person access --title "No repo" --text x --lane again >/dev/null
 ne lane rename --repo "$NE_REPO" --lane again --to renamed >/dev/null
