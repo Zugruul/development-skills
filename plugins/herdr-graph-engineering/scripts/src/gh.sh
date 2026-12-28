@@ -33,6 +33,9 @@
 # gh's stdout and stderr pass through, both without gh's "hint:" block (gh_out_clean, gh_err_clean); callers keep stderr in their stored error
 # (gh_read below), never in /dev/null.
 # bash 3.2 (macOS), Linux and WSL.
+# the conflict mark of a pull request (PR_CONFLICT_JQ)
+# shellcheck source-path=SCRIPTDIR source=prconflict.sh
+. "${BASH_SOURCE[0]%/*}/prconflict.sh"
 
 # lock_reap and lock_pid_write for the budget lock (a script may source this file alone)
 # shellcheck source-path=SCRIPTDIR source=lockid.sh
@@ -443,7 +446,8 @@ gh_cache_update() {
 # ready), so the next check reads it from the cache and does not call gh again
 gh_cache_patch() {
     # shellcheck disable=SC2016  # a jq program: $u and $m are jq variables
-    gh_cache_update "$1" --arg u "$2" --argjson p "$3" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
-        | if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then .prs[$m.k] = ((.prs // {})[$m.k] // {}) + $p
-          else .foreign[$u] = ((.foreign // {})[$u] // {}) + $p end'
+    gh_cache_update "$1" --arg u "$2" --argjson p "$3" "$PR_CONFLICT_JQ"'def patched: . as $o | (. + $p) | .conflict = conflict_next($o);
+        ($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
+        | if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then .prs[$m.k] = ((.prs // {})[$m.k] // {} | patched)
+          else .foreign[$u] = ((.foreign // {})[$u] // {} | patched) end'
 }

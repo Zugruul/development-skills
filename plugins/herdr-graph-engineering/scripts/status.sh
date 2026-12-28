@@ -163,7 +163,7 @@ text)
                  + ([.nodes[] | select(.progress != "")] | map("\n    \(.node): \(.progress)") | join(""))
                  + ([.nodes[] | select(.ref != "" and (.ref | test("/")))] | map("\n    \(.node): \(.ref)") | join(""))
                  + "\n    last: \(.last)"
-                 + (.prs | map("\n    pr: #\(.number) \(prword)\(checkword) \(.url)") | join(""));
+                 + (.prs | map("\n    pr: #\(.number)\(if .conflict == true then "*" else "" end) \(prword)\(checkword) \(.url)") | join(""));
         (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
         ([["needs", "NEEDS YOU"], ["monitoring", "MONITORING"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]

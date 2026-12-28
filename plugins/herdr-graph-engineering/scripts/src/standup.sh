@@ -18,12 +18,15 @@
 # No entry is ever made from history, and no script infers, summarises or rewrites an entry's text.
 # shellcheck disable=SC2034  # STANDUP_TYPES and STANDUP_JQ are read by the scripts that source this file
 
+# the conflict mark of a pull request (PR_CONFLICT_JQ)
+# shellcheck source-path=SCRIPTDIR source=prconflict.sh
+. "${BASH_SOURCE[0]%/*}/prconflict.sh"
 STANDUP_TYPES="started main scope review blocker in_review done"
 # the standup summary looks at most this many days back (su_summary): a constant, not a setting
 STANDUP_SUMMARY_DAYS=14
 
 # shellcheck disable=SC2016
-STANDUP_JQ='
+STANDUP_JQ="$PR_CONFLICT_JQ"'
     # the entries a standup tells or counts: every entry but the title (the name of the item, su_title)
     def su_entries: [(.standup.entries // [])[] | select(.type != "title")];
     # the newest title in words (lane.sh standup title), else null
@@ -407,7 +410,10 @@ STANDUP_JQ='
         | ([$all[] | select(.type == "started") | .at // empty] | min) as $st0
         | ($l | su_group) as $grp
         | {lane: $l.lane, where: ($l._where // "open"), created: ($l.created // ""), ticket: $ticket, repo: $grp.repo, project: $grp.project,
-           key: ($ticket // ($own[0].url // null) // $l.lane), name: $nm.name, from: $nm.from, own: $own, fin: $fin, finat: $finat,
+           key: ($ticket // ($own[0].url // null) // $l.lane), name: $nm.name, from: $nm.from, own: $own,
+           # the pull requests of an open lane that conflict with their base (pr_conflict), by URL
+           conflicts: (if ($l._where // "open") != "open" then [] else [($l.facts.pr // empty), ($l.facts.mentioned // [])[] | objects | select(pr_conflict) | .url // empty | ascii_downcase] end),
+           fin: $fin, finat: $finat,
            status: $status, now: $now, start: ($st0 // ([$own[] | (.createdAt // "") | su_nz | select(. != null)] | min) // ($l.created | su_nz)),
            started_ats: [$all[] | select(.type == "started") | .at // empty],
            dones: [$all[] | select(.type == "done") | {ref: (.ref // null), at: ((.at // "") | su_nz), excluded: ((.excluded // false) == true)}],
@@ -446,7 +452,8 @@ STANDUP_JQ='
         | {key: $h.key, name: $h.name, from: $h.from, kind: $kind, lanes: [$ls[] | {lane, where}], repo: ($h.repo // ""), project: ($h.project // null),
            start: ([$ls[].start | select(. != null)] | min),
            status: $top.status, now: $top.now,
-           pr: (($open | last) // ($own | last) | if . == null then null else {n: .number, url: .url} end),
+           pr: (($open | last) // ($own | last) | if . == null then null else {n: .number, url: .url}
+               + (if (.url // "" | ascii_downcase) as $u | any($ls[].conflicts[]; . == $u) then {conflict: true} else {} end) end),
            lines: (if $kind == "abandoned" then []
                    elif ($own | length) == 0 then
                        (if $kind != "done" then []
