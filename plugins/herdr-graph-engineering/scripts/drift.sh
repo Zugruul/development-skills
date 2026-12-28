@@ -149,6 +149,7 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
                 found="$(screen_claim "$node" "$(screen_of "$name")")" source=screen
             fi
         fi
+        found="$(claim_words "$found" "$(read_json "$d/$lane.yaml" 2>/dev/null)")"
         entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg rf "$rf" --arg at "$(now)" \
             '. + {($n): ($f + {status: $s, seq: $q, run: $run, rf: $rf, source: $src, seen_at: $at})}' <<<"$entries")"
     done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // ""), (.lane // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
@@ -349,14 +350,16 @@ fi
 [ "$quiet" -eq 0 ] || exit 0
 
 # shellcheck disable=SC2016  # $l, $n, $q and $c are jq variables
-out="$(jq -r '
+out="$(jq -r --arg none "$NO_WORDS" "$ASK_WORDS_JQ"'
     def src: if (.source // "") != "" then "  # source: \(.source)" + (if (.rejected // 0) > 0 then ", after \(.rejected) rejected" else "" end) else "" end;
     def q: if test("^[A-Za-z0-9_./:@%+=,-]+$") then . else @sh end;
     .[] | select(.section != "closed") | . as $l | ("--repo \(.root | q) --lane \(.lane)") as $at
     | (.nodes[] | select(.drift != null) | . as $n | .drift as $d | "--node \($n.node)" as $at2
        | "DRIFT \($l.lane)/\($n.node) "
-         + if $d.kind == "question" then
-               "question: \($n.agent) asks: \($d.ask // $d.ref) | decide it now: decide.sh add --lane \($l.lane) --node \($n.node), then answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
+         + if $d.kind == "question" and ($d | ask_words) == "" then
+               "question: \($n.agent) asks with no words | \($none): read \($d.ref | q), then decide it (decide.sh add --lane \($l.lane) --node \($n.node)) and answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \"<the question in words>\" --file \($d.ref | q)"
+           elif $d.kind == "question" then
+               "question: \($n.agent) asks: \($d | ask_words) | decide it now: decide.sh add --lane \($l.lane) --node \($n.node), then answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \("\($n.node) (\($n.agent)) asks: \($d | ask_words)" | q)"
                + ([($d.files // [])[] | " --file " + ((if (.label // "") != "" then "\(.label) | " else "" end) + .path | q)] | join(""))
            elif $d.kind == "pass" then
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"

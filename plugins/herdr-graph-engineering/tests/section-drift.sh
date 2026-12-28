@@ -30,7 +30,7 @@ agent() { # lane status screen [seq]
 }
 AGENTS="$(jq -cn \
     --argjson a "$(agent ask idle "$TPL
-I have 4 questions, see the file.
+NEED DECISION: keep or drop the old flag?
 NODE investigate RESULT: question /tmp/ask-questions.md")" \
     --argjson b "$(agent fin idle "$TPL
 ⏺ NODE investigate RESULT: pass 1a2b3c4")" \
@@ -61,7 +61,7 @@ check_rc "drift.sh exits 0" 0 "$rc"
 check "drift.sh never writes a lane file" "$before" "$(cat "$D_DIR"/*.yaml | shasum)"
 check "it reads the screen of a finished agent" "agent read claude-fin --source" "$(cat "$D_TMP/calls.log")"
 check_absent "it never reads a working agent's screen" "agent read claude-busy" "$(cat "$D_TMP/calls.log")"
-check "a question is a mismatch, to decide now" "DRIFT ask/investigate question: claude-ask asks: /tmp/ask-questions.md | decide it now: decide.sh add --lane ask --node investigate" "$out"
+check "a question is a mismatch, to decide now" "DRIFT ask/investigate question: claude-ask asks: NEED DECISION: keep or drop the old flag? | decide it now: decide.sh add --lane ask --node investigate" "$out"
 check "a pass is a mismatch, to verify before recording" "DRIFT fin/investigate finished pass 1a2b3c4: verify it, then | lane.sh node --repo $D_REPO --lane fin --node investigate --status done --result pass --ref 1a2b3c4" "$out"
 check "a fail is a mismatch with the failed command" "DRIFT bad/investigate finished fail could not build" "$out"
 check "a fail records failed" "--lane bad --node investigate --status failed --result fail" "$out"
@@ -74,7 +74,7 @@ check "the reads are cached next to the lane files" "1a2b3c4" "$(jq -r '.agents[
 
 echo "== drift: status shows the cached results in the right section =="
 check "a question that names no reason: the orchestrator answers it" "working" "$(sect ask)"
-check "the agent's question is the lane's question" "investigate (claude-ask) asks: /tmp/ask-questions.md" "$(lj ask '.question')"
+check "the agent's question is the lane's question" "investigate (claude-ask) asks: NEED DECISION: keep or drop the old flag?" "$(lj ask '.question')"
 check "marked as read from the agent, not recorded" "true" "$(lj ask '.question_live')"
 check "a pass waits for the orchestrator, not the user" "working" "$(sect fin)"
 check "as finished, to check and record" "investigate finished: pass 1a2b3c4 (claude-fin); check and record" "$(lj fin '.attention | join(" ")')"
@@ -83,7 +83,7 @@ check "an idle agent without a result keeps its attention line" "claude-quiet st
 check "still working: working" "working" "$(sect busy)"
 txt="$(dg status --text --repo "$D_REPO")"
 check "status --text shows what needs the user" "! investigate finished: pass 1a2b3c4 (claude-fin); check and record" "$txt"
-check "status --text shows the agent's question" "? investigate (claude-ask) asks: /tmp/ask-questions.md" "$txt"
+check "status --text shows the agent's question" "? investigate (claude-ask) asks: NEED DECISION: keep or drop the old flag?" "$txt"
 check "the tab bar counts the dialog only" "🔴 1" "$(dg status --line --repo "$D_REPO")"
 
 echo "== drift: a cached result is dropped once the agent moves on =="

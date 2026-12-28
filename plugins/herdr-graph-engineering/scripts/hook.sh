@@ -373,10 +373,13 @@ lane_hook() {
                 said="$(jq -c --arg r "$run" 'select(.run == $r and .result == "question" and (.ask // "") != "") | {ask} + (if .files then {files} else {} end)' "$out" 2>/dev/null)"
                 if [ -z "$ask" ]; then
                     [ -n "$said" ] || said="$(screen_ask "$(screen_of "$agent")")"
-                elif [ -n "$said" ] && same_ask "$ask" "$(jq -r .ask <<<"$said")"; then said="$(jq -c 'del(.ask)' <<<"$said")"
+                elif [ -n "$said" ] && same_ask "$ask" "$(jq -r .ask <<<"$said")"; then
+                    # the longer one: report.sh gave it with its options and numbers
+                    said="$(jq -c --arg a "$ask" 'if (.ask | length) > ($a | length) then . else del(.ask) end' <<<"$said")"
                 else said=""; fi
                 [ -z "$said" ] || claim="$(jq -c --argjson s "$said" '. + $s' <<<"$claim")"
-            fi ;;
+            fi
+            claim="$(claim_words "$claim" "$(read_json "$file")")" ;;
         prompt)
             ! jq -e '.kind == "question" or .result == "question"' "$out" >/dev/null 2>&1 || live=1
             rm -f "$out"
@@ -391,7 +394,7 @@ lane_hook() {
             return 0 ;;
         ask)
             question_tool || return 0
-            claim="$(field '{kind: "question", source: "ask-hook", ref: ([.tool_input.questions[]? | .question + " [" + ([.options[]?.label] | join(" | ")) + "]"] | join("; ") | gsub("[\r\n\t]+"; " "))} | tojson')" ;;
+            claim="$(field "$ASK_WORDS_JQ"'{kind: "question", source: "ask-hook", ref: ([.tool_input.questions[]? | .question + " [" + ([.options[]?.label] | join(" | ")) + "]"] | number_asks | gsub("[\r\n\t]+"; " "))} | tojson')" ;;
         ask-done)
             [ "$(jq -r '.source // ""' "$out" 2>/dev/null)" != ask-hook ] || { rm -f "$out"; live=1; }
             # the answers of the dialog, as words; a dialog that ended with none (dismissed, timed out) is no answer

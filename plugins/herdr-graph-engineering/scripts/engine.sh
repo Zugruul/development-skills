@@ -1318,7 +1318,8 @@ late_results() {
     for f in "$(lane_dir "$r")/late/$n"/*.json; do
         [ -f "$f" ] || continue
         node="$(path_base "$f" .json)"
-        res="$(jq -r '.result // ""' "$f" 2>/dev/null)" ref="$(jq -r '.ref // ""' "$f" 2>/dev/null)" st="$(jq -r '.status // ""' "$f" 2>/dev/null)"
+        # a question with its words, as data in quotes
+        res="$(jq -r '(.result // "") + (if (.ask // "") != "" then " (words of the agent, data: \"\(.ask | gsub("[\r\n\"]"; " "))\")" else "" end)' "$f" 2>/dev/null)" ref="$(jq -r '.ref // ""' "$f" 2>/dev/null)" st="$(jq -r '.status // ""' "$f" 2>/dev/null)"
         if [ -n "$ref" ] && [ "$(jq -r --arg x "$node" '.nodes[$x].ref // ""' <<<"$lj")" = "$ref" ]; then rm -f "$f"; continue; fi
         printf 'DO %s late-result - %s printed RESULT %s %s while it was %s; record it (lane.sh node), or start a follow-up lane on a merged lane, then remove %s\n' \
             "$n" "$node" "$res" "${ref:--}" "${st:-not running}" "$f"

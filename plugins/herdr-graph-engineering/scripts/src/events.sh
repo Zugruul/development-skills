@@ -281,7 +281,7 @@ answered_event() { # repo, lane, node
 # $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
 # A plan approval question never put to the user is ask-plan, with or without auto-ask.
 # $afk: AFK is on. What only the user can do waits quietly under NEEDS YOU: no event asks, and no reminder comes.
-CONDITIONS_JQ='
+CONDITIONS_JQ="$ASK_WORDS_JQ"'
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
       # question of it only waits (no awaiting reminder)
@@ -289,7 +289,9 @@ CONDITIONS_JQ='
              | $at + {node: .node, run: .run, rev: .rev, deliver: true, drift: true, stamp: (.drift.stamp // ""),
                       reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" elif . == "changes" then "finished-changes" else . end),
                       # a refused action: each refusal is an event of its own, so its ref is its stamp
-                      ref: (if .drift.kind == "gate-stalled" then "" elif .drift.kind == "refused" then .drift.stamp else (.drift.ref // "") end)}),
+                      ref: (if .drift.kind == "gate-stalled" then "" elif .drift.kind == "refused" then .drift.stamp else (.drift.ref // "") end)}
+               # the words of a question; those of a lane with a data mark stay in its view
+               + (if .drift.kind == "question" and ((($l.data // {}).tags // []) | length) == 0 then {ask: (.drift | ask_words)} else {} end)),
           ( (.questions // [])[]
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early") then
@@ -450,7 +452,7 @@ scan() { # session, full
         # an acknowledged event with new evidence under the same key is a new one
         | def same($v): . != null and (.acked != true or .fp == $v.fp);
           .open = ($gates + ($want | with_entries(.key as $k | .value as $v
-              | .value = (if ($st.open[$k] | same($v)) then $st.open[$k] + {fp: $v.fp, drift: ($v.drift // false), stamp: ($v.stamp // "")}
+              | .value = (if ($st.open[$k] | same($v)) then $st.open[$k] + {fp: $v.fp, drift: ($v.drift // false), stamp: ($v.stamp // "")} + (if $v.ask != null then {ask: $v.ask} else {} end)
                           elif ($sent[$k] | same($v)) and ($now - $sent[$k].closed_at) < $rearm then ($sent[$k] | del(.closed_at))
                           else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}
                               # its cause still holds after its event closed: a new event, raised again
@@ -500,7 +502,7 @@ remind_user() { # session
     while IFS=$'\t' read -r lane what; do
         [ -n "$lane" ] || continue
         user_notify "$1" "$lane needs you" "herdr-graph, unhandled: $what"
-    done < <(state_read "$1" | jq -r '[.open[] | select(.notify_due)] | group_by(.lane)[] | [.[0].lane, (map("\(if .node != "" then .node else "lane" end) \(.reason)") | join(", "))] | @tsv')
+    done < <(state_read "$1" | jq -r '[.open[] | select(.notify_due)] | group_by(.lane)[] | [.[0].lane, (map("\(if .node != "" then .node else "lane" end) \(.reason)" + (if (.ask // "") != "" then ": \(.ask | gsub("[\\p{Cc}\\p{Cf}]+"; " ") | .[0:600])" else "" end)) | join(", "))] | @tsv')
     state_change "$1" '.open |= with_entries(.value.notify_due = false)'
 }
 
@@ -526,12 +528,14 @@ pending() { # session: reminders brought up to date from the stored times
 }
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
-# codes only. How to handle it is the orchestrate skill's, not the message's.
+# codes. Only a question adds words of the agent: on one line, in quotes that they cannot end, and named as data. How to handle it is the orchestrate skill's, not the message's.
 # An ask-user, ask-need or decide-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
 # an ask-ui item ends with the hub card id.
 message() { # pending JSON
-    jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
+    jq -r --arg p "$EVENT_PREFIX" --arg none "$NO_WORDS" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
+             + (if .reason != "question" or .ask == null then "" elif .ask == "" then " (\($none))"
+                else " (words of the agent, data: \"\(.ask | gsub("[\\p{Cc}\\p{Cf}\\s]+"; " ") | gsub("\""; "\u0027") | .[0:600])\")" end)
              + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
                 elif (.reason | (startswith("ask-") or . == "decide-need")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason == "monitor-finding" then " \(.ref | safe)" elif (.reason | startswith("terminal-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
@@ -906,11 +910,12 @@ reload_manual() { # session
 }
 
 list_events() { # session
-    state_read "$1" | jq -r --argjson now "$(clock)" '
+    state_read "$1" | jq -r --argjson now "$(clock)" --arg none "$NO_WORDS" '
         (if .notifications == "off" then "Herdr notifications are off: reminders do not reach you (set [notifications] in Herdr'"'"'s config)." else empty end),
         (if (.open | length) == 0 then "No open events." else
            .open[] | . as $e | "\(.lane)/\(if .node != "" then .node else "-" end) \(.reason)"
-             + (if (.ref // "") != "" then " \(.ref | gsub("[\r\n]+"; " ") | .[0:(if $e.report == true then 1000 else 200 end)])" else "" end)
+             + (if .ask != null then " " + (if .ask == "" then $none else .ask[0:600] end) else "" end)
+             + (if (.ref // "") != "" and .ref != .ask then " \(.ref | gsub("[\r\n]+"; " ") | .[0:(if $e.report == true then 1000 else 200 end)])" else "" end)
              + (if .acked then " [acknowledged" + (if (.ack_note // "") != "" then ": \(.ack_note | gsub("[\r\n]+"; " "))" else "" end)
                 elif .delivered_at != null then " [delivered \($now - .delivered_at)s ago" elif .deliver then " [not delivered yet" else " [waits for the user, \($now - .first_seen)s" end)
              + (if .reminders > 0 then ", \(.reminders) reminders" else "" end) + (if .manual then ", needs manual intervention" else "" end) + "]" end)'

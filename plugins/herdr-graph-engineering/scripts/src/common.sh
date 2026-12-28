@@ -886,6 +886,8 @@ TITLE_JQ='def short_title($title; $text):
 # its Herdr state seq: stable across reads, new for the agent'"'"'s next ask (the panel keys a live ask by it)
 def ask_gen($text; $run; $seq):
     "a" + ("\($text)\u001f\($run // "")\u001f\($seq // "")" | explode | reduce .[] as $c (5381; (. * 33 + $c) % 4294967296) | tostring);'
+# shellcheck source-path=SCRIPTDIR source=askwords.sh
+. "${BASH_SOURCE[0]%/*}/askwords.sh"
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in
         closed) echo closed ;; done) echo "done" ;; *) echo open ;;

@@ -18,6 +18,8 @@ Every brief carries the role's rule on deletions: guard every `rm` path, `rm -rf
 
 Every brief carries the role's rule on file references: a question that asks the user to judge a file names it, one `FILE: <label> | <absolute path>` line each (`file-refs.md`, the one wording and format). When the node makes files the user will choose between (images, mocks, drafts), say so in the Asks, with the label of each option.
 
+Every brief also carries the role's rule on the words of a question: the question stands in words, one `NEED <WHAT>:` line and one `--ask` of `report.sh` for each ask, and a document is only an extra ([orchestrator-needs](orchestrator-needs.md), "A question stands in words").
+
 Every brief also carries the role's rule on temporary files: scratch files, test output and captures go to a temporary folder (the system temporary directory or the agent's scratchpad), never into the worktree. An ignored leftover in the worktree is not build output, so the lane's close keeps the worktree.
 
 Every brief also carries the role's rule on trials: a trial of the graph panel, or of any program that can open a browser, runs with stub openers and without real links. A program outside Herdr that inherits the user's `PATH` opens real tabs. These two lines do it (`trial.sh`; a brief whose role body lacks the rule gets them, with `<scripts>` filled):

@@ -27,7 +27,7 @@ Put the items to the user **at once**, in your next turn, after the work that ne
 1. Read each item: `lane.sh show --lane L --json` (`.questions`), or `session.sh show --json` (`.needs`).
 2. Show the files first. For an item with `files`, run `bash "../../scripts/open-files.sh" show --repo <root> --lane L --id N` (a session need: `show --session S --id N`) before the dialog. Name each path it prints in the question text. On `OFFER`, name the paths and make "Open the files" an option; on that answer run it again with `--yes`, then ask. On `NOT OPENED`, say why in the question. Never ask the user to judge a file that was not shown. The format and the lines: `file-refs.md`.
 3. Open **one** AskUserQuestion dialog for the items that arrived together: up to 4 questions, one per item. More than 4: a second dialog after the first.
-4. Each question: a short question, TL;DR first, labelled with lane and node (or "session"). Give 2-4 options, the recommended one first, marked "(Recommended)". Give each option a preview: what happens when the user picks it.
+4. Each question: a short question in words, never only a link (`orchestrator-needs.md`, "A question stands in words"), TL;DR first, labelled with lane and node (or "session"). Give 2-4 options, the recommended one first, marked "(Recommended)". Give each option a preview: what happens when the user picks it.
 5. The options: the solutions you see, "It is done" (the user did it already), and "Dismiss" (it no longer matters).
 6. Record the answer at once (the table above). A dismissed need: `session.sh del`. A dismissed question: `lane.sh answer` with the text "dismissed".
 
