@@ -186,6 +186,50 @@ dst '{}'
 printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' >"$D_TMP/plugins.json"
 out="$(HERDR_STUB_ON_START="" HERDR_GRAPH_VERIFY_WAIT=1 de engine start --repo "$D_REPO" --lane g2 --node impl 2>&1)"
 check "plugin enabled: the verify check still decides" "no verify file" "$out"
+
+echo "-- the verify hook is passed inline (claude --settings): it runs with no plugin hook in the profile"
+# the started agent of this stub runs only the SessionStart hooks of its last --settings, as Claude Code
+# does without the plugin (of two --settings, the last one wins)
+cat >"$D_TMP/inline.sh" <<'STUB'
+s=""
+while [ $# -gt 0 ]; do [ "$1" != --settings ] || s="${2:-}"; shift; done
+printf '%s\n' "$s" >"$HERDR_STUB_DIR/settings.json"
+jq -r '.hooks.SessionStart[]?.hooks[]?.command' <<<"$s" | while IFS= read -r c; do bash -c "$c"; done
+STUB
+D_INLINE="bash '$D_TMP/inline.sh' \"\$@\""
+dset() { jq -r "$1" "$D_TMP/settings.json" 2>/dev/null; }
+istart() { HERDR_STUB_ON_START="$D_INLINE" HERDR_GRAPH_VERIFY_WAIT=2 de engine start --repo "$D_REPO" --lane "$1" --node impl 2>&1; }
+dlane i1
+dq mark --repo "$D_REPO" --lane i1 --tags pii >/dev/null
+dst '{}'
+out="$(istart i1)"
+check "inline hook: the agent verifies with no plugin hook" "STARTED i1 impl claude-i1-impl" "$out"
+check "inline hook: the entry says when" "T" "$(dl i1 '.owned[] | select(.kind == "agent") | .verified_at')"
+check_eq "inline hook: the lane settings stay" "false" "$(dset .idleCompaction)"
+check_eq "inline hook: the matcher and the limit of hooks.json" "startup|resume 60" "$(dset '.hooks.SessionStart[] | "\(.matcher) \(.hooks[0].timeout)"')"
+check_eq "plugin enabled: its own tool guard runs, so none is passed" "null" "$(dset .hooks.PreToolUse)"
+dlane i2
+dq mark --repo "$D_REPO" --lane i2 --tags pii >/dev/null
+dst "$(jq -cn --arg d "$D_HOME/.claude-other" '{shell_env: {CLAUDE_CONFIG_DIR: $d}}')"
+out="$(istart i2)"; rc=$?
+check_rc "inline hook: a wrong account still fails the start" 1 "$rc"
+check "inline hook: and says MISMATCH" "MISMATCH" "$out"
+# the plugin list cannot be read: the agent may run without the plugin, so the tool guard is passed too
+printf 'no json\n' >"$D_TMP/plugins.json"
+dst '{}'
+out="$(istart i2)"
+check "plugin list unreadable: the agent verifies and starts" "STARTED i2 impl claude-i2-impl" "$out"
+check "plugin list unreadable: the tool guard is passed inline" "data-rules.sh guard" "$(dset '.hooks.PreToolUse[].hooks[].command')"
+check_eq "plugin list unreadable: with the matcher of hooks.json" "$(jq -r '.hooks.PreToolUse[0].matcher' "$PLUGIN/hooks/hooks.json")" "$(dset '.hooks.PreToolUse[].matcher')"
+# a profile with inline settings of its own: they win over the lane's, so the hook joins them
+yq -i '.profiles.claude-enterprise.args = ["--settings", "{\"spinnerTipsEnabled\":false}"]' "$D_FILE"; d_confirm
+dlane i3
+dq mark --repo "$D_REPO" --lane i3 --tags pii >/dev/null
+dst '{}'
+out="$(istart i3)"
+check "settings of the profile: the agent verifies" "STARTED i3 impl claude-i3-impl" "$out"
+check_eq "settings of the profile: they stay" "false" "$(dset .spinnerTipsEnabled)"
+d_rules
 cp "$D_TMP/claude.verify" "$D_BIN/claude"
 
 echo "-- no allowed profile: NEEDS YOU, no agent"
