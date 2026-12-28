@@ -10,9 +10,9 @@
 #                                checks, no browser, no clipboard, no file. It prints the text screens and TRIAL OK.
 #                                --bad 3:1: the check of step 3 is not good one time and names step 1.
 #                                --screen: the interactive screen itself, in this terminal, as a trial
-#   setup.sh open --file DEFINITION [--session S] [--repo R --lane L]
+#   setup.sh open --file DEFINITION [--session S] [--repo R --lane L] [--click: the user pressed [start] on its item: it opens with AFK on too]
 #                                only from the pane of the orchestrator: OPENED ID (the pane has the focus), or
-#                                HELD ID (AFK is on: a digest line; no pane could open: an item under NEEDS YOU)
+#                                HELD ID (AFK is on, or no pane could open: an item under NEEDS YOU)
 #   setup.sh result --id ID [--json]        the state of each step and the sentences, never a value
 #   setup.sh list
 #   setup.sh close --id ID [--yes]          closes its pane; one that still runs only with --yes, on the user's word.
@@ -186,9 +186,8 @@ sweep() {
         ended lost || :
     done
 }
-need_off() { # the item under NEEDS YOU of a held one
-    [ -z "$(get need)" ] || bash "$HERE/session.sh" del --session "$(get session)" --list needs --id "$(get need)" </dev/null >/dev/null 2>&1
-}
+need_del() { [ -z "$2" ] || bash "$HERE/session.sh" del --session "$1" --list needs --id "$2" </dev/null >/dev/null 2>&1; } # SESSION ID
+need_off() { need_del "$(get session)" "$(get need)"; } # the item under NEEDS YOU of a held one
 
 SESSION=""
 owner() { # SESSION: the session whose orchestrator calls from its own pane; each other caller is refused
@@ -203,7 +202,7 @@ owner() { # SESSION: the session whose orchestrator calls from its own pane; eac
 # middle left only the number of the step
 unseen() { if [ -n "$2" ]; then printf '%s\n' "$2"; else jq -r '.run // empty | "\(.):lost:"' "$1/result.json" 2>/dev/null; fi; }
 cmd_open() { # file repo lane
-    local id title f other out root need="" k folder how=""
+    local id title f other out root need="" k folder how="" was="" was_s=""
     owner
     node_ready
     read_def "$1"
@@ -220,7 +219,7 @@ cmd_open() { # file repo lane
     ! other="$(bash "$HERE/terminal.sh" taken --session "$SESSION" </dev/null 2>/dev/null)" || die "NOT OPENED: the prepared terminal $other is open. One at a time: open this one after its end" 6
     folder="$(cd "$(dirname "$1")" && pwd)"
     E='{}'
-    [ ! -f "$D/$id/run.json" ] || { E="$(cat "$D/$id/run.json")"; need_off; tell close; how="$(get how)"; }
+    [ ! -f "$D/$id/run.json" ] || { E="$(cat "$D/$id/run.json")"; was="$(get need)" was_s="$(get session)"; tell close; how="$(get how)"; }
     record "$id" '{v: 1, id: $id, title: $t, session: $s, repo: $r, lane: $l, folder: $d, pane: "", terminal_id: "", tab_id: "", own_tab: "", how: "", pid: 0, ident: "", state: "opening", round: ((.round // 0) + 1), opened_at: ($now | todateiso8601), ended_at: "", need: ""}' \
         --arg id "$id" --arg t "$title" --arg s "$SESSION" --arg r "$2" --arg l "$3" --arg d "$folder" || die "could not record the set-up"
     # only for the same command
@@ -234,19 +233,24 @@ cmd_open() { # file repo lane
         step_args "$k" "$folder"
         out="$(cd "$folder" && bash "$HERE/terminal.sh" add --setup "$id" --step $((k + 1)) --repo "$2" --lane "$3" ${ARGS[@]+"${ARGS[@]}"} </dev/null 2>&1)" || {
             record "$id" '. + {state: "stopped", ended_at: ($now | todateiso8601)}'
+            need_del "$was_s" "$was"
             die "NOT OPENED: step $((k + 1)), command: $out" 6
         }
     done
-    if [ "$(afk_json "$SESSION" | jq -r .state)" = on ]; then SAY="AFK is on, so nothing opens"
+    # --click: the user pressed [start] on its item, so the user is here for it, with AFK on too
+    if [ "$click" -eq 0 ] && [ "$(afk_json "$SESSION" | jq -r .state)" = on ]; then SAY="AFK is on, so nothing opens"
     elif pane_open; then
+        need_del "$was_s" "$was"
         printf 'OPENED %s %s\n' "$id" "$SAY"
         printf 'Go on with other work, or end your turn. Never read that pane. Its end comes as an event: setup-done or setup-stopped %s.\n' "$id"
         return 0
     fi
     out="$(bash "$HERE/session.sh" add --session "$SESSION" --list needs --person access --title "Your turn: $title" --text "$(jq -r '.steps | length' <<<"$DEF") steps that only you can do. Say in the chat when you have time for it: then it opens below the chat." --repo "$2" --lane "$3" 2>&1)" && case "$out" in ADDED*) need="${out##* }" ;; esac
     case "$need" in *[!0-9]*) need="" ;; esac
+    # held again: the same item keeps its number
+    [ "$need" = "$was" ] && [ "$SESSION" = "$was_s" ] || need_del "$was_s" "$was"
     record "$id" '. + {state: "held", need: $n, pane: ""}' --arg n "$need"
-    printf 'HELD %s: %s. %s. When the user is there, run the same setup.sh open again\n' "$id" "$SAY" "$([ -n "$need" ] && echo "It waits under NEEDS YOU" || echo "It is a digest line")"
+    printf 'HELD %s: %s. %s. When the user is there, or presses [start] on it (then with --click), run the same setup.sh open again\n' "$id" "$SAY" "$([ -n "$need" ] && echo "It waits under NEEDS YOU" || echo "Its NEEDS YOU item could not be written: tell the user about it")"
 }
 
 # run_step N: the plain program of the command step N, in this pane (terminal.sh exec). HOW: how it ended, for the screen
@@ -341,11 +345,12 @@ cmd_plain() { # file
 }
 
 main() {
-    local cmd="${1:-}" file="" repo="" lane="" id="" width=100 height=30 bad="" yes=0 as_json=0 interactive=0 f
+    local cmd="${1:-}" file="" repo="" lane="" id="" width=100 height=30 bad="" yes=0 click=0 as_json=0 interactive=0 f
     case "$cmd" in check | trial | open | result | list | close | plain | run | open-url | sweep) shift ;; *) usage "$USAGE" ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
             --file) need_value "$1" $#; file="$2"; shift 2 ;;
+            --click) click=1; shift ;;
             --session) need_value "$1" $#; SESSION="$2"; shift 2 ;;
             --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
             --lane) need_value "$1" $#; lane="$2"; shift 2 ;;

@@ -11,7 +11,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | `orchestrate` | The one chat. It routes ideas into lanes and runs the graph of each lane. It checks evidence and retries within limits. It relays questions. It checks and records the draft pull request that the lane's implementer opens |
 | `display` | A read-only picture of every lane. The lists are `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`). Each lane shows its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout. It sets a cap only when you ask for one. Guidance only, no state |
-| `afk` | `on`, `off` or `status`. While AFK is on, nobody is here: no dialog opens, and what only you can do is one digest line. It shows the digest when you return. Only this command sets AFK |
+| `afk` | `on`, `off` or `status`. While AFK is on, nobody is here: no dialog opens, and what only you can do waits under NEEDS YOU. It shows the digest when you return. Only this command sets AFK |
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
 | `auto-done` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator disposes of the agent of a finished, ready lane without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
@@ -36,7 +36,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 Command: `/herdr-graph-engineering:afk on|off|status`.
 
-AFK on means: work on your own, nobody is here. AFK off means: a person is here for the few things that need one. The way of work is the same in both. The orchestrator decides each question, records the decision with its undo, and moves each lane to its end. It queues nothing for you.
+AFK on means: work on your own, nobody is here. AFK off means: a person is here for the few things that need one. The way of work is the same in both. The orchestrator decides each question, records the decision with its undo, and moves each lane to its end. It never queues a decision for you.
 
 Only five things need a person ([the one list](../references/needs-person.md)):
 
@@ -50,14 +50,16 @@ Only five things need a person ([the one list](../references/needs-person.md)):
 
 | | AFK off | AFK on |
 |---|---|---|
-| One of the five | One question, at once | The lane works around it, and one digest line names it |
+| One of the five | One item under NEEDS YOU, asked at once | The same item under NEEDS YOU. It waits, and nobody asks you. The other lanes go on |
 | Everything else | Decided and recorded | Decided and recorded |
 
 - AFK is off until that command turns it on. The orchestrator never asks to turn it on. `until=<UTC time>` ends it by itself.
 - After `on`, one line names the repositories where auto-merge is off. Their finished lanes stop at "ready to merge".
 - While AFK is on, no question dialog opens, also not "still away?". The one exception is a click in the graph panel: you are there for that item.
-- The AFK card of the panel shows the number of digest lines that need you, for example `AFK ON · 3`.
-- When you are back, the digest shows two parts: "Decided", with the undo of each one, and "Needs you".
+- You can answer an item in the panel at any time, also while AFK is on. One exception: a request for protected data is allowed or denied only while AFK is off.
+- After `off`, each item that is still open is asked once.
+- The AFK card of the panel shows the number of notes for you in the digest, for example `AFK ON · 3`. A note is a folder that stays, or a split that a report suggests.
+- When you are back, the digest shows two parts: "Decided", with the undo of each one, and "Needs you", with these notes. A line of an older version stays there until you have seen it.
 - A decision that is hard to undo gets a second agent first. When that agent disagrees, the orchestrator takes the safer option.
 - `session.sh add --list standing --text "<your words>" --limit <class>` reserves a kind of decision for you. `plan-approval` reserves the approval of plans.
 - A merge follows [auto-merge](#auto-merge). Your own words to merge a lane count with AFK on too.

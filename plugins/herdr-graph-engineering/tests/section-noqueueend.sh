@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # section-noqueueend.sh -- sourced by run-tests.sh; do not run standalone.
 # The end test: one session with AFK on and one lane for each class. After the ticks, and with each DO ... decide
-# line done as it says, the session has no item, no lane has an open question or shows under NEEDS YOU, and the
-# digest names each decision and each reason.
+# line done as it says, NEEDS YOU has only what a person must do, each one with its reason and once, and the digest
+# names each decision.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 # shellcheck source=plugins/herdr-graph-engineering/tests/_noqueue.sh
@@ -34,37 +34,35 @@ echo "== noqueue end: each line is a decision, none asks the user =="
 check "the choice" "DO choice decide look" "$out"
 check "the failure" "DO failure decide tests" "$out"
 check "the plan that nobody reserved" "DO plan-free decide approve" "$out"
-check "the post on another person's pull request is not made" "DO other-pr decide approve: do not post" "$out"
+check "the post on another person's pull request waits for the user" "DO other-pr around approve" "$out"
 check_absent "no line asks" " ask " "$(grep '^DO ' <<<"$out")"
 
 # the orchestrator does what the lines say
 nxdec choice human-node "the short list" --node look >/dev/null; nenode choice look --status "done" --result pass
 nxdec failure retry "a fresh agent" --node tests >/dev/null; HERDR_GRAPH_IN_TICK=1 nenode failure impl --status running
 nxdec plan-free plan-approval "the plan r1" --node approve >/dev/null; nenode plan-free approve --status "done" --result pass
-check "do not post is a decision" "DECIDED" "$(nxdec other-pr no-post "do not post the review" --node approve)"
-nenode other-pr approve --status "done" --result fail
 # what an agent asks: a value that only a person has, a delete, a secret
 for p in access:"log in to the shop" final:"delete the old bucket" secret:"send the key to the shop"; do
-    check "an ask of an agent with a reason (${p%%:*}) is one digest line" "DIGEST" "$(ne lane ask --repo "$NE_REPO" --lane agent-ask --node first --person "${p%%:*}" --text "${p#*:}")"
+    check "an ask of an agent with a reason (${p%%:*}) is one item" "QUESTION" "$(ne lane ask --repo "$NE_REPO" --lane agent-ask --node first --person "${p%%:*}" --text "${p#*:}")"
 done
 netick >/dev/null; netick >/dev/null
 
-echo "== noqueue end: nothing waits for the user =="
-check_eq "the session has no item" 0 "$(ne session show --json | jq '(.needs // []) | length')"
-check_eq "no lane has an open question" 0 "$(for f in "$NX_D"/*.yaml "$NX_D"/closed/*.yaml; do [ -f "$f" ] && yq -r '[(.questions // [])[] | select(.answer == null)] | length' "$f"; done | awk '{ n += $1 } END { print n + 0 }')"
+echo "== noqueue end: only what a person must do waits for the user =="
+check_eq "the session has one item, the licence" "money" "$(ne session show --json | jq -r '[.needs[].person] | join(" ")')"
+check_eq "the open questions are the ones with a reason, each one once" "agent-ask:access agent-ask:final agent-ask:secret other-pr:final plan-kept:limit" \
+    "$(for f in "$NX_D"/*.yaml; do yq -o=json '.' "$f" | jq -r '.lane as $l | (.questions // [])[] | select(.answer == null) | $l + ":" + .person'; done | sort | paste -sd ' ' -)"
 v="$(ne status --json --repo "$NE_REPO" --no-gh)"
-check_eq "no lane shows under NEEDS YOU" "" "$(jq -r '[.[] | select(.section == "needs") | .lane] | join(" ")' <<<"$v")"
+check_eq "only their lanes show under NEEDS YOU" "agent-ask other-pr plan-kept" "$(jq -r '[.[] | select(.section == "needs") | .lane] | sort | join(" ")' <<<"$v")"
 check "the choice lane goes on" "READY last" "$(ne ready --repo "$NE_REPO" --lane choice)"
 check "the plan lane builds" "READY impl" "$(ne ready --repo "$NE_REPO" --lane plan-free)"
-check "the review lane is at its end" "done" "$(jq -r '.[] | select(.lane == "other-pr") | .state // .section' <<<"$v")"
 check "the action item is a lane" "investigate" "$(yq -r .pattern "$NX_D/report-work.yaml")"
 
 echo "== noqueue end: the digest names each one =="
 dg="$(ne decide digest)"
-for w in "the short list" "a fresh agent" "the plan r1" "do not post the review" "log in to the shop" "delete the old bucket" "send the key to the shop" "Buy the licence" "plan-kept"; do
+for w in "the short list" "a fresh agent" "the plan r1"; do
     check "it names: $w" "$w" "$dg"
 done
-check_eq "each reason is there" "access final limit money secret" "$(ne decide list --json | jq -r '[.[].person // empty | select(. != "")] | unique | join(" ")')"
+check_eq "and no second copy of an item" "" "$(ne decide list --json | jq -r '[.[].person // empty | select(. != "")] | join(" ")')"
 
 unset -f nxdec
 ne_end

@@ -109,13 +109,16 @@ for afk in off on; do
     check "AFK $afk: with the user's words a split is recorded" "DECIDED" "$(ndec --class split --what "three lanes: parser, colour, docs" --reversible yes --source "the user: yes, make three lanes")"
 done
 
-echo "== noqueue: the digest line =="
+echo "== noqueue: the digest line of the engine =="
 n decide seen >/dev/null
-out="$(ndec --class needs-person --person nice)"; rc=$?
+out="$(ndec --by engine --class needs-person --person nice)"; rc=$?
 check_rc "a digest line needs a reason of the list" 6 "$rc"
-out="$(n decide add --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
+out="$(n decide add --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"; rc=$?
+check_rc "only the engine writes one: what the user must do is an item" 6 "$rc"
+check "it names the commands" "lane.sh ask --lane L --person access" "$out"
+out="$(n decide add --by engine --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
 check "a digest line" "DIGEST" "$out"
-check "the same line again is not a second one" "$out" "$(n decide add --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
+check "the same line again is not a second one" "$out" "$(n decide add --by engine --repo "$N_REPO" --lane work --class needs-person --person access --what "Sign in to the shop" --why "the login is yours")"
 ndec --class choice --reversible yes --what "used the blue one" >/dev/null
 ndec --class choice --reversible no --what "moved the table" --second-opinion "$N_TMP/opinion.md" --opinion agrees >/dev/null
 out="$(n decide digest)"

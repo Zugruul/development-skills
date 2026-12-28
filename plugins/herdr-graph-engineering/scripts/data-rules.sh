@@ -2792,7 +2792,7 @@ Allow once starts a fetch agent on that profile in its own tab; the lane gets on
     dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg q "$q" '{id: $id, question: ($q | tonumber? // null)}')" "data request $id is question $q"
     [ -z "$act" ] || dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --argjson a "$act" '{id: $id, action: $a}')" "data request $id is a write upstream: $(jq -r .kind <<<"$act")"
     dr_req_audit "$repo" "$lane" "$node" "data request $id: $src ($tw) asked; question $q"
-    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$([ -n "$q" ] && echo "NEEDS YOU question $q" || echo "a digest line; the lane works without the data")"
+    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "NEEDS YOU question $q"
 }
 
 # protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]: the orchestrator's own

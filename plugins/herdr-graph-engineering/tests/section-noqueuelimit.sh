@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-noqueuelimit.sh -- sourced by run-tests.sh; do not run standalone.
-# A node held by one of the 5 reasons is never decided: with AFK off one question with its reason, with AFK on
-# one digest line, and the lane works around it. Asked when the user is back.
+# A node held by one of the 5 reasons is never decided: with AFK on and off it is one question with its reason. With AFK
+# on no line asks the user: the orchestrator works around it.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 # shellcheck source=plugins/herdr-graph-engineering/tests/_noqueue.sh
@@ -18,17 +18,13 @@ for afk in off on; do
     netick >"$NE_TMP/out"; netick >/dev/null
     for l in own:limit po:final ma:secret; do
         check_absent "AFK $afk: ${l%%:*} is never decided by the engine's line" "decide it" "$(grep "decide look\|decide approve" "$NE_TMP/out" | grep "${l%%:*}-" | grep -v 'do not post')"
-        if [ "$afk" = off ]; then
-            check "AFK off: one question, ${l#*:}" "1 ${l#*:}" "$(nel "${l%%:*}-off" '([.questions[] | select(.answer == null)] | length | tostring) + " " + .questions[0].person')"
-        else
-            check_eq "AFK on: one digest line, ${l#*:}" "${l#*:}" "$(nedig "${l%%:*}-on")"
-            check "AFK on: no question, ${l#*:}" "0" "$(neopen "${l%%:*}-on")"
-        fi
+        check "AFK $afk: one question, ${l#*:}" "1 ${l#*:}" "$(nel "${l%%:*}-$afk" '([.questions[] | select(.answer == null)] | length | tostring) + " " + .questions[0].person')"
+        check_eq "AFK $afk: no digest line, ${l#*:}" "" "$(nedig "${l%%:*}-$afk")"
+        n="$(nel "${l%%:*}-$afk" '.questions[0].node')"
+        check "AFK $afk: the line of the engine, ${l#*:}" "DO ${l%%:*}-$afk $([ "$afk" = on ] && echo around || echo ask) $n: " "$(cat "$NE_TMP/out")"
     done
-    [ "$afk" = off ] || check "AFK on: the lane goes on: do not post" "DO po-on decide approve: do not post" "$(cat "$NE_TMP/out")"
-    [ "$afk" = off ] || check "AFK on: the lane works around the limit" "DO own-on around look: " "$(cat "$NE_TMP/out")"
 done
 ne session afk off >/dev/null
-netick own-on >/dev/null
-check "back: what still waits is asked now" "1" "$(neopen own-on)"
+check "back: the same question is asked now" "DO own-on ask look: " "$(netick own-on)"
+check_eq "back: it is still one question" 1 "$(neopen own-on)"
 ne_end

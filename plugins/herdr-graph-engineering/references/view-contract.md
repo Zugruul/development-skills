@@ -87,7 +87,7 @@ Rules of a lane entry:
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10. Both leave out the repeated advice notes of an older release (`src/state.sh`, `repeats_advice`).
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
-- `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off. `digest` is the number of its unseen digest lines that need the user (`decide.sh`, class `needs-person`); the card shows it.
+- `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off. `digest` is the number of its unseen digest lines for the user (`decide.sh`, class `needs-person`: a kept folder, a suggested split, a line of an older release); the card shows it. What the user must do is a NEEDS YOU item, with AFK on and off, and is not in this number.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - `nodes[].starting_at` is the time since when the start of the node's agent runs, as a job of the engine (`engine.sh start-job`). It is `null` when no start runs, also when a stopped start still has to go on. `progress` then says `its start runs; waits for its brief`, without a time; a front end makes the time from `starting_at`. An older view has no `starting_at`.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
@@ -172,7 +172,7 @@ A front end calls `terminal.sh show`, `restage` or `close` with `--id N --panel`
 
 The rules of what a front end shows:
 
-- **Where it shows.** A terminal has a NEEDS YOU item as long as it waits or its pane is open: the entry of the session list with the same number in its field `terminal`. Its title says the state. A `waiting` one shows only there. With AFK on, one that waits with no pane has a digest line in place of the item, and shows under TERMINALS until AFK goes off. Each other state shows under TERMINALS too.
+- **Where it shows.** A terminal has a NEEDS YOU item as long as it waits or its pane is open: the entry of the session list with the same number in its field `terminal`. Its title says the state. A `waiting` one shows only there. The same with AFK on. Each other state shows under TERMINALS too.
 - **The removal of the item** (`session.sh del`) closes the terminal and its pane when the program ended. While it runs or waits there for the user, exit code 6 is a refusal with its reason, and the item stays.
 - **The NEEDS YOU item** has no `[start]`. Its `[focus]` is `terminal.sh show`. `OPENED <pane>`: the pane opened below the chat and has the focus. `FOCUS <pane>`: it is open already, and the front end moves the focus there. The item is not sent to an orchestrator, also not with "address all". It is never held back by a working lane.
 - **Close**: a `running` one needs a confirmation of the user, then `--yes`. The script refuses a close without `--yes` when the command started after the screen was drawn.

@@ -188,10 +188,16 @@ before="$(grep -c 'pane split' "$G_TMP/calls.log")"
 out="$(gx setup open --file "$G_DEF")"
 check "AFK: held" "HELD example-chat: AFK is on" "$out"
 check_eq "AFK: no pane" "$before" "$(grep -c 'pane split' "$G_TMP/calls.log")"
-check "AFK: a digest line, no item" "Your turn: Example Chat set-up 0" "$(gx decide list --session graph --json | jq -r "[.[] | select(.class == \"needs-person\")][-1].what") $(gx session show --session graph --json | jq ".needs // [] | length")"
-gx session afk off >/dev/null
+check "AFK: it says where it waits" "It waits under NEEDS YOU" "$out"
+gnum() { gx session show --session graph --json | jq -r ".needs[0].id"; }
+num="$(gnum)"
 gx setup open --file "$G_DEF" >/dev/null
+check_eq "AFK: opened again, the item keeps its number" "$num" "$(gnum)"
+unset -f gnum
+check_eq "AFK: one item, no digest line" "Your turn: Example Chat set-up 0" "$(gx session show --session graph --json | jq -r '[.needs[].title] | join(" | ")') $(gx decide list --session graph --json | jq '[.[] | select(.class == "needs-person")] | length')"
+check "AFK: the user pressed [start]: it opens" "OPENED example-chat" "$(gx setup open --file "$G_DEF" --click)"
 check_eq "AFK: the item goes when it opens" 0 "$(gx session show --session graph --json | jq '.needs // [] | length')"
+gx session afk off >/dev/null
 gx setup close --id example-chat --yes >/dev/null
 
 echo "== guided set-up: no Node, or an old one =="

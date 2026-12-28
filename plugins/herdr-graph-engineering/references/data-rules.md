@@ -335,7 +335,7 @@ The request id is `<lane>-dr<n>`. The lane file records each request in `.data_r
 The NEEDS YOU item is a question of kind `data-request`, with the request id as its source. It names the lane, the node, the source and its tags, what, why, the profile that would fetch (or `none`: then an allow ends with `NO PROFILE`) and the anonymizer rules (the source's allow-list, the placeholders, the refusal check). Its options are `Allow once (Recommended)` and `Deny`. The lane shows `waits for data <id>`.
 
 - Only the user decides it. The orchestrator puts it to the user (auto-ask puts it in a dialog when AFK is off) and records the user's own words: `data-rules.sh allow --lane L --id ID --words "<their words>"`, or `data-rules.sh deny ...`.
-- It is never decided by the orchestrator (reason `secret`): `allow` and `deny` refuse while AFK is on, the request is then one digest line and the lane works without the data, and `lane.sh answer --by afk|orchestrator` refuses the question. A plain `lane.sh answer` of it is refused too: it would start nothing.
+- It is never decided by the orchestrator (reason `secret`): `allow` and `deny` refuse while AFK is on, the request then waits under NEEDS YOU, and `lane.sh answer --by afk|orchestrator` refuses the question. A plain `lane.sh answer` of it is refused too: it would start nothing.
 - The panel's `[x]` on it withdraws the request (state `withdrawn`): nothing is fetched.
 - **A standing rule.** Only the user's own command makes one, for one lane and one source: `data-rules.sh allow-fetch --lane L --source S --words "<their words>"`. It is saved in the rule file (`fetch_allow`), under the content hash, never under AFK. Nothing else makes one. Then each request of that lane for that source is allowed with no question.
 
@@ -712,7 +712,7 @@ These rules keep a marked lane's text out of the places that are not protected.
 | Where | Rule |
 | --- | --- |
 | Questions | `lane.sh ask --kind agent|human|failed` on a marked lane writes the text to `protected/questions/<lane>-<id>.md` (folder 700, file 600). The lane file, the view, NEEDS YOU and the orchestrator get only `<node> asks a question (protected: <tags>). Open pane <id> to read and answer it ...`, with `protected: true` and the file as its `ref`. |
-| Decisions | A marked lane's question never gets an answer of the orchestrator (`lane.sh answer --by afk|orchestrator`, exit 6), and `decide.sh add` refuses `answer`, `choice`, `human-node`, `no-post` and `startup-answer` on it (exit 6, `PROTECTED LANE`). It is an item for the user (`secret`); a digest line with AFK on. |
+| Decisions | A marked lane's question never gets an answer of the orchestrator (`lane.sh answer --by afk|orchestrator`, exit 6), and `decide.sh add` refuses `answer`, `choice`, `human-node`, `no-post` and `startup-answer` on it (exit 6, `PROTECTED LANE`). It is an item for the user (`secret`), with AFK on and off. |
 | RESULT refs and notes | `lane.sh node --ref` and `--note` of a marked lane go through the placeholders (`scrub`). |
 | Review summary | `review-table.sh` on a marked lane shows each finding as `protected finding (<tags>)` with its severity, and the whole block through the placeholders. |
 | Action items | The engine puts each action item and split part of a marked lane through the placeholders before NEEDS YOU and the brief of the follow-up lane. Its open findings at the review round limit are one item for the user (`secret`): they get no lane. |

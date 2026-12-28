@@ -50,10 +50,10 @@ ex session afk on --session graph >/dev/null
 out="$(eadd "Trust the certificate" "sudo true")"
 check "add says that it waits" "HELD 3" "$out"
 check_eq "no pane, no tab, no focus, no notification" "" "$(ecalls | grep -E '^(pane|tab|agent focus|workspace|notification)')"
-check "it says that it is a digest line" "It is a digest line" "$out"
-check_eq "no item while nobody is here" '[]' "$(eneeds | jq -c 'map(.terminal)')"
+check "it says where it waits" "It waits under NEEDS YOU" "$out"
+check_eq "its item is there while AFK is on" '[3]' "$(eneeds | jq -c 'map(.terminal)')"
 ex session afk off --session graph >/dev/null
-check_eq "AFK off: its item comes back" '[3]' "$(eneeds | jq -c 'map(.terminal)')"
+check_eq "AFK off: it is still one item" '[3]' "$(eneeds | jq -c 'map(.terminal)')"
 ex session afk on --session graph >/dev/null
 ex terminal check >/dev/null
 check_eq "a check opens nothing" waiting/ "$(ef '.terminals[0] | "\(.state)/\(.pane)"')"

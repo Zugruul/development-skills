@@ -142,7 +142,7 @@ The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether 
    - `dismiss`: the note, which the monitor reads.
 3. The orchestrator tells the monitor what it did, `monitor.sh finding ack --monitor M --id F3 --did "..."`, or tells it anything, `monitor.sh tell --monitor M --text "..." [--now]`. The monitor reads both at its next check (`monitor.sh inbox`), or at once with `--now` (report-now).
 4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
-5. With AFK on the routing is the same; `--to user` then writes one digest line.
+5. With AFK on the routing is the same; `--to user` is a question that waits under NEEDS YOU.
 
 Which route, when:
 

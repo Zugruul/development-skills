@@ -174,7 +174,7 @@ mf_raise F4 safe >/dev/null
 check "under AFK it is recorded with decide.sh" "ROUTED F4 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --class retry --note "retry impl" 2>&1)"
 check "the decision names the finding" "finding F4: retry impl" "$(ms decide list 2>&1)"
 check_rc "to the user with no reason: refused" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" >/dev/null 2>&1; echo $?)"
-check "with a reason, under AFK: one digest line" "ROUTED F2 to user: a digest line" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --person access --note "needs your login" 2>&1)"
+check "with a reason, under AFK too: a question that waits" "ROUTED F2 to user: question " "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --person access --note "needs your login" 2>&1)"
 ms session afk off >/dev/null 2>&1
 
 echo "== monitor: ack and tell from the orchestrator; the monitor clears or raises again =="

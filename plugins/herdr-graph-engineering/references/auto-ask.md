@@ -4,7 +4,7 @@
 
 The item of a prepared terminal is never such an event: open no dialog for it ([prepared-terminals](prepared-terminals.md)).
 
-`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It puts an item to the user at once, with AFK off. Only an item with a reason of [needs-person.md](needs-person.md) exists, so only these are asked. With AFK on there is no item and no dialog; a click in the graph panel is the one exception (the `settings` skill, `afk`, "When the user is back"). With auto-ask off, a question waits under NEEDS YOU.
+`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It puts an item to the user at once, with AFK off. Only an item with a reason of [needs-person.md](needs-person.md) exists, so only these are asked. With AFK on an item waits under NEEDS YOU: no event asks, and you open no dialog. A click in the graph panel is the one exception (the `settings` skill, `afk`, "When the user is back"). When AFK goes off, each item that is still open is an event, once. With auto-ask off, a question waits under NEEDS YOU.
 
 ## The events
 
@@ -13,7 +13,7 @@ While auto-ask acts, the watcher sends one event for each new NEEDS YOU item. Th
 | Event item | The item | Record it with |
 | --- | --- | --- |
 | `<lane>/<node> ask-user #N` | question N of the lane, which only the user can settle, never put to them | `lane.sh asked --lane L --id N` before the dialog, `lane.sh answer --lane L --id N --text "<answer>"` after it |
-| `<lane>/<node> ask-plan #N` | question N, a plan that waits for the user (`lane.sh plan`), with or without auto-ask: its options are approve, decline, steer and fix (`running.md`, "A plan that waits for the user") | `lane.sh asked --lane L --id N` before the dialog; the answer as `running.md` says |
+| `<lane>/<node> ask-plan #N` | question N, a plan that waits for the user (`lane.sh plan`), with or without auto-ask, never while AFK is on: its options are approve, decline, steer and fix (`running.md`, "A plan that waits for the user") | `lane.sh asked --lane L --id N` before the dialog; the answer as `running.md` says |
 | `<lane>/- ask-need #N` or `session/- ask-need #N` | need N of the session list | `session.sh del --list needs --id N` once the user answered or dismissed it |
 
 An agent with an open permission prompt (event `blocked`) gets no dialog: only the user acts, in that pane. Tell the user in one short message (`running.md`, "A permission prompt is only the user's").

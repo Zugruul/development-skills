@@ -24,7 +24,7 @@
 #                                         counts that skip as passed; scopes as automerge
 #   session.sh setting NAME on|off|status|clear   the feedback loop for this session (off by default)
 #   session.sh afk on [--until ISO-TIME]   nobody is here (references/needs-person.md): the way of work stays the same, and
-#                                         what needs a person is one digest line. --tiers, --lanes, --no-queued and
+#                                         what needs a person is an item that waits under NEEDS YOU. --tiers, --lanes, --no-queued and
 #                                         --cleanup of an older call are taken with a note and do nothing
 #   session.sh afk off | status           AFK (off by default; only the afk skill sets it)
 #   session.sh automerge on|off|status [--repo DIR [--lane L]]
@@ -140,8 +140,10 @@
 #   session.sh add --list needs --person access|money|secret|final|limit --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
 #                                         [--lane L --repo R] [--pane P] [--terminal N]
 #                                         what only the user can do, with its reason (references/needs-person.md; none:
-#                                         DECIDE IT, exit 6). Under AFK: one digest line, DIGEST <id>, no item.
-#                                         With AFK off the graph panel shows
+#                                         DECIDE IT, exit 6). The same with AFK on and off: under AFK it waits, and no
+#                                         event asks the user. The same need again prints its number and adds nothing.
+#                                         An item with --lane goes when that lane closes, and holds an automatic close;
+#                                         --stays: what the lane leaves for the user stays after it. The graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
 #                                         words of the text) with [x], which removes it (del), then the
 #                                         text and one line per prompt (notify.sh prompt).
@@ -204,7 +206,7 @@ epoch_guard
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 afkold="" until="" group=0 fresh=0 limit="" person=""
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" terminal="" as_json=0 afkold="" until="" group=0 fresh=0 limit="" person="" stays=0 added=""
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -226,6 +228,7 @@ while [ $# -gt 0 ]; do
             prompts+=("$2"); shift 2 ;;
         --file) need_value "$1" $#; nfiles+=("$2"); shift 2 ;;
         --group) group=1; shift ;;
+        --stays) stays=1; shift ;;
         --fresh) fresh=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -323,6 +326,8 @@ update() { # jq program, extra jq args...
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: [], ideas: []} + .
          | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
+    # add says in .added_id which item it wrote or found; the file never holds it
+    case "$out" in *'"added_id":'*) added="$(jq -r '.added_id' <<<"$out")"; out="$(jq -c 'del(.added_id)' <<<"$out")" ;; esac
     write_session "$file" "$out"
     unlock
 }
@@ -361,16 +366,14 @@ add)
     done
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
-    # an item for the user needs a reason of the list; under AFK it is one digest line (src/person.sh). Not the item of a
-    # prepared terminal whose pane is open, or that is there already: the item and its pane live and end together
+    # an item for the user needs a reason of the list, with AFK on and off (src/person.sh)
     [ "$list" = needs ] || [ -z "$person" ] || die "--person is only for --list needs" 2
-    if [ "$list" != needs ]; then :
-    elif [ -n "$terminal" ] && person_ok "$person" && { [ "${HERDR_GRAPH_TERMINAL_OPEN:-}" = 1 ] ||
-        session_json "$session" | jq -e --arg t "$terminal" 'any((.needs // [])[]; (.terminal // "" | tostring) == $t)' >/dev/null 2>&1; }; then :
-    else person_gate "$person" "$session" "$lane" "$repo" "$(if [ "$group" -eq 1 ] || [ -z "$title" ]; then printf '%s' "${text%%$'\n'*}"; else printf '%s' "$title"; fi)" "$text"; fi
-    # the item of a prepared terminal keeps its number and its place when its text changes
-    update '([.[$l][] | select($tm != "" and (.terminal | tostring) == $tm)][0]) as $o | ($o.id // .next_id) as $id | (if $o then . else .next_id += 1 end)
-            | ({id: $id, text: $t, at: $now}
+    [ "$list" = needs ] || [ "$stays" -eq 0 ] || die "--stays is only for --list needs" 2
+    [ "$list" != needs ] || person_gate "$person"
+    # a need names its repository by the root, as each lane does: also from a subfolder or a linked worktree
+    [ "$list" != needs ] || [ -z "$repo" ] || ! entry="$(repo_entry "$repo")" || repo="${entry#*$'\t'}"
+    # the item of a prepared terminal keeps its number and its place when its text changes; the same need twice is one item
+    update '({text: $t}
                         + (if $lane != "" then {lane: $lane} else {} end)
                         + (if $repo != "" then {repo: $repo} else {} end)
                         + (if $ref != "" then {ref: $ref} else {} end)
@@ -381,11 +384,17 @@ add)
                         + (if $pn != "" then {pane: $pn} else {} end)
                         + (if $per != "" then {person: $per} else {} end)
                         + (if $lim != "" then {limit: ($lim | split(",") | map(select(. != "")))} else {} end)
+                        + (if $sy == 1 then {stays: true} else {} end)
                         + (if $tm != "" then {terminal: ($tm | tonumber)} else {} end)) as $new
-            | if $o then .[$l] |= map(if .id == $id then $new else . end) else .[$l] += [$new] end' \
-        --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
+            | ([.[$l][] | select(if $tm != "" then (.terminal | tostring) == $tm else $l == "needs" and del(.id, .at) == $new end)][0]) as $o
+            | if $o != null and $tm == "" then .added_id = $o.id
+              elif $o != null then .added_id = $o.id | .[$l] |= map(if .id == $o.id then {id: $o.id, at: $now} + $new else . end)
+              else .added_id = .next_id | .[$l] += [{id: .next_id, at: $now} + $new] | .next_id += 1 end' \
+        --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" --argjson sy "$stays" \
         --arg per "$person" --arg lim "$limit" --arg ti "$title" --arg pn "$pane" --arg tm "$terminal" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
-    printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
+    # the digest line that an older release wrote in place of this need
+    [ "$list" != needs ] || person_line_over "$person" "$session" "$lane" "$repo" "$(if [ "$group" -eq 1 ] || [ -z "$title" ]; then printf '%s' "${text%%$'\n'*}"; else printf '%s' "$title"; fi)"
+    printf 'ADDED %s %s\n' "$list" "$added" ;;
 del)
     need_list
     [ -n "$id" ] || [ -n "$lane" ] || [ -n "$terminal" ] || usage "session.sh del --list LIST (--id N | --lane L | --terminal N)"
@@ -475,13 +484,17 @@ migrate-queued)
 rename-lane)
     [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$to" ] || usage "session.sh rename-lane --repo R --lane OLD --to NEW"
     entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
-    repo="${entry#*$'\t'}"
+    repo="${entry#*$'\t'}" own="$session"
     for file in "$dir"/*.yaml; do
         [ -f "$file" ] || continue
         session="$(basename "$file" .yaml)"
-        read_json "$file" 2>/dev/null | jq -e --arg o "$repo|$lane" '[.[]? | objects | (.lanes // {}) | objects | has($o)] | any' >/dev/null 2>&1 || continue
-        update 'map_values(if type == "object" and ((.lanes // null) | type) == "object" then .lanes |= with_entries(if .key == $o then .key = $n else . end) else . end)' \
-            --arg o "$repo|$lane" --arg n "$repo|$to"
+        # a need that names no repository is of the lane only in the lane's own session (--session)
+        bare=0; [ "$session" != "$own" ] || bare=1
+        read_json "$file" 2>/dev/null | jq -e --argjson b "$bare" --arg o "$repo|$lane" --arg r "$repo" --arg l "$lane" '([.[]? | objects | (.lanes // {}) | objects | has($o)] | any) or any((.needs // [])[]; .lane == $l and (.repo == $r or ($b == 1 and (.repo // "") == "")))' >/dev/null 2>&1 || continue
+        # its settings, and its open needs
+        update 'map_values(if type == "object" and ((.lanes // null) | type) == "object" then .lanes |= with_entries(if .key == $o then .key = $n else . end) else . end)
+            | .needs |= map(if .lane == $l and (.repo == $r or ($b == 1 and (.repo // "") == "")) then .lane = $t else . end)' \
+            --arg o "$repo|$lane" --arg n "$repo|$to" --argjson b "$bare" --arg r "$repo" --arg l "$lane" --arg t "$to"
         printf 'RENAMED %s %s in session %s\n' "$lane" "$to" "$session"
     done ;;
 path) printf '%s\n' "$file" ;;
@@ -498,9 +511,9 @@ afk)
         off)
             update '.afk = {state: "off", ended: $now}'
             echo "AFK off"
-            # a prepared terminal that waits: its item comes back with the user
+            # a prepared terminal of an older release that waits with no item gets it now
             [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" back --session "$session" >/dev/null 2>&1 || true
-            echo "Show the digest (decide.sh digest), then run decide.sh seen. What only you can do is in it, under Needs you." ;;
+            echo "Show the digest (decide.sh digest), then run decide.sh seen. What only you can do waits under NEEDS YOU: ask each open item once (session.sh show, engine.sh status; with auto-ask on, an event names each one)." ;;
         status) afk_line "$session" ;;
         *) usage "session.sh afk on|off|status" ;;
     esac ;;

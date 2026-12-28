@@ -576,7 +576,7 @@ switch_running() {
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" cfrom="" cident="" old_id="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 typewords="" person="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
-pwithdraw=0 planwait=0 live_ask=0
+pwithdraw=0 qheld=false qopened=false planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" verified=0
@@ -668,6 +668,8 @@ while [ $# -gt 0 ]; do
         --file) need_value "$1" $#; gfile="$2"; qfiles+=("$2"); shift 2 ;;
         --undo) undo=1; shift ;;
         --withdraw) pwithdraw=1; shift ;;
+        --held) qheld=true; shift ;;
+        --opened) qopened=true; shift ;;
         --live) live_ask=1; shift ;;
         --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
@@ -1808,9 +1810,19 @@ ask)
         fi
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
     fi
+    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
+    # after the user answered in its tab (engine.sh tab_answers)
+    aseq=""
+    case "$kind" in '' | agent | human)
+        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
+        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
+            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
+    esac
+    # one lock from the search for an open question to the write: equal asks at the same moment are one item
+    lock "$repo"
     # the open question the engine recorded on this node, or its plan item: this ask replaces its text
     # in place (same id), never a second entry
-    over=""
+    over="" again=false
     case "$kind" in '' | agent | human | failed)
         [ -z "$node" ] || over="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[]
             | select(.answer == null and (.node // "") == $n and ((.engine // "") != "" or .plan == true)) | .id][0] // ""')" ;;
@@ -1822,19 +1834,41 @@ ask)
     qprot=false
     qtags="$(lane_data_tags)"
     if [ -n "$qtags" ]; then case "$kind" in '' | agent | human | failed)
-        qnext="${over:-$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')}"
         qdir="$(dirname "$file")/protected/questions"
+        qbody="$(printf '%s%s' "${title:+$title$'\n\n'}" "$text")"
+        # the same question again: the text of an open one is only in its protected file
+        if [ -z "$over" ]; then
+            for o in $(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" '(.questions // [])[]
+                | select(.answer == null and .protected == true and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s) | .id'); do
+                [ "$(tail -n +3 "$qdir/$lane-$o.md" 2>/dev/null)" = "$qbody" ] || continue
+                # a node that ran again meanwhile waits again, with the same question
+                if [ -z "$node" ] || [ "$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")" = blocked ]; then printf 'QUESTION %s (already raised)\n' "$o"; exit 0; fi
+                over="$o" again=true; break
+            done
+        fi
+        qnext="${over:-$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')}"
         qf="$qdir/$lane-$qnext.md"
         (umask 077 && mkdir -p "$qdir" && chmod 700 "$(dirname "$qdir")" "$qdir" &&
-            printf '# Question %s of lane %s%s\n\n%s%s\n' "$qnext" "$lane" "${node:+, node $node}" "${title:+$title$'\n\n'}" "$text" >"$qf.$$.tmp" &&
+            printf '# Question %s of lane %s%s\n\n%s\n' "$qnext" "$lane" "${node:+, node $node}" "$qbody" >"$qf.$$.tmp" &&
             mv -f "$qf.$$.tmp" "$qf") || { rm -f "$qf.$$.tmp"; die "the protected question file could not be written: nothing raised" 1; }
         qpane="$(read_json "$file" | jq -r --arg n "$node" '. as $l | (($l.nodes // {})[$n].agent // "") as $a
             | [(.owned // [])[] | select(.kind == "agent" and .status == "owned" and ($a == "" or .name == $a)) | .pane // empty][0] // ""')"
         text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
         title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
-    # AFK on: one digest line in place of the question (a marked lane: only its protected notice)
-    person_gate "$person" "$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")" "$lane" "$repo" "${title:-${text%%$'\n'*}}" "$text" "$node"
+    # the same question of an agent or of the orchestrator again, still open: one item, one number. With other options,
+    # files or another --ref these replace the old ones; a node that ran again meanwhile waits again
+    if [ -z "$over" ] && [ "$qprot" = false ]; then case "$kind" in '' | agent | human | failed)
+        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" --arg r "$qref" --argjson o "$options" --argjson f "$fj" '(.nodes[$n].status // "") as $st | [(.questions // [])[]
+            | select(.answer == null and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s and (.title // "") == $t and .text == $q)
+            | "\(.id) \(($n == "" or $st == "blocked") and ($o == [] or $o == .options) and ($f == [] or $f == .files) and ($r == "" or $r == .ref))"][0] // ""')"
+        case "$had" in
+            *" true") printf 'QUESTION %s (already raised)\n' "${had% *}"; exit 0 ;;
+            *" false") over="${had% *}" again=true ;;
+        esac ;;
+    esac; fi
+    # an older release wrote a digest line in place of this question: it goes once the question is there
+    line_over() { person_line_over "$person" "$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")" "$lane" "$repo" "${title:-${text%%$'\n'*}}"; }
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -1842,17 +1876,9 @@ ask)
         ! looks_secret "$shown" || shown="A question (text not shown)"
         hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
     fi
-    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
-    # after the user answered in its tab (engine.sh tab_answers)
-    aseq=""
-    case "$kind" in '' | agent | human)
-        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
-        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
-            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
-    esac
     if [ -n "$over" ]; then
-        update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
-            | .person = $per
+        update_locked "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
+            | .person = $per | (if $qo then del(.held) else . end)
             | (if $ti != "" then .title = $ti else . end)
             | (if $pu != "" then .purpose = $pu else . end)
             | (if $src != "" then .source = $src else . end)
@@ -1860,13 +1886,17 @@ ask)
             | (if ($op | length) > 0 then .options = $op else . end)
             | (if ($fj | length) > 0 then .files = $fj else . end)
             | (if $qp then .protected = true | del(.title) else . end)
-            | (if $pw then .plan = true else . end)) | sync
+            | (if $ag and $aseq != "" then .agent_seq = $aseq else . end)
+            | (if $pw then .plan = true else . end))
+            | (if $ag and $n != "" then .nodes[$n].status = "blocked" else . end) | sync
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
-            --arg per "$person" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+            --arg per "$person" --argjson qo "$qopened" --argjson ag "$again" --arg aseq "$aseq" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+        unlock
+        line_over
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
-    update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+    update_locked "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | .questions[-1].person = $per
         | (if $ti != "" then .questions[-1].title = $ti else . end)
         # .engine: the first line of a question the engine recorded, as its tick names it; .round: the round
@@ -1880,10 +1910,15 @@ ask)
         | (if ($fj | length) > 0 then .questions[-1].files = $fj else . end)
         | (if $qp then .questions[-1].protected = true else . end)
         | (if $pw then .questions[-1].plan = true else . end)
+        # .held: a step of the user that came up under AFK; its window opens when the user is back (engine.sh step_open)
+        | (if $qh then .questions[-1].held = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg per "$person" --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
-    printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
+        --arg per "$person" --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson qh "$qheld" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+    had="$(yq -r '[.questions[].id] | max' "$file")"
+    unlock
+    line_over
+    printf 'QUESTION %s\n' "$had" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)
     need_lane
@@ -1947,7 +1982,6 @@ plan)
     out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait --person "$person" ${node:+--node "$node"} \
         --ref "$pref" --title "$ptitle" --text "$ptext" --option approve --option decline --option steer --option fix 2>&1)" ||
         die "the plan could not be recorded: $(tail -1 <<<"$out")" 1
-    case "$out" in DIGEST*) printf '%s\n' "$out"; exit 0 ;; esac
     plan_show
     printf 'PLAN %s question %s revision %s\n' "$lane" "$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | tail -1)" "$prev" ;;
 asked)
@@ -2341,6 +2375,10 @@ close)
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the servers of %s were not removed (servers.sh del)\n' "$lane" >&2
     # its prepared terminals that do not run (engine.sh close closed them already, and asks first for a running one)
     [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the terminals of %s were not closed (terminal.sh close)\n' "$lane" >&2
+    # its session needs go with it, but not what it left for the user (--stays) and not the item of a terminal
+    lane_needs "$repo" "$lane" "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" | while IFS=$'\t' read -r o one _; do
+        bash "$HERE/session.sh" del --session "$o" --list needs --id "$one" </dev/null >/dev/null || printf 'WARNING: the item #%s of %s was not removed (session.sh del)\n' "$one" "$lane" >&2
+    done
     printf 'CLOSED %s %s\n' "$lane" "$dir/closed/$lane.yaml" ;;
 rename)
     need_lane
@@ -2392,7 +2430,7 @@ rename)
     done
     unlock
     # its settings in each session (keyed by repository and lane name): session.sh writes them
-    bash "$HERE/session.sh" rename-lane --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
+    bash "$HERE/session.sh" rename-lane --session "$(lane_session "" "$(read_json "$dir/$to.yaml" | jq -r '.owner // ""')")" --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
     # and its servers in the graph panel
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the servers of %s keep the old lane name\n' "$lane" >&2
     # and its prepared terminals

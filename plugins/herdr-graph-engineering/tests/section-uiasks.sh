@@ -59,7 +59,7 @@ check_eq "a closed lane gets none" "closed null" "$(jq -r '.[] | select(.lane ==
 # the event: one ask-ui per card and ask, its message names the card
 # shellcheck source=/dev/null
 uconds() { ( . "$PLUGIN/scripts/src/common.sh" 2>/dev/null; . "$PLUGIN/scripts/src/events.sh" 2>/dev/null
-    jq -c --argjson ask false "$CONDITIONS_JQ" <<<"$1" ); }
+    jq -c --argjson ask false --argjson afk false "$CONDITIONS_JQ" <<<"$1" ); }
 out="$(uconds "$(ua view)")"
 check_eq "one ask-ui event per open decision, delivered to the orchestrator" "lane-alpha ui:envvars-placement:1796000000 true,lane-beta ui:header-layout:1796000100 true" \
     "$(jq -r '[.[] | select(.reason == "ask-ui") | "\(.lane) \(.ref) \(.deliver)"] | sort | join(",")' <<<"$out")"

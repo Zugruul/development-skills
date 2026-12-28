@@ -2,7 +2,7 @@
 // the full next move card they are two lines of its right column, under the counter with [‹][›] and the item's
 // number (cardLines draws them, view.side); with nothing waiting, two lines at the right end. A one-line card
 // gets them on the same line; a pane too narrow gets them under the card, on one line, so no text is cut.
-// "AFK ON · 3": 3 digest lines need the user (Orchestrator.digest). They wait for nobody: the lanes go on.
+// "AFK ON · 3": 3 digest lines are for the user (Orchestrator.digest). What the user must do is a NEEDS YOU item, not one of them.
 // Cell module (panel/module-kinds.txt).
 
 import {buttonTone} from './button-state.js';
@@ -17,7 +17,7 @@ export const AFK_INLINE_W = 20;
 /** The one-line card keeps at least this many columns beside the one-line form. */
 export const AFK_MIN_MAIN = 50;
 export const AFK_TITLE = 'AFK ON';
-/** The title with the number of digest lines that need the user; without one, the title alone. */
+/** The title with the number of digest lines for the user; without one, the title alone. */
 export const afkTitle = (digest = 0): string => (digest > 0 ? `${AFK_TITLE} · ${digest}` : AFK_TITLE);
 export const AFK_BUTTON = '[turn off]';
 const COLOR: ColorName = 'purple';

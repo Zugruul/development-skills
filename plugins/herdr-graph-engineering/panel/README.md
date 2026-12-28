@@ -250,7 +250,7 @@ While AFK is on (`view-repos.json` `orchestrators[].afk`: the session of a live 
 ```
 
 - **Left of the column**: the Reason, the buttons and the `also:` line stay left of it, with 1 column of gap. The Reason takes more lines when it needs them to show what it shows with AFK off; option buttons that are too wide wrap to another row.
-- **The digest**: `AFK ON · 3` says that 3 digest lines need the user (`orchestrators[].digest`). They wait for nobody: the lanes go on.
+- **The digest**: `AFK ON · 3` says that the digest has 3 notes for the user (`orchestrators[].digest`): a kept folder, a suggested split, a line of an older release. What the user must do is an item under NEEDS YOU, with AFK on too, and is not in this number.
 - **Height**: the card takes the rows that the column needs. It counts every item for this, so paging changes the height only where it does with AFK off; rows that are left stay empty above the rule.
 - **Nothing waits**: the line `✓ nothing needs you ...` takes a second row: `AFK ON` and `[turn off]` stand at the right end of the two rows.
 - **The one-line card** (10 to 21 rows): `▌ AFK ON [turn off]` at the right end of that line.

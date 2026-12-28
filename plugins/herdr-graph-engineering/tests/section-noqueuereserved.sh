@@ -22,8 +22,7 @@ for lim in start-queued all; do
         w="$(cd "$NF_D" && grep -l "reader $l\|lane $l\$" briefs/*-work-items.md | head -1)"; w="${w#briefs/}"; w="${w%-items.md}"
         check_eq "the lane waits for the user" "user" "$(nel "${w:-none}" .queue.after)"
         check_eq "no start is recorded" 0 "$(ne decide list --json | jq --arg l "$w" '[.[] | select(.class == "start-queued" and .lane == $l)] | length')"
-        if [ "$afk" = off ]; then check "one item with the user's words" "I start each lane after li-$lim myself" "$(ne session show --json | jq -r --arg l "$w" '.needs[] | select(.person == "limit" and .lane == $l) | .text')"
-        else check "one digest line" "limit" "$(ne decide list --json | jq -r --arg l "$w" '.[] | select(.class == "needs-person" and .lane == $l) | .person')"; fi
+        check "one item with the user's words" "I start each lane after li-$lim myself" "$(ne session show --json | jq -r --arg l "$w" '.needs[] | select(.person == "limit" and .lane == $l) | .text')"
     done
 done
 
@@ -36,8 +35,7 @@ for afk in off on; do
     out="$(nftick "mk-$afk")"
     check "the review still counts as passed" "review round limit 1" "$out"
     check_eq "no lane is made" "no" "$([ -e "$NF_D/mk-$afk-findings.yaml" ] && echo yes || echo no)"
-    if [ "$afk" = off ]; then check "one item (secret) names the file" "mk-off-1.md" "$(ne session show --json | jq -r '.needs[] | select(.person == "secret" and .lane == "mk-off") | .text')"
-    else check "one digest line (secret) names the file" "mk-on-1.md" "$(ne decide list --json | jq -r '.[] | select(.person == "secret" and .lane == "mk-on") | .what')"; fi
+    check "one item (secret) names the file" "mk-$afk-1.md" "$(ne session show --json | jq -r --arg l "mk-$afk" '.needs[] | select(.person == "secret" and .lane == $l) | .text')"
     check_absent "and nothing is left to decide" "decide findings" "$(nftick "mk-$afk")"
 
     echo "== noqueue, AFK $afk: a findings lane whose start the user reserved =="

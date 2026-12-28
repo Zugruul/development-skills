@@ -1056,7 +1056,7 @@ view_build() {
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
              elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or $user_ask) then "needs"
              # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
-             elif $st == "done" and ($l | merge_asked) then "needs"
+             elif $st == "done" and ($l | merge_asked or person_asked != null) then "needs"
              elif $st == "done" or $st == "merged" then $st
              # a start that does not end is no work (src/state.sh start_late)
              elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
@@ -1295,7 +1295,7 @@ view_build() {
     linked="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
         # the session name comes from yq itself (strenv): no jq a session file
-        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "" and (.terminal // 0) == 0) | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
+        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "" and (.terminal // 0) == 0) | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "person": ((.person // "") != ""), "stays": (.stays // false), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
     if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
 
@@ -1489,7 +1489,10 @@ WAITING_NEEDS_JQ='$nf[0] as $n | map(. as $l
     | [if $busy then $n[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))
         | {session, id, title: (if .title != "" then .title else (.text | split("\n") | .[0] | .[0:60]) end)} else empty end] as $w
     | .waiting_needs = $w
-    | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"]))'
+    # a settled lane that is not at its end waits for the user: it says for what
+    | [if $busy or (($l.section // "") | IN("closed", "done", "merged")) then empty else $n[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and .person and .stays != true)
+        | if .title != "" then .title else (.text | split("\n") | .[0] | .[0:60]) end end] as $u
+    | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"] + [$u[] | "waits for you: \(.)"]))'
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor

@@ -40,17 +40,33 @@ person_limit() {
         | gsub("[\r\n]+"; " ")' --args "$@" <<<"$sj" 2>/dev/null
 }
 
-# person_gate REASON SESSION LANE REPO WHAT WHY [NODE]: the one gate of every item for the user (session.sh add
-# --list needs, lane.sh ask). 0: AFK is off and REASON is of the list, the caller adds its item. With AFK on it
-# writes the digest line in place of the item, prints DIGEST <id> and exits 0. No reason: the refusal, exit 6.
-person_gate() {
-    local out
-    person_ok "$1" || { person_refusal >&2; exit 6; }
-    [ "$(afk_json "$2" | jq -r .state)" = on ] || return 0
-    out="$(bash "$HERE/decide.sh" add --session "$2" --class needs-person --person "$1" --lane "${3:-session}" --repo "${4:-$(pwd)}" \
-        --what "$5" --why "${6:-only the user can do it}" ${7:+--node "$7"} 2>&1)" || die "the digest line could not be written: $(head -1 <<<"$out")" 1
-    printf '%s\n' "$out"
-    exit 0
+# person_gate REASON: the one gate of every item for the user (session.sh add --list needs, lane.sh ask), with AFK on
+# and off. 0: REASON is of the list, the caller adds its item. Else the refusal, exit 6. AFK changes only that the item
+# waits quietly: no event asks the user, and nothing opens (src/events.sh, engine.sh around).
+person_gate() { person_ok "$1" || { person_refusal >&2; exit 6; }; }
+
+# person_line_over REASON SESSION LANE REPO WHAT: the caller has written its item. An older release wrote a digest line
+# (class needs-person) in place of it under AFK: that line of the same thing goes, so nothing is there twice. The item
+# is written first: a stop between the two leaves both, never none.
+person_line_over() {
+    grep -qs 'class: needs-person' "$(session_dir)/$2.yaml" || return 0
+    bash "$HERE/decide.sh" over --by item --session "$2" --person "$1" --lane "${3:-session}" --repo "${4:-$(pwd)}" --what "$5" >/dev/null 2>&1 || true
+}
+
+# lane_needs REPO LANE SESSION: the open session needs that end with the lane, "SESSION<tab>ID<tab>TITLE" a line: linked to
+# it (one that names no repository only in SESSION, the lane's own), not left by it for the user (--stays), and not the
+# item of a prepared terminal (terminal.sh lane-closed). With "waits" as the fourth word also a terminal that still waits
+# for the user
+lane_needs() {
+    local f
+    for f in "$(session_dir)"/*.yaml; do
+        grep -qs '^needs:' "$f" || continue
+        read_json "$f" 2>/dev/null | jq -r --arg s "$(path_base "$f" .yaml)" --arg r "$1" --arg l "$2" --arg o "${3:-}" --arg w "${4:-}" '(.needs // [])[]
+            | select(.lane == $l and ((.repo // "") | . == $r or (. == "" and $s == $o)) and .stays != true
+                and (.terminal == null or ($w == "waits" and ((.title // "") | startswith("Your turn: ")))))
+            | [$s, (.id | tostring), ((.title // .text) | split("\n")[0] | gsub("\t"; " "))] | @tsv' 2>/dev/null
+    done
+    return 0
 }
 
 # HUMAN_JQ def node_person($n): the reason that holds the decision of node $n for a person, or "": the lane has a

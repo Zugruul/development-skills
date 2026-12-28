@@ -99,18 +99,23 @@ estub '.pane_list += [{pane_id: "w1:p90", tab_id: "w1:t1", label: "Your turn: Ol
 ex terminal check >/dev/null
 check_eq "a program runs there, or it is no pane of the plugin: it stays" "0 0" "$(closed w1:p90) $(closed w1:p91)"
 
-echo "== terminals pair: with AFK on, a digest line until a pane is open =="
+echo "== terminals pair: with AFK on, one item, with a pane and without =="
 edig() { ex decide list --session graph --json | jq '[.[] | select(.class == "needs-person")] | length'; }
 ex session afk on --session graph >/dev/null
 eadd "Away" "sudo true" >/dev/null
 ID="$(ef '.terminals[-1].id')"
 ex terminal check >/dev/null
 ex terminal check >/dev/null
-check_eq "no pane: one digest line and no item, also after two checks" "1 0" "$(edig) $(eneeds | jq length)"
+check_eq "no pane: one item and no digest line, also after two checks" "0 [$ID]" "$(edig) $(eneeds | jq -c 'map(.terminal)')"
+# as an older release left it: a digest line and no item
+HERDR_GRAPH_TERMINAL_ITEM=1 ex session del --list needs --terminal "$ID" --session graph >/dev/null
+ex decide add --by engine --session graph --class needs-person --person access --lane session --what "Your turn: Away" --why x >/dev/null
+ex terminal check >/dev/null
+check_eq "one of an older release gets its item, and its line goes" "0 [$ID]" "$(ex decide list --session graph --unseen --json | jq '[.[] | select(.class == "needs-person")] | length') $(eneeds | jq -c 'map(.terminal)')"
 ex terminal show --id "$ID" --panel >/dev/null
 eset '.terminals[-1].pid = '"$$"
 ex terminal check >/dev/null
-check_eq "the user opened its pane: the pane has its item, and no second line" "1 [$ID]" "$(edig) $(eneeds | jq -c 'map(.terminal)')"
+check_eq "the user opened its pane: the pane has its item, and no second one" "1 [$ID]" "$(edig) $(eneeds | jq -c 'map(.terminal)')"
 eset '.terminals[-1] += {state: "failed", exit: 2}'
 HERDR_GRAPH_TERMINAL_ITEM=1 ex session del --list needs --terminal "$ID" >/dev/null
 ex terminal check >/dev/null

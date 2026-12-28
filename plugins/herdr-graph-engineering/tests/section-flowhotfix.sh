@@ -44,7 +44,7 @@ hconds() { (
     . "$PLUGIN/scripts/src/common.sh" 2>/dev/null
     # shellcheck source=/dev/null
     . "$PLUGIN/scripts/src/events.sh" 2>/dev/null
-    jq --argjson ask false "$CONDITIONS_JQ" "$H_DIR/view.json"); }
+    jq --argjson ask false --argjson afk false "$CONDITIONS_JQ" "$H_DIR/view.json"); }
 check_eq "one pr-conflicts event condition" "1" "$(hconds | jq '[.[] | select(.lane == "cf" and .reason == "pr-conflicts")] | length')"
 hgh "{\"https://github.com/o/r/pull/31\": $(hpr 31 feat/cf OPEN MERGEABLE)}"
 hf engine tick --repo "$H_REPO" >/dev/null 2>&1

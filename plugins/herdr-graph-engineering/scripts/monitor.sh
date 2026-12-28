@@ -79,7 +79,7 @@
 #   monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C] [--person REASON]
 #                            [--second-opinion FILE --opinion agrees|disagrees]
 #       the orchestrator's route. user: the NEEDS YOU question in the orchestrator's words (lane.sh
-#       ask --kind finding), only with a --person reason (a digest line under AFK). act: recorded with decide.sh
+#       ask --kind finding), only with a --person reason (with AFK on it waits). act: recorded with decide.sh
 #       (--class; a finding of tier user needs it), with AFK on and off; dismiss: the note. The monitor reads the route in its inbox.
 #   monitor.sh finding ack --monitor M --id ID --did TEXT
 #       the orchestrator says what it did; the monitor tests at its next check whether it worked
@@ -927,7 +927,7 @@ do_finding() {
         finding_append "- $(now) ROUTED $id round $round to $to: $(mask_text "$note" | tr '\n' ' ')${q:+ ($([ "$to" = user ] && echo question || echo decision) $q)}"
         notify_finding "$round" close "routed $to"
         case "$to" in
-            user) if [ -n "$q" ]; then printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q"; else printf 'ROUTED %s to user: a digest line\n' "$id"; fi ;;
+            user) printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q" ;;
             act) printf 'ROUTED %s to act: decision %s (decide.sh)\n' "$id" "$q" ;;
             dismiss) printf 'ROUTED %s to dismiss: the monitor reads the note\n' "$id" ;;
         esac ;;
