@@ -324,6 +324,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   useEffect(() => eventsReader.want(eventsWanted), [eventsReader, eventsWanted]);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
+  // one look for each new view or state, not for each draw
+  const conflict = useMemo(() => conflictShown(state, ctx, snap), [state, ctx, snap]);
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   // A commit that leaves the screen as it is draws no Ink frame (ui/frame-gate.ts): a clock tick
@@ -349,7 +351,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {own && !ctx.placed ? own
         : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} epics={view.snap.epics?.data ?? null} server={ctx.server ?? null} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink) || (!layout.detail && rows[cursor]?.kind === 'server' && state.screen === 'control' ? SERVER_LIST_HINT : '')} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
-        writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length} conflict={conflictShown(state, ctx, snap)}
+        writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length} conflict={conflict}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
         alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} epicsConfig={state.epicsConfig} typing={typing} />}

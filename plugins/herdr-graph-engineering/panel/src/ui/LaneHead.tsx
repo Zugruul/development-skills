@@ -4,9 +4,9 @@ import type {Lane} from '../model/types.js';
 import {laneBadges} from '../model/targets.js';
 import {laneLook} from '../model/look-cells.js';
 import {laneHeadLine} from '../model/rows.js';
-import {SegText} from './LinesView.js';
+import {PrNumber} from './PrLink.js';
 import {StartButton} from './StartButton.js';
-import {NO_COLOR, theme} from './theme.js';
+import {color, NO_COLOR, theme} from './theme.js';
 
 interface Props {
   readonly lane: Lane;
@@ -31,7 +31,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
     <Box backgroundColor={selected ? theme.selectBg : undefined} width={width} height={1}>
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
         <Text wrap="truncate-end">
-          {line.map((x, k) => <SegText key={k} s={x} />)}
+          {line.map((s, i) => (s.open ? <PrNumber key={i} text={s.text} url={s.open} hovered={false} /> : <Text key={i} color={color(s.color)} bold={s.bold}>{s.text}</Text>))}
         </Text>
       </Box>
       <Box flexShrink={0}>
