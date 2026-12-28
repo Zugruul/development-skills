@@ -1810,6 +1810,16 @@ ask)
         fi
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
     fi
+    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
+    # after the user answered in its tab (engine.sh tab_answers)
+    aseq=""
+    case "$kind" in '' | agent | human)
+        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
+        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
+            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
+    esac
+    # one lock from the search for an open question to the write: equal asks at the same moment are one item
+    lock "$repo"
     # the open question the engine recorded on this node, or its plan item: this ask replaces its text
     # in place (same id), never a second entry
     over="" again=false
@@ -1866,16 +1876,8 @@ ask)
         ! looks_secret "$shown" || shown="A question (text not shown)"
         hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
     fi
-    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
-    # after the user answered in its tab (engine.sh tab_answers)
-    aseq=""
-    case "$kind" in '' | agent | human)
-        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
-        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
-            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
-    esac
     if [ -n "$over" ]; then
-        update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
+        update_locked "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
             | .person = $per | (if $qo then del(.held) else . end)
             | (if $ti != "" then .title = $ti else . end)
             | (if $pu != "" then .purpose = $pu else . end)
@@ -1890,10 +1892,11 @@ ask)
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
             --arg per "$person" --argjson qo "$qopened" --argjson ag "$again" --arg aseq "$aseq" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+        unlock
         line_over
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
-    update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+    update_locked "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | .questions[-1].person = $per
         | (if $ti != "" then .questions[-1].title = $ti else . end)
         # .engine: the first line of a question the engine recorded, as its tick names it; .round: the round
@@ -1912,8 +1915,10 @@ ask)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
         --arg per "$person" --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson qh "$qheld" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+    had="$(yq -r '[.questions[].id] | max' "$file")"
+    unlock
     line_over
-    printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
+    printf 'QUESTION %s\n' "$had" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)
     need_lane
