@@ -79,6 +79,16 @@ check "the same number" "QUESTION 2" "$(ai_ask again --node look --person access
 check_eq "the node waits again" "blocked" "$(nel again .nodes.look.status)"
 check_eq "and there is one item of it" 1 "$(nel again '[.questions[] | select(.node == "look")] | length')"
 
+echo "== afk items: the same question at the same moment =="
+nelane plain look; nelane marked look
+ne lane mark --repo "$NE_REPO" --lane marked --tags phi --from test >/dev/null
+for l in plain marked; do
+    for n in 1 2 3; do ai_ask "$l" --person access --text "Sign in" >/dev/null & done
+    ai_ask "$l" --person access --text "Something else" >/dev/null &
+    wait
+    check_eq "$l: three equal asks and another one at once are two items" "2 [1,2]" "$(nel "$l" '.questions | length') $(nel "$l" '[.questions[].id]' | yq -o json -I0 .)"
+done
+
 echo "== afk items: a need with no repository follows its lane too =="
 ne session add --list needs --person access --title "No repo" --text x --lane again >/dev/null
 ne lane rename --repo "$NE_REPO" --lane again --to renamed >/dev/null
