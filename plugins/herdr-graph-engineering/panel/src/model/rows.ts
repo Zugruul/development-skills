@@ -6,6 +6,9 @@ import {serverCount, serverMatches, serverRowId, serverState} from './servers.js
 import {listedTerminals, terminalMatches, terminalRowId} from './terminals.js';
 import {lifecycleRowText} from './lifecycle.js';
 import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
+import {MARK_SEG, seg, type Line, type Seg} from './lines.js';
+import {withMarks} from './pr-mark.js';
+import {SECTION_COLOR} from './tones.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
@@ -48,6 +51,7 @@ export interface HeadPr {
   readonly url: string;
   readonly from: number;
   readonly to: number;
+  readonly conflict?: true;
 }
 
 /**
@@ -71,12 +75,49 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
   for (const p of ordered) {
     const text = `#${p.number}`;
     if (at + 1 + text.length > end) break;
-    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length});
+    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length, ...(p.conflict ? {conflict: true} : {})});
     at += 1 + text.length;
   }
   const hidden = ordered.length - prs.length;
   const more = hidden > 0 && at + ` +${hidden}`.length <= end ? ` +${hidden}` : '';
   return {prs, more};
+}
+
+/** How a lane head is drawn, besides its lane. */
+export interface HeadLook {
+  readonly folded: boolean;
+  readonly width: number;
+  /** Changed since the last key press: • before the name. */
+  readonly changed?: boolean;
+  /** The text of [start] at its right end. */
+  readonly start?: string | undefined;
+  /** The Look part (model/look-cells.ts laneLook). */
+  readonly look?: string;
+  /** The columns of the NO_COLOR ◂ mark while it shows. */
+  readonly cursor?: number;
+}
+
+/**
+ * The left part of a lane head, up to its [start] and badges: chevron, name, pattern, repository, its pull request
+ * numbers (links, a red * after one that conflicts), "<node> failing", the note, the Look, and the spaces to the
+ * right part. ui/LaneHead.tsx draws it; state/hit.ts finds the number under a click in it.
+ */
+export function laneHeadLine(lane: Lane, {folded, width, changed = false, start, look = '', cursor = 0}: HeadLook): Line {
+  const right = laneBadges(lane);
+  const repo = lane.repo.split('/').at(-1) ?? '';
+  const note = lane.addressedNote ? ` · ${lane.addressedNote}` : '';
+  const tail = (right ? right.length + 1 : 0) + cursor + (start ? start.length + 1 : 0);
+  const {prs, more} = laneHeadPrs(lane, width, changed, start);
+  const base: Seg[] = [seg(`${folded ? '▸' : '▾'} `, SECTION_COLOR[lane.section]), ...(changed ? [seg('• ', 'cyan')] : []), seg(lane.lane, 'fg', true), seg(`  ${lane.pattern_name} · ${repo}`, 'grey'),
+    ...prs.flatMap((p): Seg[] => [seg(' '), {text: p.text, pr: 'open', open: p.url, ...(p.conflict ? {conflict: true} : {})}]), seg(more, 'dim')];
+  const len = (segs: readonly Seg[]): number => segs.reduce((n, s) => n + s.text.length, 0);
+  const tag = failingTag(lane, width - len(base) - note.length - tail - 4);
+  const left = [...base, ...(tag ? [seg(' · ', 'grey'), seg(tag, 'red')] : []), seg(note, 'dim')];
+  // the Look on the lane row: the spinner while a node runs, the nodes done of all with eighths+pie;
+  // dropped whole when the row would not fit, never cutting the name, the badges, the age or the PR
+  if (look && len(left) + look.length + tail <= width) left.push(seg(look, 'amber'));
+  left.push(seg(' '.repeat(Math.max(1, width - len(left) - tail))));
+  return withMarks(left.filter((s) => s.text), width - tail, MARK_SEG);
 }
 
 /** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
@@ -378,7 +419,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const fn = focusNode(shownLane(l));
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
   for (const p of l.prs) {
-    rows.push({kind: 'pr', id: `L${key}${ID_SEP}pr${p.number}`, key, label: prLabel(p), tone: prTone(p), url: p.url});
+    rows.push({kind: 'pr', id: `L${key}${ID_SEP}pr${p.number}`, key, label: prLabel(p), tone: prTone(p), url: p.url, ...(p.conflict ? {conflict: true} : {})});
   }
   const last = l.recent.at(-1);
   if (last && l.section !== 'closed') {

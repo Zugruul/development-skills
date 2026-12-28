@@ -12,6 +12,9 @@
 #           paused > monitoring (an open user request shows under NEEDS YOU, also when it is done).
 # shellcheck disable=SC2016,SC2034
 
+# the conflict mark of a pull request (PR_CONFLICT_JQ)
+# shellcheck source-path=SCRIPTDIR source=prconflict.sh
+. "${BASH_SOURCE[0]%/*}/prconflict.sh"
 LANE_STATES="queued planning working reviewing landable merged done closed monitoring"
 
 # HISTORY_JQ: what a line of the lane history is. An event is found by the start of the line, as its writer
@@ -49,7 +52,7 @@ def repeats_advice: type == "string" and test("^\\S+ note: advice: retried [0-9]
 #   shown            the state a reader shows
 #   gates_off($n)    node $n is a gate the engine skipped by the gates setting ("gates off"): it counts
 #                    as passed (done, result pass) for the nodes that need it, as merge.sh counts it
-STATE_JQ="$HISTORY_JQ"'
+STATE_JQ="$HISTORY_JQ$PR_CONFLICT_JQ"'
     def deps($n): .graph[$n].needs // [];
     def gates_off($n): (.graph[$n].gate // null) != null and .nodes[$n].status == "skipped"
         and (.nodes[$n].by // "") == "setting" and (.nodes[$n].words // "gates off") == "gates off";

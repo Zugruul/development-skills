@@ -80,6 +80,8 @@ export interface StatLine {
   readonly failed?: boolean;
   readonly notes: readonly string[];
   readonly detail?: readonly string[];
+  /** The number ("#489") of a detail line's pull request that conflicts, by the index of the line (model/pr-mark.ts). */
+  readonly conflicts?: ReadonlyMap<number, string>;
   /** Counts per bucket (the hourly runs): the cells draw them as a sparkline before the value; null is unknown. */
   readonly counts?: readonly (number | null)[];
 }
@@ -226,9 +228,12 @@ export function statItems(snap: ViewSnapshot): StatLine[] {
 
   // 8. failed checks (the facts cache; the panel calls no gh)
   const failed: string[] = [];
+  // the failed lines of a pull request that conflicts, with its number
+  const conflicts = new Map<number, string>();
   let pending = 0;
   for (const l of lanes) {
     for (const p of l.prs) {
+      const from = failed.length;
       if (Array.isArray(p.checks)) {
         for (const c of p.checks as readonly Check[]) {
           const v = checkVerdict(c);
@@ -237,6 +242,7 @@ export function statItems(snap: ViewSnapshot): StatLine[] {
         }
       } else if (p.checks === 'fail') failed.push(`${l.lane} #${p.number} (roll-up)`);
       else if (p.checks === 'pending') pending += 1;
+      if (p.conflict) for (let i = from; i < Math.min(5, failed.length); i += 1) conflicts.set(i, `#${p.number}`);
     }
   }
   items.push({
@@ -245,6 +251,7 @@ export function statItems(snap: ViewSnapshot): StatLine[] {
     failed: failed.length > 0,
     notes: [`pull request checks of the GitHub facts cache, ${factsStatus(lanes, snap.now)}`,
       ...(pending ? [`${plural(pending, 'pending check')} not counted`] : [])],
+    conflicts,
     detail: failed.slice(0, 5).concat(failed.length > 5 ? [`+${failed.length - 5} more`] : []),
   });
 

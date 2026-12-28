@@ -6,7 +6,7 @@
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
 import {FOCUS_MARK} from '../model/row-model.js';
-import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadPrs, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadLine, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {laneSignature} from '../model/derive.js';
 import {monitorLine} from '../model/monitor-cells.js';
 import {segAt, standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
@@ -350,8 +350,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   if (target.kind === 'lane' && !(target.lane.section === 'monitoring' && target.lane.monitor) && !(target.lane.section === 'ingestion' && target.lane.ingest)) {
     const changed = state.seen ? state.seen.get(target.key) !== laneSignature(target.lane) : false;
     const start = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes)?.text;
-    const link = laneHeadPrs(target.lane, listWidth, changed, start || undefined).prs.find((p) => col >= p.from && col < p.to);
-    if (link) return update(next, {type: 'open', url: link.url}, ctx);
+    const url = segAt(laneHeadLine(target.lane, {folded: target.folded, width: listWidth, changed, start: start || undefined}), col)?.open;
+    if (url) return update(next, {type: 'open', url}, ctx);
   }
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);

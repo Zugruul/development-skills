@@ -10,9 +10,10 @@
 // right of its first line; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
 
 import {keepLast} from './keep.js';
-import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {fitSegs, MARK_SEG, seg, type Line, type Seg} from './lines.js';
+import {withMarks} from './pr-mark.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
-import type {Screen, StandupSummary} from './types.js';
+import type {Screen, StandupPr, StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
 export const SCREEN_KEY = '`';
@@ -41,7 +42,7 @@ function spread(left: readonly Seg[], right: readonly Seg[], width: number, hang
   const room = Math.max(0, width - rw - (rw ? 1 : 0));
   const [first = [], ...rest] = fitSegs(left, room, hang);
   if (!rw) return [first, ...rest];
-  return [[...first, {text: ' '.repeat(Math.max(1, width - lineWidth(first) - rw))}, ...right], ...rest];
+  return [withMarks<Seg>([...first, {text: ' '.repeat(Math.max(1, width - lineWidth(first) - rw))}, ...right], width, MARK_SEG), ...rest];
 }
 
 export interface StandupScreen {
@@ -60,7 +61,7 @@ export const standupScreen = keepLast(3, (summary: StandupSummary | undefined, w
   const lines: Line[] = [];
   const itemLines: number[] = [];
   const itemLast: number[] = [];
-  const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
+  const prSeg = (pr: StandupPr | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url, ...(pr.conflict ? {conflict: true} : {})}] : []);
   // [share] at the right of a change or a day with updates not shared yet: one click shares them all
   const shareSeg = (id: string, at: number): Seg[] => (wide && shareable.has(id) ? [{text: SHARE, color: 'blue', share: at}, seg(' ')] : []);
   let i = 0;

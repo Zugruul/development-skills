@@ -50,6 +50,8 @@ export interface Button {
   readonly intent: Intent;
   /** Why it does nothing now (model/button-state.ts buttonOff): it is grey, and a press says this. */
   readonly off?: string;
+  /** "#489" in its text, when that pull request conflicts (model/pr-mark.ts). */
+  readonly conflict?: string;
 }
 
 /** A button with the reason it does nothing now, when there is one. */
@@ -76,7 +78,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
   }
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
-  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
+  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}, ...(pr.conflict ? {conflict: `#${pr.number}`} : {})});
   // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
   // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);

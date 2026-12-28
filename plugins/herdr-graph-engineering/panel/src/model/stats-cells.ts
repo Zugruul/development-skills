@@ -1,7 +1,8 @@
 // The overview strip and the stats popup drawn in terminal cells: their lines, segments and tones.
 // The numbers (medians, today's counts, the slow node, the hourly buckets) are data: model/stats.ts.
 
-import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {fitSegs, MARK_SEG, seg, type Line, type Seg} from './lines.js';
+import {flagNumbers, withMarks} from './pr-mark.js';
 import {SECTION_COLOR} from './tones.js';
 import {marksOn, spark, sparkMarks} from './observe-cells.js';
 import type {Section, ViewSnapshot} from './types.js';
@@ -68,7 +69,10 @@ export function statsLines(snap: ViewSnapshot, width: number): Line[] {
     const marks = it.counts && marksOn() ? sparkMarks(it.counts) : '';
     const body = it.counts ? `${spark(it.counts)}${marks && labelW + spark(it.counts).length + marks.length + 1 + it.value.length <= width ? marks : ''} ${it.value}` : it.value;
     out.push(...fitSegs([seg(`${it.label} `.padEnd(labelW), 'fg', true), seg(body, it.failed ? 'red' : (it.value.startsWith('n/a') ? 'amber' : 'fg'))], width, 2));
-    for (const d of it.detail ?? []) out.push(...fitSegs([seg(`  ${d}`, 'grey')], width, 4));
+    for (const [i, d] of (it.detail ?? []).entries()) {
+      const num = it.conflicts?.get(i);
+      out.push(...fitSegs([seg(`  ${d}`, 'grey')], width, 4).map((l) => (num ? withMarks(flagNumbers(l, [num]), width, MARK_SEG) : l)));
+    }
     for (const n of it.notes) out.push(...fitSegs([seg(`  ${n}`, 'dim')], width, 4));
   }
   return out;

@@ -1115,7 +1115,8 @@ view_build() {
           | {states: ($spans | .[-20:]), states_total: ($spans | length),
              post: {
                  pr: (if ($fp.number // null) != null then {number: $fp.number, url: ($fp.url // null), draft: ($fp.isDraft // null), state: ($fp.state // null),
-                         opened_at: ($gp.createdAt // null), merged_at: ($fp.mergedAt // null)} else null end),
+                         opened_at: ($gp.createdAt // null), merged_at: ($fp.mergedAt // null),
+                         conflict: (($l | lstatus) == "open" and ($fp | pr_conflict))} else null end),
                  error: ($fp.error // null),
                  events: ($posts | .[-20:]), events_total: ($posts | length),
                  checks: ([($fp.checks // []) | if type == "array" then .[] else empty end | objects
@@ -1153,7 +1154,9 @@ view_build() {
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
-             branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($shown_history[-10:]), prs: ($l.prs // []),
+             branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($shown_history[-10:]),
+             # conflict: the mark after its number (pr_conflict, src/prconflict.sh); none in a closed lane
+             prs: [($l.prs // [])[] | .conflict = (($l | lstatus) == "open" and pr_conflict)],
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),

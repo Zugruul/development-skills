@@ -69,7 +69,7 @@ export type Row =
   /** ref: the open request this row shows (model/requests.ts). */
   | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly ref?: RequestRef}
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
-  | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
+  | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string; readonly conflict?: true}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly open?: string}
   /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts); remove: a CLOSED lane is in view. */
   | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: {readonly remove: boolean}}

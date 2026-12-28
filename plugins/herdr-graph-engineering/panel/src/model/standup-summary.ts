@@ -16,7 +16,7 @@ const STATUSES: readonly StandupStatus[] = ['in_progress', 'in_review', 'blocked
 
 function pr(v: unknown): StandupPr | null {
   if (!isObject(v) || typeof v['n'] !== 'number' || typeof v['url'] !== 'string') return null;
-  return {n: v['n'], url: v['url']};
+  return {n: v['n'], url: v['url'], ...(v['conflict'] === true ? {conflict: true} : {})};
 }
 
 function lanes(v: unknown): StandupLaneRef[] {

@@ -93,7 +93,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       return (
         <Box width={width}>
           <Box flexShrink={0}><Text color={theme.dim}>{cursor} │ </Text></Box>
-          <Leaf row={row} hovered={hovered} />
+          <Leaf row={row} hovered={hovered} width={width - LEAF_LEFT} />
         </Box>
       );
   }
@@ -169,13 +169,16 @@ export function dismissButton(mark: RowMark | undefined): string {
   return `[x ${mark.state === 'pending' ? '…' : mark.state === 'done' ? '✓' : '✗'}]`;
 }
 
-function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
+/** The columns before a leaf: "› │ ". */
+const LEAF_LEFT = 4;
+
+function Leaf({row, hovered, width}: {readonly row: Row; readonly hovered: boolean; readonly width: number}) {
   switch (row.kind) {
     case 'goal': return <Text color={theme.cyan} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'chain': return <Text color={theme.fg} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'question': return <Text color={theme.red} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
-    case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
+    case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} conflict={row.conflict === true} width={width} />;
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <ButtonText text={SEND_MARK} /> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter sends it)</Text></Text>;

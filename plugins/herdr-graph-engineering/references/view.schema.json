@@ -913,7 +913,8 @@
         "at": {"$ref": "#/$defs/time"}
       }
     },
-    "standupPr": {"type": "object", "required": ["n", "url"], "properties": {"n": {"type": "integer"}, "url": {"type": "string"}}},
+    "standupPr": {"type": "object", "required": ["n", "url"], "properties": {"n": {"type": "integer"}, "url": {"type": "string"},
+      "conflict": {"description": "True: it is open and conflicts with its base (the red * after its number). Missing: no.", "type": "boolean"}}},
     "standupLane": {
       "description": "A lane of the item, in a fixed order: open lanes first, then CLOSED, then cleared, each newest first. where is the folder only.",
       "type": "object",
@@ -931,6 +932,7 @@
         "isDraft": {"type": "boolean"},
         "reviewDecision": {"type": ["string", "null"]},
         "mergedAt": {"$ref": "#/$defs/time"},
+        "conflict": {"description": "It is open and conflicts with its base: a front end shows a red * after its number. A known conflict stays while GitHub works out the state of the same head commit. False or missing: no conflict, or not known.", "type": "boolean"},
         "headRefOid": {"description": "The head commit; not on a mentioned pull request.", "type": "string"},
         "checks": {"description": "A roll-up text, the list of checks, or null.", "anyOf": [{"type": "null"}, {"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/check"}}]},
         "error": {"type": "string"}
@@ -1213,7 +1215,8 @@
       "properties": {
         "pr": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["number", "url"], "properties": {
           "number": {"type": "integer"}, "url": {"type": "string"}, "draft": {"type": "boolean"}, "state": {"type": "string"},
-          "opened_at": {"$ref": "#/$defs/time"}, "merged_at": {"$ref": "#/$defs/time"}}}]},
+          "opened_at": {"$ref": "#/$defs/time"}, "merged_at": {"$ref": "#/$defs/time"},
+          "conflict": {"description": "As conflict of a pull request (pullRequest).", "type": "boolean"}}}]},
         "error": {"type": ["string", "null"]},
         "events": {"type": "array", "items": {"$ref": "#/$defs/postEvent"}},
         "events_total": {"type": "integer"},

@@ -18,7 +18,7 @@
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
 # --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain (each pull request with its
-#            CI checks, as the panel shows them), then the CLOSED names, then one line per
+#            CI checks, as the panel shows them; #12* has a merge conflict), then the CLOSED names, then one line per
 #            orchestrator session: whether its chat uses the chat rules (src/chatrules.sh)
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
@@ -163,7 +163,7 @@ text)
                  + ([.nodes[] | select(.progress != "")] | map("\n    \(.node): \(.progress)") | join(""))
                  + ([.nodes[] | select(.ref != "" and (.ref | test("/")))] | map("\n    \(.node): \(.ref)") | join(""))
                  + "\n    last: \(.last)"
-                 + (.prs | map("\n    pr: #\(.number) \(prword)\(checkword) \(.url)") | join(""));
+                 + (.prs | map("\n    pr: #\(.number)\(if .conflict == true then "*" else "" end) \(prword)\(checkword) \(.url)") | join(""));
         (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
         ([["needs", "NEEDS YOU"], ["monitoring", "MONITORING"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]
