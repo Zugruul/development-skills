@@ -16,6 +16,25 @@ It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (o
 
 **A step that only the user can do** (a password, a secret, a sign-in, their own YES before a change that cannot be undone): never write "run this command", and never let the user paste a secret in the chat. One of two screens opens below your chat: "Which screen" below. A long program that needs no typing is not such a step: "Where a task runs" comes first.
 
+### A question stands in words
+
+This is the one rule for every question: of a lane agent, and of you (a dialog, a NEEDS YOU item, the chat).
+
+1. The question stands in words where the user reads it. They can answer it without opening a file.
+2. Several asks are numbered, in order: `(1) <ask>? (2) <ask>?`. Each one has its options, the recommended one marked.
+3. A document is only an extra beside the question: `--file "<label> | <path>"`. Never write "see the report" in place of the question.
+4. An answer to several asks goes to the agent whole, with the numbers of the asks.
+
+`report.sh` numbers the asks of an agent (`--ask`, once for each ask) and refuses a `question` with no words. An agent with an old brief can still give only a path. Then the engine reads the question from that file: the part under a heading such as "Question", "Open questions" or "For the owner", else each paragraph that ends with a question mark. It never reads the file of a lane with a data mark.
+
+When it finds no words, the user gets no item. You get the `question` event with "write the question of this agent in words". Read the file, write the question in words, then decide it, or ask the user with it (`lane.sh ask --person REASON`).
+
+Every role that can ask holds this line as it is (`tests/section-askwords.sh` checks it):
+
+<!-- ask-words -->
+The question itself stands in that line, in words that the user can answer without opening a file. Several asks: one `NEED <WHAT>:` line each, in order. A document is only an extra, never the question. A `question` result also takes the words in its report command: one `--ask "<the NEED line>"` for each ask, and after it one `--option "<answer>"` for each answer it has (the recommended one ends with `(Recommended)`). A question that is only a path is refused.
+<!-- /ask-words -->
+
 ### Where a task runs
 
 This table is the only place that says where a long program or a step of the user goes. It is for the orchestrator and for each agent of a lane. Take the first row that is true. You do not need to ask.

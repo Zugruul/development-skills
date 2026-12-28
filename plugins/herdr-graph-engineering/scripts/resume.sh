@@ -296,7 +296,7 @@ done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"
 newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ="$HISTORY_JQ$RETRY_TEXT_JQ$LANE_TYPE_JQ"'
+LANE_JQ="$HISTORY_JQ$RETRY_TEXT_JQ$LANE_TYPE_JQ$ASK_WORDS_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -332,6 +332,7 @@ def next:
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"
           elif .drift.kind == "changes" then "\(.agent) finished: changes \(.drift.ref): read the findings, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result changes --ref \(.drift.ref)"
           elif .drift.kind == "fail" then "\(.agent) finished: fail \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status failed --result fail --ref \(.drift.ref)"
+          elif .drift.kind == "question" and (.drift | ask_words) == "" then "\(.agent) asks with no words: write the question of this agent in words (read \(.drift.ref)), then decide it, or ask the user with it"
           elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen, then start a fresh agent (decide.sh add)"
           elif ((.drift.kind // "") | startswith("step-")) then "\(.agent) step \(.drift.ref): check it, then lane.sh step --lane \($l.lane) --node \(.node)"
           elif .drift.kind == "refused" then "\(.agent): an action was refused: the engine tells it once to leave that out and do the rest; never try the action in another way"

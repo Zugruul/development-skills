@@ -2,7 +2,7 @@
 
 <!-- Read by every agent that asks, and by the orchestrator before it puts a question to the user. -->
 
-A question that asks the user to judge a file names that file. Then the panel shows open buttons beside the question, and the orchestrator opens the file before it asks.
+The question stands in words, and a file is only an extra ([orchestrator-needs](orchestrator-needs.md), "A question stands in words"). A question that asks the user to judge a file names that file. Then the panel shows open buttons beside the question, and the orchestrator opens the file before it asks.
 
 ## The format
 
