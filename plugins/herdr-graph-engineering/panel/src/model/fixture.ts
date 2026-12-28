@@ -158,7 +158,7 @@ export const FIXTURE: ViewSnapshot = {
         node('review', 'waiting', {needs: ['tests'], when: 'pass', retry: {to: 'impl', on: 'changes'}}),
       ],
       goal: {state: 'current', node: 'impl', text: 'Captures survive a gateway 409 without a double charge'},
-      prs: [pr(812, {isDraft: true, checks: 'pending'})],
+      prs: [pr(812, {isDraft: true, checks: 'pending', merge_status: 'draft'})],
       recent: [
         '2026-11-30T20:12:00Z impl started',
         '2026-11-30T21:31:00Z question: retry or fail on 409',
@@ -193,7 +193,7 @@ export const FIXTURE: ViewSnapshot = {
         : n.node === 'review' ? {...n, role: 'reviewer', retry: {to: 'impl', on: 'changes'}, loops: [{to: 'impl', on: 'changes', taken: 0, last_at: null, pending: false, stopped: null}]}
         : {...n, role: n.node === 'impl' ? 'implementer' : '', retries: n.node === 'impl' ? 1 : 0, loops: []},
       ),
-      prs: [pr(820, {isDraft: true, checks: 'fail'}), pr(818, {state: 'MERGED', mergedAt: '2026-11-29T10:00:00Z', checks: 'pass'})],
+      prs: [pr(820, {isDraft: true, checks: 'fail', merge_status: 'draft'}), pr(818, {state: 'MERGED', merge_status: 'merged', mergedAt: '2026-11-29T10:00:00Z', checks: 'pass'})],
       goal: {state: 'current', node: 'tests', text: 'The gate passes with the new limiter on'},
       // the lane flow (panel-ux PR 6): one recorded retry of the gate, the PR's checks and reviews
       ...flowOf820(),
@@ -243,17 +243,17 @@ export const FIXTURE: ViewSnapshot = {
       pattern_name: 'review',
       branch: 'look/pr-790',
       nodes: pairChain('review'),
-      prs: [pr(790, {reviewDecision: 'REVIEW_REQUIRED', checks: 'pass'})],
+      prs: [pr(790, {reviewDecision: 'REVIEW_REQUIRED', checks: 'pass', merge_status: 'blocked'})],
     }),
     lane('i18n-dates', 'landable', {
       pattern_name: 'pair',
       nodes: pairChain('land').map((n) => (n.node === 'land' ? {...n, status: 'waiting', agent: '', live: ''} : n)),
-      prs: [pr(801, {reviewDecision: 'APPROVED', checks: 'pass'})],
+      prs: [pr(801, {reviewDecision: 'APPROVED', checks: 'pass', merge_status: 'ready'})],
       attention: ['auto-merge off: waits for you'],
     }),
     lane('upload-limits', 'merged', {
       nodes: pairChain('all'),
-      prs: [pr(795, {state: 'MERGED', mergedAt: '2026-11-30T17:00:00Z', reviewDecision: 'APPROVED', checks: 'pass'})],
+      prs: [pr(795, {state: 'MERGED', merge_status: 'merged', mergedAt: '2026-11-30T17:00:00Z', reviewDecision: 'APPROVED', checks: 'pass'})],
     }),
     lane('sync-timeouts', 'done', {
       pattern_name: 'investigate',

@@ -1,7 +1,7 @@
 // Pure facts derived from one lane: marks, durations, chain text, PR labels.
 // No I/O and no React here, so each function has a plain unit test.
 
-import type {Check, GateView, GraphNode, Lane, PullRequest, Question, Section, LiveAsk} from './types.js';
+import type {Check, GateView, GraphNode, Lane, MergeStatus, PullRequest, Question, Section, LiveAsk} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
   'needs', 'monitoring', 'ingestion', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
@@ -79,17 +79,28 @@ export function failingTag(lane: Lane, max: number): string {
   return `${failed[0]} +${failed.length - 1} failing`;
 }
 
-export type PrTone = 'draft' | 'open' | 'approved' | 'changes' | 'merged' | 'closed' | 'unknown';
+export type PrTone = MergeStatus | 'unknown';
 
-/** The colour class of a pull request, as the bash panel colours it. */
+/**
+ * The colour class of a pull request (model/tones.ts PR_COLOR): its merge status as the engine gives it.
+ * Without one (an older view, the summary of a closed lane) only what the state itself says: whether an
+ * open one is ready or blocked is the engine's rule, never the panel's.
+ */
 export function prTone(p: PullRequest): PrTone {
+  if (p.merge_status) return p.merge_status;
+  if (p.state === 'MERGED') return 'merged';
+  if (p.state === 'CLOSED') return 'closed';
+  return p.state === 'OPEN' && p.isDraft ? 'draft' : 'unknown';
+}
+
+/** The state of a pull request in words. */
+function prWord(p: PullRequest): string {
   if (p.error && !p.state) return 'unknown';
   if (p.state === 'MERGED') return 'merged';
   if (p.state === 'CLOSED') return 'closed';
   if (p.isDraft) return 'draft';
   if (p.reviewDecision === 'APPROVED') return 'approved';
-  if (p.reviewDecision === 'CHANGES_REQUESTED') return 'changes';
-  return 'open';
+  return p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'open';
 }
 
 /** One check as "name state": a CheckRun's conclusion (else its status), a StatusContext's state. */
@@ -101,8 +112,7 @@ export function checkText(c: Check): string {
 
 /** "#820 draft · checks fail" */
 export function prLabel(p: PullRequest): string {
-  const tone = prTone(p);
-  const words: string[] = [`#${p.number}`, tone === 'changes' ? 'changes requested' : tone];
+  const words: string[] = [`#${p.number}`, prWord(p)];
   if (p.state === 'OPEN' && p.reviewDecision === 'REVIEW_REQUIRED') words.push('review required');
   if (typeof p.checks === 'string') words.push(`checks ${p.checks}`);
   else if (Array.isArray(p.checks) && p.checks.length) words.push(`checks ${p.checks.map(checkText).join(', ')}`);

@@ -11,7 +11,7 @@ import {fileSegs} from './file-cells.js';
 import {pauseFacts, isPaused, resultText, shownLane, statusText} from './pause.js';
 import {fitSegs, MARK_SEG, seg, type Line, type Seg} from './lines.js';
 import {flagNumbers, withMarks} from './pr-mark.js';
-import {PR_COLOR, STATUS_COLOR} from './tones.js';
+import {PR_COLOR, PR_NUM_COLOR, STATUS_COLOR} from './tones.js';
 import type {EpicsShow, GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
 import {dataTabLines, type TabData} from './data-tab.js';
@@ -198,13 +198,13 @@ export function pauseLines(lane: Lane, width: number, now: string): Line[] {
   ];
 }
 
-/** The open pull requests of the lane, one a line as in the lists, and a blank line; with only merged and closed ones, one grey line of them. None for a lane with no pull request. */
+/** The open pull requests of the lane, one a line as in the lists, and a blank line; with only merged and closed ones, one grey line of them, each number in its colour. None for a lane with no pull request. */
 function prLines(lane: Lane, width: number): Line[] {
   const prs = lanePrs(lane);
   if (!prs.length) return [];
   // a pull request whose state could not be read is not known to be closed: it stays in the list
   const open = prs.filter((p) => p.tone !== 'merged' && p.tone !== 'closed');
-  const ended = prs.flatMap((p, i): Seg[] => [seg(i ? ' · ' : '  ', 'grey'), {...seg(prParts(p.label).num, 'grey'), ...(p.url ? {open: p.url} : {})}, seg(` ${p.tone}`, 'grey')]);
+  const ended = prs.flatMap((p, i): Seg[] => [seg(i ? ' · ' : '  ', 'grey'), {...seg(prParts(p.label).num, PR_NUM_COLOR[p.tone]), ...(p.url ? {open: p.url} : {})}, seg(` ${p.tone}`, 'grey')]);
   return [[seg('PULL REQUESTS', 'grey', true)], ...(open.length ? open.map((p) => prLine(p, 2, width)) : fitSegs(ended, width, 2)), []];
 }
 

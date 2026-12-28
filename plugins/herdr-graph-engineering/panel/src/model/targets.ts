@@ -4,6 +4,7 @@
 // terminal cells and maps a click to them.
 
 import {platform} from '../platform/index.js';
+import {prTone, type PrTone} from './derive.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
 import {cardId} from './lane-next.js';
@@ -52,6 +53,8 @@ export interface Button {
   readonly off?: string;
   /** "#489" in its text, when that pull request conflicts (model/pr-mark.ts). */
   readonly conflict?: string;
+  /** The number in its text and the merge status it is coloured by (model/tones.ts PR_COLOR). */
+  readonly pr?: {readonly num: string; readonly tone: PrTone};
 }
 
 /** A button with the reason it does nothing now, when there is one. */
@@ -78,7 +81,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
   }
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
-  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}, ...(pr.conflict ? {conflict: `#${pr.number}`} : {})});
+  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}, pr: {num: `#${pr.number}`, tone: prTone(pr)}, ...(pr.conflict ? {conflict: `#${pr.number}`} : {})});
   // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
   // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);

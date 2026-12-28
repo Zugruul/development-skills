@@ -7,16 +7,18 @@
 
 import {keepLast} from './keep.js';
 import {canShareAll} from './standup.js';
-import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
+import type {Lane, MergeStatus, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const MERGE_STATUSES: readonly MergeStatus[] = ['ready', 'blocked', 'draft', 'merged', 'closed'];
 const STATUSES: readonly StandupStatus[] = ['in_progress', 'in_review', 'blocked', 'needs_you'];
 
 function pr(v: unknown): StandupPr | null {
   if (!isObject(v) || typeof v['n'] !== 'number' || typeof v['url'] !== 'string') return null;
-  return {n: v['n'], url: v['url'], ...(v['conflict'] === true ? {conflict: true} : {})};
+  const status = MERGE_STATUSES.find((s) => s === v['merge_status']);
+  return {n: v['n'], url: v['url'], ...(status ? {merge_status: status} : {}), ...(v['conflict'] === true ? {conflict: true} : {})};
 }
 
 function lanes(v: unknown): StandupLaneRef[] {

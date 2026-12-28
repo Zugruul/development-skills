@@ -32,7 +32,7 @@ const NOW = '2026-03-20T10:00:00Z';
 const url = (n: number): string => `https://forge.invalid/acme/garden/pull/${n}`;
 const pr = (number: number, merge_status: MergeStatus | null, extra: Partial<PullRequest> = {}): PullRequest =>
   ({number, url: url(number), state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null, merge_status, ...extra});
-const PRS: readonly PullRequest[] = [pr(11, 'ready'), pr(12, 'blocked'), pr(13, 'draft', {isDraft: true}), pr(14, 'merged', {state: 'MERGED'}), pr(15, 'closed', {state: 'CLOSED'}), pr(16, null)];
+const PRS: readonly PullRequest[] = [pr(11, 'ready'), pr(12, 'blocked'), pr(13, 'draft', {isDraft: true}), pr(14, 'merged', {state: 'MERGED', headRefOid: 'abc'}), pr(15, 'closed', {state: 'CLOSED'}), pr(16, null)];
 /** The colour of each number, by name; #16 is not known: the link colour. */
 const WANT: Readonly<Record<string, ColorName>> = {'#11': 'green', '#12': 'amber', '#13': 'blue', '#14': 'purple', '#15': 'red', '#16': 'blue'};
 const BASE = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;

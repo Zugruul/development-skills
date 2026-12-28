@@ -29,7 +29,7 @@ export function linkUrl(open: string): string {
 export function SegText({s, hoverOpen = null}: {readonly s: Line[number]; readonly hoverOpen?: string | null}) {
   const bg = s.bg === 'select' ? theme.selectBg : color(s.bg);
   if (s.pr) {
-    const pr = s.open ? <PrNumber text={s.text} url={s.open} hovered={s.open === hoverOpen} /> : <Text color={prColor[s.pr]}>{s.text}</Text>;
+    const pr = s.open ? <PrNumber text={s.text} url={s.open} hovered={s.open === hoverOpen} tone={s.pr} /> : <Text color={prColor[s.pr]}>{s.text}</Text>;
     return bg ? <Text backgroundColor={bg}>{pr}</Text> : pr;
   }
   if (!s.open && (s.lane || s.epic)) return <Text color={color(s.color)} backgroundColor={bg} bold={s.bold} underline>{s.text}</Text>;
