@@ -306,6 +306,7 @@
 #                                                 by the user's answer
 #               [--profile P] (with --id: the data rules profile the agent started with, data-rules.sh
 #               pick) | --entry N --verified (its own verify check said VERIFIED: verified_at)
+#               [--agent-command NAME] (with --id: the registered command the agent runs, src/agentcmd.sh)
 #   lane.sh mark --lane L --tags T [--from TEXT]  the lane's data mark (.data: {tags, from}): T is a list of
 #                                                 phi, pii and baa, added to the tags it has (a mark is never
 #                                                 removed while the lane is open). Prints MARKED <lane> <tags>.
@@ -579,7 +580,7 @@ typewords="" person="" goal="" why="" brief="" from="" title="" gen="" purpose="
 pwithdraw=0 qheld=false qopened=false planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
-tags="" profile="" verified=0
+tags="" profile="" agentcmd="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
 while [ $# -gt 0 ]; do
@@ -694,6 +695,7 @@ while [ $# -gt 0 ]; do
         --not-ours) notours=1; shift ;;
         --tags) need_value "$1" $#; tags="$2"; shift 2 ;;
         --profile) need_value "$1" $#; profile="$2"; shift 2 ;;
+        --agent-command) need_value "$1" $#; agentcmd="$2"; shift 2 ;;
         --verified) verified=1; shift ;;
         --intent) intent=1; shift ;;
         --extra) extra=1; shift ;;
@@ -2686,7 +2688,7 @@ own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
     [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
-    ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr} | with_entries(select(.value != ""))')"
+    ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" --arg c "$agentcmd" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr, command: $c} | with_entries(select(.value != ""))')"
     # --extra: a worktree the lane's agent made for more work of the same lane (references/worktree-options.md):
     # a pure Git worktree, no workspace; never the lane's own checkout
     if [ "$extra" -eq 1 ]; then

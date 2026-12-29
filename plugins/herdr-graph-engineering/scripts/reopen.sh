@@ -21,6 +21,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/agy.sh
 . "$HERE/src/agy.sh"
+# shellcheck source=src/agentcmd.sh
+. "$HERE/src/agentcmd.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -51,6 +53,9 @@ IFS=$'\t' read -r kind sid cwd <<<"$rec"
 # the folder the agent starts in: the recorded one, else the lane's worktree, else the repository
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not))][-1].path // ""' <<<"$lj")"
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
+# the registered command it ran (src/agentcmd.sh): its chat resumes only there
+acmd="$(agentcmd_of "$lj" "$name")"
+[ -z "$acmd" ] || agentcmd_run "$acmd" >/dev/null || die "NOT REOPENED: $(agentcmd_missing "$acmd")" 6
 AGY_WARN=""
 case "$kind" in
     claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
@@ -96,9 +101,13 @@ else
     [ -n "$pane" ] || die "NOT REOPENED: herdr gave no pane for tab $tab"
     record=1
 fi
-[ "$record" -eq 0 ] || { entry="$(own --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"; [ -n "$entry" ] || die "the intent of an agent start could not be recorded"; }
+[ "$record" -eq 0 ] || { entry="$(own --kind agent --intent --id "$name" ${acmd:+--agent-command "$acmd"} | awk '/^ENTRY/ {print $2}')"; [ -n "$entry" ] || die "the intent of an agent start could not be recorded"; }
 wait_s="${HERDR_GRAPH_START_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
+if [ -n "$acmd" ] && ! out="$(agentcmd_pane "$pane" "$acmd" "$kind" "$wait_s")"; then
+    [ "$record" -eq 0 ] || own --kind agent --entry "$entry" --failed "$out" >/dev/null
+    die "NOT REOPENED: $out"
+fi
 deadline=$((SECONDS + wait_s))
 until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- ${args[@]+"${args[@]}"} 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then

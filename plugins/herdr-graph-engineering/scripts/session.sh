@@ -194,6 +194,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/chatrules.sh"
 # shellcheck source=src/prefs.sh
 . "$HERE/src/prefs.sh"
+# shellcheck source=src/agentcmd.sh
+. "$HERE/src/agentcmd.sh"
 # shellcheck source=src/files.sh
 . "$HERE/src/files.sh"
 # shellcheck source=src/person.sh
@@ -697,7 +699,7 @@ preferredagents)
             update "$ppath = {text: \$t, spec: \$sp}" --arg r "$root" --arg l "$lane" --arg t "$ptext" --argjson sp "$spec"
             printf 'PREFERRED-AGENTS %s for %s\n' "$ptext" "$where"
             for k in $(jq -r '[.default, (.scenarios // {})[]] | map(select(type == "array")) | add // [] | unique | .[]' <<<"$spec"); do
-                command -v "$k" >/dev/null 2>&1 || printf 'NOTE %s is not installed here: kind.sh ignores it, with a warning, until it is\n' "$k"
+                agentcmd_installed "$k" || printf 'NOTE %s is not installed here: kind.sh ignores it, with a warning, until it is\n' "$k"
             done ;;
     esac ;;
 gate-policy)

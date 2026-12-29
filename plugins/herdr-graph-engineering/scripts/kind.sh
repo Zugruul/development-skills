@@ -42,6 +42,15 @@
 # role group review, a role whose name holds "review", a pick with --not, or a second opinion) it stays behind every other allowed kind, the implementer's
 # too: there it runs by --kind, a standing choice, or a preference or a role file that names only agy.
 # A lane's input add_dirs gives its agents more folders (--add-dir: claude, codex, agy).
+# A registered command (src/agentcmd.sh) is a name of the user's own for a command that follows the CLI
+# schema of claude, codex or opencode. Every place that takes a kind takes the name:
+#   kind.sh register NAME --schema claude|codex|opencode [--command C]   C: an executable name or an
+#                    absolute path (default NAME); the same NAME again replaces it
+#   kind.sh unregister NAME
+#   kind.sh commands           COMMAND <name> schema <kind> runs <command> [(not installed)]
+# A pick of one prints KIND <its schema>, COMMAND <name> <path> and the schema's ARGS. Like agy it runs
+# only when the user names it (on-request in the list). For a review it counts as its schema's kind. No
+# data-rules profile covers it, so it never runs work with a data mark.
 # --model M (the engine: the lane's input model.<node>, else model) wins over the role's model:.
 # Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
 # session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
@@ -59,10 +68,56 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/prefs.sh"
 # shellcheck source=src/agy.sh
 . "$HERE/src/agy.sh"
+# shellcheck source=src/agentcmd.sh
+. "$HERE/src/agentcmd.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS] [--model M]"
+USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS] [--model M] | register NAME --schema claude|codex|opencode [--command C] | unregister NAME | commands"
+# The kinds herdr supports, from `herdr agent start --help` ("[possible values: a, b, c]").
+supported_kinds() {
+    ! herdr_bin || hx agent start --help 2>/dev/null | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | head -1 | tr -d ' ' | tr ',' ' '
+}
+case "${1:-}" in
+    register)
+        require_tools jq
+        [ $# -ge 2 ] || usage "$USAGE"
+        name="$2" schema="" cmd="$2"; shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --schema) need_value "$1" $#; schema="$2"; shift 2 ;;
+                --command) need_value "$1" $#; cmd="$2"; shift 2 ;;
+                *) usage "$USAGE" ;;
+            esac
+        done
+        [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "NOT REGISTERED: a name is lower-case letters, digits and -, at most 32, and starts with a letter" 2
+        case " $AGENTCMD_SCHEMAS agy $(supported_kinds) " in *" $name "*) die "NOT REGISTERED: $name is a built-in agent kind; take another name" 2 ;; esac
+        # a word of the preferred-agents grammar (review, any, only) could never be named there
+        [ "$(prefs_parse "$name" 2>/dev/null | jq -c .default)" = "[\"$name\"]" ] || die "NOT REGISTERED: $name is a word of the preferred-agents setting; take another name" 2
+        case " $AGENTCMD_SCHEMAS " in *" ${schema:-none} "*) ;; *) die "NOT REGISTERED: --schema must be one of: $AGENTCMD_SCHEMAS" 2 ;; esac
+        agentcmd_ok "$cmd" || die "NOT REGISTERED: --command must be an executable name or an absolute path, with no arguments and no shell characters" 2
+        # shellcheck disable=SC2016  # jq variables
+        agentcmd_save '. + {($n): {schema: $s, command: $c}}' --arg n "$name" --arg s "$schema" --arg c "$cmd" || exit 1
+        printf 'REGISTERED %s schema %s runs %s\n' "$name" "$schema" "$cmd"
+        agentcmd_run "$name" >/dev/null || printf 'NOTE %s\n' "$(agentcmd_missing "$name")"
+        exit 0 ;;
+    unregister)
+        require_tools jq
+        [ $# -eq 2 ] || usage "$USAGE"
+        [ -n "$(agentcmd_get "$2" schema)" ] || die "NOT REGISTERED: $2 (kind.sh commands lists them)" 6
+        # shellcheck disable=SC2016  # jq variables
+        agentcmd_save 'del(.[$n])' --arg n "$2" || exit 1
+        printf 'UNREGISTERED %s: a setting or lane that still names it treats it as a kind that is not installed\n' "$2"
+        exit 0 ;;
+    commands)
+        require_tools jq
+        [ $# -eq 1 ] || usage "$USAGE"
+        agentcmd_json >/dev/null || die "$(agentcmd_file) is not a valid file of agent commands"
+        for name in $(agentcmd_names); do
+            printf 'COMMAND %s schema %s runs %s%s\n' "$name" "$(agentcmd_get "$name" schema)" "$(agentcmd_get "$name" command)" "$(agentcmd_run "$name" >/dev/null || printf ' (not installed)')"
+        done
+        exit 0 ;;
+esac
 role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0 data="" model_over=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -113,16 +168,22 @@ effort="$(printf '%s' "$front" | jq -r '.effort // empty')"
 case "$effort" in *[!abcdefghijklmnopqrstuvwxyz]*) die "ROLE: effort of $rfile must be one word (low, medium, high)" 6 ;; esac
 kinds="$(printf '%s' "$front" | jq -r '(.kind // ["claude"]) | if type == "array" then .[] else . end')"
 
-# The kinds herdr supports, from `herdr agent start --help` ("[possible values: a, b, c]").
-supported=""
-if herdr_bin; then
-    supported="$(hx agent start --help 2>/dev/null | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | head -1 | tr -d ' ' | tr ',' ' ')"
-fi
+supported="$(supported_kinds)"
+# the registered commands: base NAME is the built-in kind behind a name (a built-in kind: itself)
+regs="$(agentcmd_names | tr '\n' ' ')"
+[ -z "$regs" ] || regs=" $regs"
+is_reg() { case "$regs" in *" $1 "*) ;; *) return 1 ;; esac; }
+base() { if is_reg "$1"; then agentcmd_get "$1" schema; else printf '%s\n' "$1"; fi; }
+[ -z "$not" ] || not="$(base "$not")"
 note=""
 [ -n "$supported" ] || note="NOTE herdr did not list its supported kinds; only the role's kinds ($(printf '%s' "$kinds" | tr '\n' ' ' | sed 's/ $//')) were checked"
 
 present() { # kind -> 0 when herdr supports it (or herdr gave no list) and it is on PATH
     case "$without" in *" $1 "*) return 1 ;; esac
+    if is_reg "$1"; then
+        [ -z "$supported" ] || case " $supported " in *" $(base "$1") "*) ;; *) return 1 ;; esac
+        agentcmd_run "$1" >/dev/null; return
+    fi
     if [ -n "$supported" ]; then
         case " $supported " in *" $1 "*) ;; *) return 1 ;; esac
     fi
@@ -171,6 +232,10 @@ case "$pval" in
         fi ;;
 esac
 allowed="${allowed# }"
+not_installed() { # kind -> the refusal for a kind that is not there
+    if is_reg "$1" && ! agentcmd_run "$1" >/dev/null; then die "$(agentcmd_missing "$1")" 6; fi
+    die "NOT INSTALLED: $1 is not an installed kind herdr supports, nor a registered command (kind.sh commands)" 6
+}
 installed() { # kind -> 0 when it is present and the preference allows it
     present "$1" || return 1
     [ -z "$allowed" ] || case " $allowed " in *" $1 "*) ;; *) return 1 ;; esac
@@ -201,13 +266,19 @@ candidates() {
     }
     if [ "$agy_only" = 1 ] && [ "$not" != agy ] && installed agy; then add agy on-request "the only kind that the user names here"; fi
     for k in $(jq -r '.val | if type == "array" then .[] else empty end' <<<"$ppick"); do
-        [ "$k" != "$not" ] && installed "$k" && add "$k" "" "first in preferred-agents ($pscope)${not:+, differs from the implementer ($not)}"
+        [ "$(base "$k")" != "$not" ] && installed "$k" && add "$k" "" "first in preferred-agents ($pscope)${not:+, differs from the implementer ($not)}"
     done
     for k in $kinds; do
-        [ "$k" != "$not" ] && installed "$k" && add "$k" "" "in the role's kind list${not:+, differs from the implementer ($not)}"
+        [ "$(base "$k")" != "$not" ] && installed "$k" && add "$k" "" "in the role's kind list${not:+, differs from the implementer ($not)}"
     done
     for k in $supported; do
         [ "$k" != "$not" ] && installed "$k" && add "$k" "" "installed, not in the role's kind list${not:+, differs from the implementer ($not)}"
+    done
+    # a registered command that the user names (the setting, a role file) and that is the --not kind by its schema
+    for k in $(jq -r '.val | if type == "array" then .[] else empty end' <<<"$ppick") $kinds; do
+        if [ -n "$not" ] && is_reg "$k" && [ "$(base "$k")" = "$not" ] && installed "$k"; then
+            add "$k" same-kind "a registered command of the implementer's kind ($not); the review would be same-model"
+        fi
     done
     if [ -n "$not" ] && installed "$not" && { [ "$not" != agy ] || [ "$agy_last" = 0 ]; }; then
         if [ -z "$rec" ]; then
@@ -217,6 +288,9 @@ candidates() {
         fi
     fi
     if [ "$agy_last" = 1 ] && installed agy; then add agy on-request "never picked by itself here; it runs when the user chooses it"; fi
+    for k in $regs; do
+        if installed "$k"; then add "$k" on-request "a registered command (schema $(base "$k")); it runs when the user chooses it"; fi
+    done
 }
 
 standing() { # -> the session's standing kind for the role, or nothing
@@ -254,7 +328,8 @@ dkinds="" dwhy=""
 if [ -n "$dtags" ] && [ -n "$list" ]; then
     # shellcheck disable=SC2013  # kind names are single words
     for k in $(cut -f1 <<<"$list"); do
-        if o="$(bash "$HERE/data-rules.sh" pick --kind "$k" --tags "$dtags" 2>&1)"; then dkinds="$dkinds $k"
+        if is_reg "$k"; then dwhy="$dwhy${dwhy:+; }no profile covers the registered command $k"
+        elif o="$(bash "$HERE/data-rules.sh" pick --kind "$k" --tags "$dtags" 2>&1)"; then dkinds="$dkinds $k"
         else dwhy="$dwhy${dwhy:+; }$(head -1 <<<"$o")"; fi
     done
     [ -n "$dkinds" ] || die "NO ALLOWED PROFILE: no installed kind has a profile that may handle $dtags ($dwhy)" 6
@@ -266,8 +341,12 @@ fi
 data_ok() { # kind -> 0 when the data rules let it run this pick
     [ -z "$dtags" ] || case "$dkinds " in *" $1 "*) ;; *) return 1 ;; esac
 }
-if [ -z "$diversity" ] && [ -n "$not" ] && [ -n "$allowed" ] && [ "$allowed" = "$not" ] && installed "$not"; then
-    diversity="DIVERSITY-OFF: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $not for $pkey; a fresh $not agent runs this $role, so kind diversity is off"
+only_not() { # 0 when every allowed kind is the --not kind, itself or by the schema of a registered command
+    local k
+    for k in $allowed; do [ "$(base "$k")" = "$not" ] || return 1; done
+}
+if [ -z "$diversity" ] && [ -n "$not" ] && [ -n "$allowed" ] && only_not; then
+    diversity="DIVERSITY-OFF: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $allowed for $pkey; a fresh $not agent runs this $role, so kind diversity is off"
 fi
 prefs_lines() {
     [ "$pkey" = none ] || printf 'PREFERRED %s (%s, %s)\n' "${allowed:-any}" "$pscope" "$pkey"
@@ -292,7 +371,7 @@ case "$mode" in
                 echo "STANDING-UNAVAILABLE $s: outside preferred-agents ($pscope); ask again"
             elif ! installed "$s"; then
                 echo "STANDING-UNAVAILABLE $s: not installed or left out; ask again"
-            elif [ "$s" = "$not" ]; then
+            elif [ "$(base "$s")" = "$not" ]; then
                 echo "STANDING-UNAVAILABLE $s: the implementer's kind; ask again"
             else
                 echo "STANDING $s"
@@ -303,7 +382,7 @@ case "$mode" in
         exit 0 ;;
     remember)
         ! present "$choice" || installed "$choice" || not_preferred "$choice"
-        installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
+        installed "$choice" || not_installed "$choice"
         mkdir -p "$(dirname "$session")"
         tmp="$(mktemp "$session.XXXXXX")" || die "could not write next to $session"
         { [ -f "$session" ] && awk -v r="$role" '$1 != r' "$session"; printf '%s %s\n' "$role" "$choice"; } >"$tmp" && mv "$tmp" "$session"
@@ -313,23 +392,26 @@ esac
 
 if [ -n "$choice" ]; then
     ! present "$choice" || installed "$choice" || not_preferred "$choice"
-    installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
+    installed "$choice" || not_installed "$choice"
     data_ok "$choice" || die "NO ALLOWED PROFILE: $choice has no profile that may handle $dtags ($dwhy)" 6
-    if [ -n "$not" ] && [ "$choice" = "$not" ] && [ "$sameok" -eq 0 ]; then
+    if [ -n "$not" ] && [ "$(base "$choice")" = "$not" ] && [ "$sameok" -eq 0 ]; then
         other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" && $2 != "on-request" {print $1; exit}')"
         [ -z "$other" ] || die "SAME KIND: $choice is the implementer's kind and $other is allowed; a review is never by the implementer's kind while another kind is allowed (pick another kind; the user's own same-model pick: --same-kind-ok)" 6
     fi
     pick="$choice"
 else
     s="$(standing)"
-    if [ -n "$s" ] && [ "$s" != "$not" ] && installed "$s" && data_ok "$s"; then
+    if [ -n "$s" ] && [ "$(base "$s")" != "$not" ] && installed "$s" && data_ok "$s"; then
         pick="$s"
     else
         pick="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "on-request" {print $1; exit}')"
-        [ -n "$pick" ] || die "NO KIND: only agy is left for $role, and it runs only when the user names it (preferred-agents, their own role file, or --kind agy)" 6
+        [ -n "$pick" ] || die "NO KIND: only $(cut -f1 <<<"$list" | paste -sd' ' -) is left for $role, and it runs only when the user names it (preferred-agents, their own role file, or --kind $(head -1 <<<"$list" | cut -f1))" 6
     fi
 fi
 prefs_lines
+# from here on the pick is a built-in kind: a registered command runs as its schema
+pcmd=""
+! is_reg "$pick" || { pcmd="$pick"; pick="$(base "$pick")"; }
 # the data rules' DIVERSITY-OFF (the only allowed kind) replaces SAME-KIND; a same-model pick on
 # marked work that another allowed kind could run keeps it
 [ -z "$not" ] || [ "$pick" != "$not" ] || [ -n "$ddiv" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
@@ -359,12 +441,13 @@ esac
 plines=""
 if [ -n "$dtags" ]; then
     plines="$(bash "$HERE/data-rules.sh" pick --kind "$pick" --tags "$dtags" 2>&1)" || die "NO ALLOWED PROFILE: $(head -1 <<<"$plines")" 6
-elif [ -f "$dr_rules" ]; then
+elif [ -f "$dr_rules" ] && [ -z "$pcmd" ]; then
     plines="$(bash "$HERE/data-rules.sh" pick --kind "$pick" --tags none 2>/dev/null | grep '^PROFILE ')" || plines=""
 fi
 pargs="$(sed -n 's/^ARG //p' <<<"$plines" | paste -sd' ' -)"
 [ -z "$pargs" ] || args="${args:+$args }$pargs"
 printf 'KIND %s\nARGS %s\nROLE %s (%s)\n' "$pick" "$args" "$rfile" "${found##*	}"
+[ -z "$pcmd" ] || printf 'COMMAND %s %s\n' "$pcmd" "$(agentcmd_run "$pcmd")"
 [ -z "$plines" ] || grep -E '^(PROFILE|ENV) ' <<<"$plines"
 if [ "$access" = read ] && [ "$held" = 1 ]; then
     echo "GUARD agy: agy refuses a write in the checkout to its file tools, and its sandbox refuses it to a command; a command that runs outside the sandbox is not held, so the checkout must still be unchanged after the node"
