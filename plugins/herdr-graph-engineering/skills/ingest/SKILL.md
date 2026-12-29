@@ -23,7 +23,7 @@ An ingest lane runs no agent and costs no tokens: each engine tick runs `ingest.
 5. Ask once to confirm, with AskUserQuestion: the source, the scope, the query, the lane name, the mode (propose by default; auto only on the user's word), the gate and the caps (`max-active 1`, `max-starts-per-hour 2`). Options: **Start it**, then **Change something**. No answer is no start.
 6. Run `bash "../../scripts/ingest.sh" new --repo <repo> <the arguments> --gate "<approved gate>"`. `INGEST <lane> <source>/<instance>` means it runs; the next engine tick fetches. `NAME CLASH` asks for `--lane`; `MISSING GATE` for `--gate`; `BAD SLUG` names the rule.
 
-The setting `writeback` (a comment or a label upstream) stays off: it is not built. Never offer it.
+The ingest lane never writes upstream. The setting `writeback` says who writes its tasks' statuses back: `lifecycle` (the default: the repository's lifecycle, `../../references/lifecycle.md`, through the protected write path and the user's allow) or `none` (read only). To have statuses written, set up a lifecycle with the `lifecycle` skill; never offer another way.
 
 ## Steer one
 
