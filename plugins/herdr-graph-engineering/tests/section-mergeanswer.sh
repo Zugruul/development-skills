@@ -12,12 +12,13 @@ mwlane ans 10
 mwlane keep 11
 mwlane shut 12
 mwtick >/dev/null
+# the merge question of an older release: its answer still counts
+for l in ans keep shut; do yq -i '.questions = [{"id": 1, "kind": "merge", "text": "Merge it?", "at": "2026-01-01T00:00:00Z", "asked_at": null, "answer": null, "options": ["Merge it", "Keep it open"]}]' "$MW_DIR/$l.yaml"; done
 
-echo "== mergeanswer: AFK never answers it =="
+echo "== mergeanswer: only the user answers it, with AFK on too =="
 mw session afk on >/dev/null 2>&1
 id="$(mwl ans '.questions[] | select(.kind == "merge") | .id')"
-check "an AFK answer" "no AFK answer" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --by afk --text "Merge it" 2>&1)"
-check "the merge answer under AFK" "REFUSED: never under AFK" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --text "Merge it" 2>&1)"
+check "an answer of the orchestrator" "the merge follows auto-merge; recorded as ready to merge" "$(mw lane answer --repo "$MW_REPO" --lane ans --id "$id" --by orchestrator --text "Merge it" 2>&1)"
 mw session afk off >/dev/null 2>&1
 check "the question stays open" "1" "$(mwq ans merge)"
 
@@ -35,13 +36,13 @@ check "the answer merges" "MERGED ans https://github.com/o/r/pull/10" "$out"
 check "one merge call" "1" "$(grep -c "^pr merge .*/10 " "$MW_TMP/gh.log")"
 check "the question has the answer" "Merge it user" "$(mwl ans '.questions[] | select(.kind == "merge") | .answer + " " + .answered_by')"
 
-echo "== mergeanswer: a closed or merged pull request is final =="
+echo "== mergeanswer: a closed or merged pull request is never merged again =="
 mwpr shut 12 CLOSED MERGEABLE
 check "closed: refused" "the pull request is CLOSED: that is final" "$(mwword shut)"
 yq -i '.facts.pr.state = "CLOSED"' "$MW_DIR/shut.yaml"
 mwn node --repo "$MW_REPO" --lane shut --node impl --status running
 mwtick >/dev/null
-check "closed: a new run does not open it" "done draft" "$(mwl shut '.state + " " + .definition.pr')"
+check "closed: a new run opens the lane again, the merge stays refused" "working draft" "$(mwl shut '.state + " " + .definition.pr')"
 check "closed: the merge question is over" "0" "$(mwq shut merge)"
 mwpr keep 11 MERGED MERGEABLE
 check "merged: refused" "the pull request is MERGED" "$(mwword keep)"

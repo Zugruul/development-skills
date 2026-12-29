@@ -5,6 +5,7 @@
 import type {PrTone} from './derive.js';
 import type {BoardAct} from './ingest-board.js';
 import type {LookKind} from './look.js';
+import {CONFLICT_MARK} from './pr-mark.js';
 import type {Screen} from './types.js';
 
 /** Colour names; ui/theme.ts maps them to terminal colours. */
@@ -22,6 +23,9 @@ export interface Seg {
   readonly bg?: ColorName | 'select';
   readonly bold?: boolean;
   readonly inverse?: boolean;
+  /** The number of a pull request that conflicts, and the red * after it (model/pr-mark.ts withMarks). */
+  readonly conflict?: true;
+  readonly star?: true;
   /** A click opens this URL or file (a link in a report, the report file itself). */
   readonly open?: string;
   /** A piece of a pull request line: drawn as ui/PrLink.tsx draws it, in the colour of this tone; with `open`, the number (the link). */
@@ -81,6 +85,9 @@ export interface Seg {
 }
 
 export type Line = readonly Seg[];
+
+/** The red * after the number of a pull request that conflicts. */
+export const MARK_SEG: Seg = {text: CONFLICT_MARK, color: 'red', star: true};
 
 export const seg = (text: string, color?: ColorName, bold = false): Seg => ({text, color, bold});
 

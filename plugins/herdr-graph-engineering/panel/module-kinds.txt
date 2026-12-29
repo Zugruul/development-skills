@@ -28,6 +28,7 @@ data model/monitor.ts
 data model/ingest.ts
 data model/ingest-board.ts
 data model/stream-history.ts
+data model/lane-yaml.ts
 data model/pctl.ts
 data model/scroll.ts
 data model/geometry.ts
@@ -64,12 +65,16 @@ data state/epics.ts
 data state/in-place.ts
 data state/servers.ts
 data model/servers.ts
+data state/terminals.ts
+data model/terminals.ts
 data state/screen-state.ts
 
 cell model/rows.ts
 cell model/rows-cache.ts
 cell model/servers-cells.ts
+cell model/terminals-cells.ts
 cell model/lines.ts
+cell model/pr-mark.ts
 cell model/detail-lines.ts
 cell model/lifecycle-lines.ts
 cell model/popup-lines.ts
@@ -102,5 +107,6 @@ cell model/next-move-cells.ts
 cell model/afk-card-cells.ts
 cell model/epics-cells.ts
 cell model/editor-cells.ts
+cell state/conflict-shown.ts
 cell state/context.ts
 cell state/hit.ts

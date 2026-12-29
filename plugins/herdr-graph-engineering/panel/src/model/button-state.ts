@@ -3,7 +3,7 @@
 // works, and none is bright and does nothing. Pure.
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
-import {openRequests, type RequestRef} from './requests.js';
+import {answerable, PANE_ONLY, openRequests, type RequestRef} from './requests.js';
 import {closableIngest} from './ingest.js';
 import {closableMonitor} from './monitor.js';
 import type {Lane} from './types.js';
@@ -49,7 +49,9 @@ export function buttonOff(q: ButtonQuery): string {
       return focusTarget(q.lane) ? '' : `no live agent in ${q.lane.lane} to focus`;
     case 'answer': {
       if (!q.lane) return 'nothing to answer here';
-      const kinds = q.ref ? [q.ref.kind] : openRequests(q.lane).map((r) => r.ref.kind);
+      if (q.ref?.kind === 'block') return PANE_ONLY;
+      const kinds = q.ref ? [q.ref.kind] : answerable(q.lane).map((r) => r.ref.kind);
+      if (!kinds.length && openRequests(q.lane).length) return PANE_ONLY;
       if (!kinds.length) return `${q.lane.lane} asks nothing`;
       // a decision of the ui-design hub is answered on its page, not through the orchestrator
       return kinds.includes('ui') ? '' : noOwner(q.lane, 'answer');

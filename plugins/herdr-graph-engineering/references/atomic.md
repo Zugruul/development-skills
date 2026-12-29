@@ -8,14 +8,14 @@ The graph: `open` (an empty commit and a draft pull request, before any code) â†
 
 ### The offer
 
-Show this text in the lane type question for **each** `atomic` lane, exactly, in the preview of the `atomic` option (without a preview, in the details file the question names), with the push remote, its URL (`git remote get-url --push <remote>`, with any user name or token removed), the lane branch, the base and the quick command:
+Say this text, exactly, when the user names `atomic`, with the push remote, its URL (`git remote get-url --push <remote>`, with any user name or token removed), the lane branch, the base and the quick command:
 
 > This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase.
 
 - With `quick=none`, add: "Per-commit checks are only the agent's claim."
 - When the repository does not permit rebase (`merge.sh check` says so: it reads `settings.rebaseMergeAllowed` from the facts cache, `gh-facts.json`; no `gh api` call of your own), the offer says so, with the two choices left (`merge`, `squash`).
 - The push rules are role text, not a technical guard: when you cannot confirm that the default branch is protected, say so in the offer.
-- This question always comes, also with a standing approval. An `atomic` lane starts only from the user's answer to the lane type question. A standing approval or AFK never selects it for them. The lane approval, when it comes, shows the same text again, with the gate and the pull request body.
+- An `atomic` lane starts only on the user's words: say these rules when they name it. The router never picks it. The approval of the lane shows the same text again, with the gate and the pull request body.
 - The push remote: `../../references/router.md`, "The push remote". Ask when it is not clear, or differs from the remote of the base.
 
 ### The implementer's brief
@@ -34,16 +34,16 @@ Open ids are this round's ids that have no commit yet, without waived and duplic
 
 `commit-check.sh` runs the lane's quick command (`.inputs.quick`) at every commit of `<base>..HEAD` in a temporary worktree. With `quick=none` it prints `PER-COMMIT CHECK OFF` and passes: the pull request body and the report say that the check was off, and the reviewer runs a quick command for each commit in its own temporary worktree (`git worktree add --detach`), or says that it did not. It never checks out a commit in the lane checkout. It checks no merge commit, and each commit on its old base only.
 
-`commits` has **no retry edge**: a new commit cannot repair a pushed commit. When it fails, `lane.sh retry --node commits` prints `NO RETRY`: ask, with these four choices. The lane never rewrites history; only the user can, outside the lane.
+`commits` has **no retry edge**: a new commit cannot repair a pushed commit. When it fails, `lane.sh retry --node commits` prints `NO RETRY`: decide with these four choices. A network or tool failure: the first one. The second and the third change a check of the user (`limit`): only their words. The lane never rewrites history; only the user can, outside the lane.
 
-- **Run the gate again** (a network or tool failure): after `lane.sh answer`, record the node `--status waiting`.
+- **Run the gate again** (a network or tool failure): record the node `--status waiting`.
 - **The quick command is wrong**: the user approves a new one; `lane.sh set --lane L --key quick --value "<command>"` (only after that approval), send the new command to the implementer, and run the gate again.
 - **Accept the broken commit**: `lane.sh note --lane L --text "accept-broken <sha>: <the user's words>"`, then run the gate again. This changes the merge.
 - **Stop the lane**.
 
 ### Review rounds
 
-The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer --not <the implementer's kind> --repo <repo> --lane <lane>`, the user picks the kind as usual. The same kind only when no other is available; the report then says `same-model`. Rounds go on until `pass`, within the retry budget.
+The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer --not <the implementer's kind> --repo <repo> --lane <lane>`; take the recommended kind. The same kind only when no other is available; the report then says `same-model`. Rounds go on until `pass`, within the retry budget.
 
 | Finding class | Meaning | Verdict | Where it goes |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer -
 | Waived | a fix finding the user rejects | never `changes` | `lane.sh note --lane L --text "waive <id>: <the user's words>"` |
 
 - With only history notes, the verdict is `pass`. Repairing one means a person rewrites history: ask only whether they want that. The lane does not do it; a squash merge is the other choice.
-- When the implementer disagrees with a finding, it asks. The user answers **fix** or **waive**; record their words.
+- When the implementer disagrees with a finding, it asks. You answer **fix**. A **waive** drops a finding: only the user's words do that (`limit`).
 - Duplicates: `lane.sh note --lane L --text "duplicate R1-F3=R1-F1"`. The commit uses `R1-F1`; `R1-F3` gets none.
 - When the user waives every finding of a round, `impl` ends with no new commit and the "new commits" check does not apply. The other nodes run again, and the reviewer gets the waived list.
 - A fix that is not complete gets a **new** id in the next round (`R2-F1`) that names the old one, so no id needs two commits.
@@ -89,7 +89,7 @@ The `accept-broken` line replaces the others and recommends nothing: the user de
 Merge main into an `atomic` lane only as the `herdr-graph-engineering:concurrency` skill allows. The head then changed, so `merge.sh` refuses: the gates and the review passed on an older head.
 
 1. Merge `<base>` in the lane checkout. For a conflict, send the implementer a follow-up that tells it to merge `<base>`; run the gates after it.
-2. Only an open lane takes this. A DONE lane takes no new work (the engine moves a lane out of DONE only by a restore): start a follow-up lane instead.
+2. Only an open lane takes this. A DONE lane takes no new work (a new done item or a node that runs again opens it, [closing.md](closing.md), but not for this step): start a follow-up lane instead.
 3. Record `publish`, `commits`, `tests` and `review` as `waiting`. These records use no retry budget.
 4. Run the nodes again. A closed agent tab needs a new agent, with the waived ids, the accepted commits and the last reviewed head.
 

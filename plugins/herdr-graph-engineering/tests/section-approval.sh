@@ -12,7 +12,7 @@ P_REPO="$P_TMP/repo"
 git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 P_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$P_TMP/state" XDG_CONFIG_HOME="$P_TMP/config"
 pa() { local s="$1"; shift; (cd "$P_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_TMP" GH_STUB_DIR="$P_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
-pask() { pa lane ask --repo "$P_REPO" "$@"; }
+pask() { pa lane ask --person access --repo "$P_REPO" "$@"; }
 pl() { pa lane show --repo "$P_REPO" --lane "$1" --json | jq -r "$2"; }
 pv() { pa status --json --repo "$P_REPO" | jq -r --arg l "$1" ".[] | select(.lane == \$l) | $2"; }
 pnode() { pa lane node --repo "$P_REPO" "$@" >/dev/null; }
@@ -24,6 +24,7 @@ printf '# Plan\n\n## TL;DR\n- do it\n' >"$PLAN"
 printf 'notes\n' >"$P_TMP/reports/notes.txt"
 
 # preview: approve needs review, which needs plan (approve needs the plan indirectly)
+pa session add --list standing --text "I approve each plan myself" --limit plan-approval >/dev/null
 pa lane new --repo "$P_REPO" --lane ap --pattern preview --idea x --gate true >/dev/null
 pnode --lane ap --node plan --status "done" --result pass --ref "$PLAN"
 pnode --lane ap --node review --status "done" --result pass --ref "$PLAN"
@@ -113,7 +114,7 @@ check_rc "an unknown purpose is refused" 2 "$rc"
 check "no refused ask was recorded (only the lane's own plan item)" "0" "$(pl ap '[(.questions // [])[] | select(.plan != true)] | length')"
 check "the lane recorded its finished plan at the approval node itself" "1 approve" "$(pl ap '[(.questions // [])[] | select(.plan == true)] | "\(length) \(.[0].node)"')"
 
-out="$(pa lane ask --repo "$P_REPO" --lane ap --node approve --kind human --purpose plan-approval --title "Approve plan" \
+out="$(pa lane ask --person access --repo "$P_REPO" --lane ap --node approve --kind human --purpose plan-approval --title "Approve plan" \
     --text "Approve the plan?" --ref ../reports/ap-plan-r1.md --option Approve --option "Request changes")"
 check "the approval question is recorded" "QUESTION 1" "$out"
 check "its purpose is stored" "plan-approval" "$(pl ap '.questions[0].purpose')"
@@ -150,8 +151,6 @@ check "Approve, the option label, approves" "APPROVE" "$(pa plan-view answer --l
 check "Request changes: <why> is a change request with the why" "REQUEST CHANGES split the step" "$(pa plan-view answer --lane ap --dir "$P_TMP/reports" --text "Request changes: split the step")"
 check "other text stays a change request" "REQUEST CHANGES approve later" "$(pa plan-view answer --lane ap --dir "$P_TMP/reports" --text "approve later")"
 
-echo "== approval: the orchestrate skill records the approval question with its purpose =="
-check "the skill's approval step names the lane's own record (lane.sh plan, ask-plan)" "The lane records it (\`lane.sh plan\`): use its \`ask-plan #N\` question" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "running.md records it with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN/references/running.md")"
 check "a view option is never an --option" "never an --option" "$(cat "$PLUGIN/references/running.md")"
 

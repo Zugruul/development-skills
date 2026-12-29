@@ -13,6 +13,7 @@ import {osc8, PrLink} from './PrLink.js';
 import {linkUrl} from './LinesView.js';
 import {ClosedButtons, SectionHeader} from './SectionHeader.js';
 import {ServerLine, ServersHead} from './ServerView.js';
+import {TerminalLine, TerminalsHead} from './TerminalView.js';
 import {ADD_ONE} from '../model/servers-cells.js';
 import {theme} from './theme.js';
 
@@ -41,12 +42,14 @@ interface Props {
   readonly closed?: ClosedMarks | undefined;
   /** A selected note whose [delete] was clicked: its button reads [confirm deletion?], in red. */
   readonly noteArmed?: boolean;
+  /** The link under the mouse pointer (a server's row only: its ports are links). */
+  readonly hoverLink?: string | null;
   /** A lane head's Look part (model/look-cells.ts laneLook): the spinner and the done count. */
   readonly look?: string | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, look}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, hoverLink = null, look}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -57,13 +60,15 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       : row.lane.section === 'ingestion' && row.lane.ingest
       ? <IngestRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
       : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} startOff={startOff} look={look} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} startOff={startOff} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={row.ref?.kind === 'block' ? '' : start ?? START_MARK} startOff={startOff} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
-    case 'servershead': return <ServersHead row={row} width={width} />;
+    case 'terminalshead': return <TerminalsHead row={row} width={width} />;
+    case 'terminal': return <TerminalLine row={row} selected={selected} width={width} armed={noteArmed} />;
+    case 'servershead': return <ServersHead row={row} width={width} selected={selected} />;
     case 'serversnone': return <Text color={theme.grey} wrap="truncate-end">  {ADD_ONE}</Text>;
-    case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} />;
+    case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} hoverLink={hoverLink} />;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
     case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
     case 'notetext': return <Text color={theme.grey} wrap="truncate-end">    │ {row.text}</Text>;
@@ -88,7 +93,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       return (
         <Box width={width}>
           <Box flexShrink={0}><Text color={theme.dim}>{cursor} │ </Text></Box>
-          <Leaf row={row} hovered={hovered} />
+          <Leaf row={row} hovered={hovered} width={width - LEAF_LEFT} />
         </Box>
       );
   }
@@ -101,7 +106,7 @@ function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: 
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
   const button = row.dismiss.kind === 'none' ? ' '.repeat(DISMISS_MARK.length) : dismissButton(mark);
   // [focus] left of [start]: the item points at a pane the user must act in
-  const focus = row.pane ? FOCUS_MARK : '';
+  const focus = row.pane || row.terminal !== undefined ? FOCUS_MARK : '';
   const buttons = (focus ? focus.length + 1 : 0) + start.length + 1 + button.length;
   const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;
@@ -164,13 +169,16 @@ export function dismissButton(mark: RowMark | undefined): string {
   return `[x ${mark.state === 'pending' ? '…' : mark.state === 'done' ? '✓' : '✗'}]`;
 }
 
-function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
+/** The columns before a leaf: "› │ ". */
+const LEAF_LEFT = 4;
+
+function Leaf({row, hovered, width}: {readonly row: Row; readonly hovered: boolean; readonly width: number}) {
   switch (row.kind) {
     case 'goal': return <Text color={theme.cyan} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'chain': return <Text color={theme.fg} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'question': return <Text color={theme.red} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
-    case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
+    case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} conflict={row.conflict === true} width={width} />;
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <ButtonText text={SEND_MARK} /> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter sends it)</Text></Text>;

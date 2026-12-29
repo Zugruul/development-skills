@@ -1,0 +1,23 @@
+<div class="shop"><div role="tablist" class="kinds"><button type="button" role="tab" aria-selected="true" data-testid="a-list">List</button><button type="button" role="tab" aria-selected="false" data-testid="a-empty">Empty</button></div>
+<div class="drawn"></div>
+<div class="extra"><p>Free delivery</p></div>
+<button type="button" class="count" data-testid="a-count">0 times</button></div>
+<script>
+// a design that draws its parts again as new elements; it knows nothing about notes
+(() => {
+  const at = document.currentScript.previousElementSibling, box = at.querySelector('.drawn');
+  let rows = ['Seeds', 'Pots', 'Gloves'], tags = 2, n = 0;
+  const draw = () => {
+    box.innerHTML = rows.map(r => `<div class="row${n % 2 ? ' odd' : ''}"><b>${r}</b> <span>${n} there</span> <button type="button" class="less" aria-label="One less">-</button></div>`).join('') +
+      '<p class="tag">New</p>'.repeat(tags) + (rows.length ? '<button type="button" class="pay" data-testid="a-pay">Pay ' + rows.length + '</button><h3 class="sum">Total</h3>' : '<h3 class="void">Nothing here</h3>');
+  };
+  window.mock = { draw: (r, t = 2) => { rows = r; tags = t; n++; draw(); }, box, at };
+  at.addEventListener('click', e => {
+    const tab = e.target.closest('[role="tab"]');
+    if (tab) { at.querySelectorAll('[role="tab"]').forEach(t => t.setAttribute('aria-selected', String(t === tab))); mock.draw(tab.dataset.testid === 'a-list' ? ['Seeds', 'Pots', 'Gloves'] : []); }
+    if (e.target.matches('.count')) { n++; e.target.textContent = n + ' times'; }
+  });
+  document.addEventListener('design-switch', e => { at.querySelector('.extra').hidden = e.detail.name === 'delivery' && e.detail.value === 'off'; });
+  draw();
+})();
+</script>

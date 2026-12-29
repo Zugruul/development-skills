@@ -44,11 +44,11 @@
 # skipped while one worked, and a live lane runs every tick anyway (skip_settled).
 # claims/, gates/ and merge/ keep the files of every closed lane (hundreds): only the open lanes' are
 # looked at (claims/<lane>/, gates/<lane>/ without its logs, merge/<lane>.json), and closed/cleared/ is
-# not walked. The open lanes are the lane files in the folder now, so a new, restored or renamed lane
+# not walked, nor is earlier/ (the records of earlier lanes, lane.sh earlier_aside). The open lanes are the lane files in the folder now, so a new, restored or renamed lane
 # is looked at from its first tick.
 skip_newer() {
     local s="$1" d="$2" common="$3" st="$4" cfg="$5" f n p pd own=()
-    pd=(\( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json" -o -path "$d/busy.json" -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" -o -path "$d/closed/cleared" \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print)
+    pd=(\( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json" -o -path "$d/busy.json" -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" -o -path "$d/closed/cleared" -o -path "$d/earlier" \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print)
     # the open lanes' own claims, gate files and merge verdicts: a closed lane's stay in these folders
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue

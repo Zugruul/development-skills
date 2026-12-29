@@ -88,7 +88,9 @@
 # Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles, mark, declare), 6
 # denied or undeclared (check), or nothing saved (setup, mark, declare).
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# no dirname: this script runs before each tool call
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=. ;; esac
+HERE="$(cd "$HERE" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 # shellcheck source=src/copies.sh
@@ -99,6 +101,10 @@ copy_handover data-rules.sh ${1+"$@"}
 . "$HERE/src/proc.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/setupguard.sh
+. "$HERE/src/setupguard.sh"
+# shellcheck source=src/searchabove.sh
+. "$HERE/src/searchabove.sh"
 
 USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W] | sanitize --check | fetch-write --lane L --id ID [--format json|md] [--repo DIR] | handoff --lane L --id ID [--repo DIR]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
@@ -2037,6 +2043,13 @@ dr_shell_roots() {
     done
 }
 
+# A hook that runs past the client's limit (20 s) lets the call run. The parts of a call have no limit in
+# number, and some need a process each. So a part that needs one after DR_GUARD_LIMIT seconds is refused:
+# the last parse (DR_PARSE_LIMIT) still ends before the hook limit.
+DR_GUARD_LIMIT=10
+DR_GUARD_T0=0
+dr_in_time() { [ $((SECONDS - DR_GUARD_T0)) -lt "$DR_GUARD_LIMIT" ] || dr_deny "the guard could not read this call in time, so it may not run."; }
+
 # kind call-json covers-json who: deny a protected path or pane the session may not handle
 dr_guard_protected() {
     local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
@@ -2049,6 +2062,7 @@ dr_guard_protected() {
         # rule 1: each word that names the protected folder of a lane folder, or protected/<area> alone
         while IFS= read -r p; do
             [ -n "$p" ] || continue
+            dr_in_time
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
         done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
         # rule 1, a search root above or at the folder: each recursive reader of the call; a cd in
@@ -2062,8 +2076,13 @@ dr_guard_protected() {
                 case "$cdto" in '' | - | '~'* | *'$'* | *'`'*) scwd="/" ;; /*) scwd="$cdto" ;; *) scwd="$scwd/$cdto" ;; esac
                 continue
             fi
+            # no name of a reader of dr_shell_roots in the part: no root, and no process for it
+            case "$seg" in *grep* | *rg* | *ag* | *ack* | *fd* | *find* | *tree* | *du* | *tar* | *zip* | *rsync* | *scp* | *mv* | *7z* | *ls* | *cp*) ;; *) continue ;; esac
+            dr_in_time
             while IFS= read -r root; do
-                [ -z "$root" ] || dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
+                [ -n "$root" ] || continue
+                dr_in_time
+                dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
             done < <(dr_shell_roots "$seg" "$scwd")
         done < <(printf '%s\n' "$norm" | tr '|;&\n' '\n\n\n\n')
         [ -n "$ld" ] || return 0
@@ -2072,6 +2091,7 @@ dr_guard_protected() {
         # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
         while IFS= read -r seg; do
             [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
+            dr_in_time
             id="$(printf '%s' "${BASH_REMATCH[5]}" | tr ' ' '\n' | grep -v '^-' | head -1)"
             need="$(dr_pane_need "$ld" "$id")"
             miss="$(dr_uncovered "$need" "$cv")"
@@ -2138,6 +2158,118 @@ dr_guard_path() {
     [ -z "$miss" ] || dr_deny "this session runs on $who. It may not use the protected folder of a lane marked $miss ($p). An agent on an allowed profile reads it."
 }
 
+# ---- the short check: a shell call that no rule can refuse (references/data-rules.md, "The short check") ----
+
+# It only ever answers "harmless". Any other answer, an error, a time limit or an input it does not know
+# means: run the complete check. It reads the call with the same jq code as the complete check (the
+# classifier, ptyhit, hits, the checks of the rule file), in one process. A call is harmless when:
+#   - the input is one JSON value, a shell call of at most DR_SHORT_MAX characters, all of them printable
+#     ASCII, a tab or a new line;
+#   - its text, without quotes and backslashes and in any case, holds no word that rules 1, 2 and 5 and
+#     the lane-agent rules need for a refusal. This is wider than the rule in each case: the word alone,
+#     anywhere, sends the call to the complete check;
+#   - no word of it is a program that reads or moves a folder tree (dr_shell_roots), and grep, ls and cp
+#     have no option that does;
+#   - it holds no variable, no command substitution and no eval, or no part of it runs a pty wrapper (rule 5);
+#   - rule 4 finds no marked host and no marked command, in each state the rule file can be in: its
+#     answer, and unconfirmed (the built-in vendors too). So the hash of the file is not needed.
+# A new refusal rule for shell calls needs its word here, and its cases in tests/_guardcases.sh.
+DR_SHORT_MAX=16000
+# jq with $client $d (the rule file, null with no file), $b $tags $checks, and the hook input
+DR_SHORT_JQ='
+def classify: '"$DR_GUARD_CLASSIFY_JQ"'
+;
+def problems: '"$DR_VALIDATE_JQ"'
+;
+def status($state): "" as $reason | "" as $code | "" as $file | $b as $builtin | '"$DR_STATUS_JQ"'
+;
+'"$DR_MATCH_LIB"'
+def none_of(f): any(f; .) | not;
+[inputs] | select(length == 1) | .[0] | classify | select(.kind == "shell") | .text as $text
+| select(($text | length) <= $max and ($text | test("[^\\t\\n -~]") | not))
+| ($text | gsub("[\"'"'"'\\\\]"; "")) as $norm | ($norm | ascii_downcase) as $low
+| select(none_of(("data-rules", "data-request", "fetch.sh", "herdr_graph", "protected") as $x | $low | contains($x)))
+| select($low | test("(herdr|hx|hx\\.sh)\\s+pane") | not)
+| select($text | ascii_downcase | test("git(\\s+-c\\s+\\S+)?\\s+(commit|tag)|gh\\s+(pr|issue|release)\\s+(create|edit|comment|review)") | not)
+| [$norm | splits("[|;&\\s]+")] as $words
+| [($words[], ($norm | splits("[|;&\\s()<>{}$`=]+"))) | sub("^.*/"; "")] as $names
+| select(none_of($names[] | IN("rg", "ag", "ack", "ack-grep", "fd", "fdfind", "find", "tree", "du", "tar", "zip", "rsync", "scp", "mv", "7z")))
+| any($words[]; IN("--recursive", "--dereference-recursive", "--directories=recurse", "--archive")) as $long
+| select(none_of(({"grep": "[rR]", "egrep": "[rR]", "fgrep": "[rR]", "zgrep": "[rR]", "ls": "R", "cp": "[rRa]"} | to_entries[]) as $r
+    | any($names[]; . == $r.key) and ($long or any($words[]; test("^-[^-]") and test($r.value)))))
+| select(($norm | test("[$`]|eval") | not) or [ptyhit($norm)] == [false])
+| select($d == null or ([$d | problems] == []))
+| [if $d == null then "missing" else "unconfirmed", $d.answer end | . as $st | $d | status($st) | table(.; $d; $b)] as $tables
+# the hosts and commands of every table together, so that the text is parsed once
+| (reduce ($tables[] | to_entries[]) as $e ({}; .[$e.key].hosts += $e.value.hosts | .[$e.key].commands += $e.value.commands)) as $all
+| select(($tables | length) > 0 and [hits($all; $text)] == [[]])
+| "harmless"'
+
+# The pane of a prepared terminal (terminal.sh) belongs to the user: no agent types there, closes or moves it (nor
+# closes the tab that it has when there is no room below the chat), and none reads it while its command runs, when the user can be at a password prompt. The program in it and the
+# commands of the panel (exec, show, --panel) are not for an agent either. This is no data rule, but this hook is
+# the one that sees each shell call in every client. It reads the words of the call as they are written: a call
+# that hides them on purpose is not caught.
+dr_terminal_guard() { # the tool input
+    local f text open hit
+    case "$1" in *herdr* | *hx.sh* | *terminal.sh*) ;; *) return 0 ;; esac
+    f="$(state_root)/terminals.json"
+    text="$(jq -r '.tool_input | if type == "object" then (.command // .cmd // "") else "" end | if type == "array" then map(tostring) | join(" ") else tostring end' <<<"$1" 2>/dev/null)" || return 0
+    text="$(dr_strip_heredocs "$text")"
+    open="$(jq -r '.terminals[]? | select(.state | IN("waiting", "running")) | (if .side == true then "waiting" else .state end) as $s | ((.pane, .terminal_id) | select(. != "" and . != null) | "\($s) \(.)"), (.tab // "" | select(. != "") | "tab \(.)")' "$f" 2>/dev/null)"
+    # one part of the call a line (split at |, ;, & and brackets), with no quotes and backslashes
+    hit="$(printf '%s\n' "$text" | tr -d "\"'\\" | tr '|;&()`{}' '[\n*]' | awk -v open="$open" '
+        BEGIN { n = split(open, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], p, " "); if (p[1] == "tab") { tabs[p[2]] = 1; tab = 1 } else if (p[2] != "") { state[p[2]] = p[1]; any = 1; if (p[1] == "running") run = 1 } } }
+        {
+            for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)terminal\.sh$/ && (i == 1 || $(i - 1) ~ /^(bash|sh|exec|env|command)$/ || $(i - 1) ~ /=/)) {
+                if ($(i + 1) ~ /^(exec|show)$/) { print "panel"; exit }
+                for (j = i + 1; j <= NF; j++) if ($j == "--panel") { print "panel"; exit }
+            }
+            if (!any) next
+            if (tab) for (i = 1; i < NF; i++) if ($i == "tab" && $(i + 1) == "close") for (j = i + 2; j <= NF; j++) {
+                if ($j in tabs) { print "types"; exit }
+                if ($j ~ /^\$/) { print "variable"; exit }
+            }
+            for (i = 1; i < NF; i++) if ($i ~ /^(pane|agent|terminal)$/) {
+                v = $(i + 1)
+                types = v ~ /^(send-keys|send-text|run|close|move|swap|input|rename|release-agent|prompt|start|attach|session)$/
+                reads = v ~ /^(read|wait-output|wait)$/
+                if (!types && !(reads && run)) continue
+                first = 0
+                for (j = i + 2; j <= NF; j++) {
+                    w = $j
+                    if (w ~ /^--(pane|target|to)=/) sub(/^[^=]*=/, "", w)
+                    else if (w ~ /^-/) continue
+                    else if ($(j - 1) !~ /^--(pane|target|to)$/) { if (first) continue; first = 1 }
+                    if (w in state && (types || state[w] == "running")) { print types ? "types" : "reads"; exit }
+                    if (w ~ /^\$/) { print "variable"; exit }
+                }
+            }
+        }')"
+    case "$hit" in
+        panel) dr_deny "terminal.sh exec, show and --panel are for the user and the graph panel, never for an agent." ;;
+        types) dr_deny "that pane is the user's (terminal.sh list). Only the user types there. To take the step back, or to end a side pane: terminal.sh close --id N." ;;
+        reads) dr_deny "the user can be at a password prompt in that pane, so nothing reads it while the command runs. Its end comes as an event; then terminal.sh result --id N." ;;
+        variable) dr_deny "a pane waits for the user (terminal.sh list), and the target of this Herdr call is a variable. Write the name of the pane, the tab or the agent in the call." ;;
+    esac
+}
+
+# input client -> 0 when the short check proves the call harmless. Its time limit is short, so that the
+# complete check after it still ends before the hook limit.
+dr_guard_harmless() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/data-rules.yaml" doc=null r
+    # a session with a verify file has rules of its own (rule 5): the complete check
+    [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] || return 1
+    # an input too long for it: no parse at all (a call of DR_SHORT_MAX characters, and its other fields)
+    [ "${#1}" -le $((DR_SHORT_MAX * 2)) ] || return 1
+    if [ -f "$f" ]; then
+        doc="$(yq -o=json -I0 '.' "$f" 2>/dev/null)" && [ -n "$doc" ] || return 1
+    fi
+    r="$(DR_PARSE_LIMIT=2; dr_parse_jq -nr --arg client "$2" --argjson max "$DR_SHORT_MAX" --argjson d "$doc" --argjson b "$BUILTIN_VENDORS" \
+        --argjson tags "$DR_TAGS" --argjson checks "$DR_CHECKS" "$DR_SHORT_JQ" <<<"$1" 2>/dev/null)" || return 1
+    [ "$r" = harmless ]
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
@@ -2146,7 +2278,14 @@ cmd_guard() {
             *) usage "$USAGE" ;;
         esac
     done
+    DR_GUARD_T0=$SECONDS
     in="$(cat)"
+    dr_terminal_guard "$in"
+    # the pane of a guided set-up is the user's (src/setupguard.sh)
+    msg="$(setup_guard "$in")"
+    [ -z "$msg" ] || { printf 'DENIED: %s\n' "$msg" >&2; exit 2; }
+    ! dr_guard_harmless "$in" "$client" || exit 0
+    # the complete check
     c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""
     [ -n "$c" ] || dr_deny "the guard could not read this tool call, so it may not run."
     kind="$(jq -r '.kind' <<<"$c")"
@@ -2480,7 +2619,7 @@ cmd_needs() {
     esac
     printf 'DATA RULES %s: %s Run: /herdr-graph-engineering:data-rules\n' "$DR_STATE" "$line"
     text="$line Until then no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs. Type the command below; the setup itself runs in a terminal."
-    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --title "Set the data rules" --text "$text" \
+    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --person access --title "Set the data rules" --text "$text" \
         --prompt "/herdr-graph-engineering:data-rules" >/dev/null 2>&1 || true
 }
 
@@ -2647,13 +2786,13 @@ Allow once starts a fetch agent on that profile in its own tab; the lane gets on
         --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" \
         '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at, state: "asked"}')" \
         "data request $id: $src ($tw) for ${node:-the lane}; it waits for the user"
-    q="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" ${node:+--node "$node"} --kind data-request --source "$id" --title "Data request $id: $src" \
+    q="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" ${node:+--node "$node"} --person secret --kind data-request --source "$id" --title "Data request $id: $src" \
         --text "$text" --option "Allow once (Recommended)" --option "Deny" 2>&1)" || die "the data request question could not be recorded: $(head -1 <<<"$q")" 1
     q="$(awk '/^QUESTION/ {print $2; exit}' <<<"$q")"
     dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg q "$q" '{id: $id, question: ($q | tonumber? // null)}')" "data request $id is question $q"
     [ -z "$act" ] || dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --argjson a "$act" '{id: $id, action: $a}')" "data request $id is a write upstream: $(jq -r .kind <<<"$act")"
     dr_req_audit "$repo" "$lane" "$node" "data request $id: $src ($tw) asked; question $q"
-    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; NEEDS YOU question %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$q"
+    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "NEEDS YOU question $q"
 }
 
 # protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]: the orchestrator's own
@@ -2789,7 +2928,7 @@ cmd_decide_request() {
     [ -n "$words" ] || { printf 'NO WORDS: a data request is decided only with the user'"'"'s own words: --words "<their words>". Nothing is decided.\n'; exit 6; }
     ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     scan="$(printf '%s\n' "$words" | dr_leak_scan)" || { printf 'PROTECTED TEXT: the words hold a protected value; record them without it. Nothing is decided.\n'; exit 6; }
-    ! dr_afk_on || { printf 'TIER 3: a data request waits for the user; AFK is on. Nothing is decided.\n'; exit 6; }
+    ! dr_afk_on || { printf 'FOR THE USER: a data request waits for the user; AFK is on. Nothing is decided.\n'; exit 6; }
     repo="$(repo_or_home "$repo")"
     dr_req_lane "$repo" "$lane"
     st="$(jq -r --arg i "$id" '[(.data_requests // [])[] | select(.id == $i) | .state][0] // ""' <<<"$DR_LJ")"

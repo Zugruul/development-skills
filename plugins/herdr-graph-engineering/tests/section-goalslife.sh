@@ -29,18 +29,18 @@ onode life review skipped >/dev/null
 check "skipped closes an open one" "true" "$(gq life review '.[0].ended != null')"
 
 onew asks pair
-out="$(ol ask --lane asks --node impl --kind agent --text "which lib?" 2>&1)"
+out="$(ol ask --person access --lane asks --node impl --kind agent --text "which lib?" 2>&1)"
 check "an agent question opens no goal" "0" "$(gq asks impl length)"
 onode asks impl running --goal "g" >/dev/null
-ol ask --lane asks --node impl --kind agent --text "which lib?" >/dev/null
-ol ask --lane asks --kind human --text "free question" >/dev/null
+ol ask --person access --lane asks --node impl --kind agent --text "which lib?" >/dev/null
+ol ask --person access --lane asks --kind human --text "free question" >/dev/null
 check "and keeps an open one" "true" "$(gq asks impl '(length == 1) and .[0].ended == null')"
 ol answer --lane asks --id 3 --text yes >/dev/null
 ol answer --lane asks --id 2 --text y >/dev/null
 ol answer --lane asks --id 1 --text y >/dev/null
 check "an answer that leaves the agent node waiting closes its goal as stopped" "stopped" "$(gq asks impl '.[0].result')"
 hnew hum
-ol ask --lane hum --node approve --kind human --text "Approve the plan?" >/dev/null
+ol ask --person access --lane hum --node approve --kind human --text "Approve the plan?" >/dev/null
 check "a human question opens the human goal" "Approve the plan?|default|true|1" "$(gq hum approve '"\(.[0].text)|\(.[0].source)|\(.[0].started != null)|\(length)"')"
 ol answer --lane hum --text yes >/dev/null
 check "the answer keeps it open" "true" "$(gq hum approve '.[0].ended == null')"
@@ -49,7 +49,7 @@ check "withdraw changes no goal" "true" "$(gq hum approve '(length == 1) and .[0
 onode hum approve "done" --result pass >/dev/null
 check "yes: exactly one approve entry, with its start" "1 pass true" "$(gq hum approve '"\(length) \(.[0].result) \(.[0].started != null)"')"
 hnew hum2
-ol ask --lane hum2 --node approve --kind human --text "Approve?" >/dev/null
+ol ask --person access --lane hum2 --node approve --kind human --text "Approve?" >/dev/null
 ol answer --lane hum2 --text no >/dev/null
 onode hum2 approve failed --result fail >/dev/null
 check "no: exactly one entry, result fail" "1 fail" "$(gq hum2 approve '"\(length) \(.[0].result)"')"

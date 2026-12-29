@@ -10,6 +10,7 @@ import {ageText, CARD_CONFIRM, moreButton, moveColour, moveFiles, moveId, type C
 import {reasonOf, type ReasonLink} from './reason.js';
 import type {Intent} from '../state/intent.js';
 import type {ColorName} from './lines.js';
+import {CONFLICT_MARK, conflictNums, flagNumbers, withMarks} from './pr-mark.js';
 import type {Screen} from './types.js';
 import {PR_COLOR, SECTION_COLOR, STATUS_COLOR} from './tones.js';
 
@@ -32,7 +33,12 @@ export interface CardSeg {
   readonly intent?: Intent;
   /** The file URL of the Reason's link (an OSC 8 link), for a file that the terminal may open by itself. */
   readonly link?: string;
+  /** The number of a pull request that conflicts, and the red * after it (model/pr-mark.ts). */
+  readonly conflict?: true;
+  readonly star?: true;
 }
+/** The *: no button, a click on it does nothing. */
+const CARD_MARK: CardSeg = {text: CONFLICT_MARK, tone: 'text', color: 'red', star: true};
 export type CardLine = readonly CardSeg[];
 
 /**
@@ -299,7 +305,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const age = ageText(m.since, view.now);
   const tail = `${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
-    const one = m.ref.kind === 'request' && m.kind !== 'ui' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons.find((b) => b.act === 'dismiss') : view.buttons.find((b) => b.act !== 'dismiss');
+    const one = m.ref.kind === 'request' && m.kind !== 'ui' && m.kind !== 'block' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons.find((b) => b.act === 'dismiss') : view.buttons.find((b) => b.act !== 'dismiss');
     const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), stepBtn('[›]', 1)];
     const rightLen = right.reduce((n, s) => n + s.text.length, 0);
     const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';
@@ -333,7 +339,8 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
     const len = l.reduce((n, s) => n + s.text.length, 0);
     return [bar, ...l, {text: ' '.repeat(Math.max(1, width - 2 - len - id.length)), tone: 'dim'}, {text: id, tone: 'dim'}];
   });
-  const head: CardLine[] = [line1];
+  // the kind of a lane can name a pull request: "#820 checks failing"
+  const head: CardLine[] = [withMarks<CardSeg>(line1.flatMap((s, i) => (i === 2 ? flagNumbers<CardSeg>([s], conflictNums(m.lane?.prs ?? [])) : [s])), width, CARD_MARK)];
   const line3 = buttonsIn.map((row): CardLine => {
     const segs: CardSeg[] = [bar];
     row.forEach((x, i) => {
@@ -341,9 +348,9 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
       const at = x.b.pr ? x.text.indexOf(x.b.pr.num) : -1;
       if (!x.b.pr || at < 0) { segs.push(btn(x.b, x.text)); return; }
       const end = at + x.b.pr.num.length;
-      segs.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, prNumColor(x.b.pr.tone)), btn(x.b, x.text.slice(end)));
+      segs.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, {...prNumColor(x.b.pr.tone), ...(x.b.pr.conflict ? {conflict: true} : {})}), btn(x.b, x.text.slice(end)));
     });
-    return segs;
+    return withMarks<CardSeg>(segs, 2 + avail, CARD_MARK);
   });
   const rule: CardLine = [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}];
   /** The rows between line 1 and the rule; with the AFK lines, each cut or padded to the box, then its line of the right column. */

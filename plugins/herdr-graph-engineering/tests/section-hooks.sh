@@ -83,7 +83,7 @@ check "no claim for a finished node" "gone" "$([ -f "$H_CLAIM" ] && echo there |
 
 echo "== hooks: the orchestrator leaves no question unasked =="
 hs lane new --repo "$H_REPO" --lane q --pattern investigate --idea x --owner graph >/dev/null
-hs lane ask --repo "$H_REPO" --lane q --text "merge order?" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane q --text "merge order?" >/dev/null
 out="$(hook w1:p1 stop '{"stop_hook_active":false}')"
 check "the turn may not end" '"decision":"block"' "$out"
 check "it names the lane and question" "q #1" "$out"
@@ -93,7 +93,7 @@ check "a second stop is let through" "[]" "[$(hook w1:p1 stop '{"stop_hook_activ
 hs session afk on >/dev/null
 check "under AFK a question waits without a dialog" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 out="$(hook w1:p1 prompt '{"prompt":"how is it going?"}')"
-check "a message while AFK says to open no dialog" "Open no question dialog" "$out"
+check "a message while AFK says to open no dialog" "Open no dialog" "$out"
 check_absent "and never asks if the user is still away" "still away" "$out"
 check "it names the afk off command instead" "/herdr-graph-engineering:afk off" "$out"
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
@@ -105,7 +105,7 @@ for msg in 'Start NEEDS YOU item v1\nitem: lane-question\nid: 1' 'Answer for lan
     check "a panel click while AFK allows one dialog: ${msg%% (*}" "Open ONE question dialog" "$out"
     check "with previews" "preview" "$out"
     check "and AFK stays on" "AFK stays on" "$out"
-    check_absent "never 'open no question dialog' for it" "Open no question dialog" "$out"
+    check_absent "never 'open no question dialog' for it" "Open no dialog" "$out"
     check_absent "never asks if the user is still away" "still away" "$out"
 done
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
@@ -127,7 +127,7 @@ check_absent "never asks if the user is still away" "still away" "$out"
 out="$(hook w1:p1 prompt '{"prompt":"please send AFK off request v1"}')"
 check "the request's words inside a message are no request" "Only /herdr-graph-engineering:afk off turns AFK off" "$out"
 out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
-check "the panel's words inside a message are no click" "Open no question dialog" "$out"
+check "the panel's words inside a message are no click" "Open no dialog" "$out"
 hs session afk off >/dev/null
 check "AFK off: no reminder for a panel click either" "[]" "[$(hook w1:p1 prompt '{"prompt":"Start NEEDS YOU item v1"}')]"
 hs session afk on >/dev/null
@@ -135,14 +135,14 @@ hs session afk off >/dev/null
 check "AFK off: no reminder" "[]" "[$(hook w1:p1 prompt '{"prompt":"hi"}')]"
 hs lane asked --repo "$H_REPO" --lane q --id 1 >/dev/null
 check "once asked the turn may end" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
-hs lane ask --repo "$H_REPO" --lane q --text "which base?" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane q --text "which base?" >/dev/null
 check "a new question shows unasked in the view" "q #2" "$(hook w1:p1 stop '{"stop_hook_active":false}')"
 # asked with no tick after it: the view still lags (its tick waits behind another tick's lock)
 HERDR_GRAPH_IN_TICK=1 hs lane asked --repo "$H_REPO" --lane q --id 2 >/dev/null
 check "the view still holds it unasked" "null" "$(jq -r '.[] | select(.lane == "q") | .questions[] | select(.id == 2) | .asked_at' "$H_REPO/.git/herdr-graph/view.json")"
 check "asked in the lane file, the turn may end while the view lags" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 hs lane new --repo "$H_REPO" --lane other --pattern investigate --idea x --owner someone-else >/dev/null
-hs lane ask --repo "$H_REPO" --lane other --text "not mine" >/dev/null
+hs lane ask --person access --repo "$H_REPO" --lane other --text "not mine" >/dev/null
 check "another orchestrator's questions are not mine" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 
 echo "== hooks: the manifests =="
@@ -180,6 +180,10 @@ hs lane node --repo "$H_REPO" --lane h --node investigate --status running --age
 printf '{"prompt":"go on"}' | (cd "$H_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p2 bash "$H_TMP/scripts-copy/hook.sh" prompt >/dev/null 2>&1)
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$H_TMP/signal.env" ] && break; sleep 0.5; done
 check "the signal runs without HERDR_GRAPH_PANEL" "unset" "$(cat "$H_TMP/signal.env" 2>/dev/null)"
+# the hook leaves its work behind (lane.sh tab-answer and its tick, from the copy): it ends before the folder goes
+hbusy() { ps -A -o args= 2>/dev/null | awk -v d="$H_TMP/scripts-copy/" 'index($0, d) && !/awk/ { f = 1 } END { exit !f }'; }
+q=0; for ((i = 0; i < 600 && q < 5; i++)); do if hbusy; then q=0; else q=$((q + 1)); fi; sleep 0.1; done
+unset -f hbusy
 
 rm -rf "$H_TMP"
 export XDG_STATE_HOME="$H_STATE_OLD"

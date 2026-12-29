@@ -3,8 +3,8 @@
 
 import {fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import type {Row} from './row-model.js';
-import {itemMark, serverName, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
+import {foldSign, type Row} from './row-model.js';
+import {hostPort, itemMark, serverName, serverPorts, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
 import type {Server} from './types.js';
 
 export type ServerRow = Extract<Row, {kind: 'server'}>;
@@ -15,18 +15,25 @@ export const SERVER_DELETE = '[delete]';
 export const SERVER_CONFIRM = '[confirm deletion?]';
 export const ADD_ONE = 'add one: servers.sh add --type T --id I';
 /** The footer line of a narrow list with the cursor on a server. */
-export const SERVER_LIST_HINT = 'Enter shows the detail';
+export const SERVER_LIST_HINT = 'Enter shows the detail · o opens the first link';
 
 const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
 /** `left`, then `right` at the end of the row; the left part must fit before it. */
-const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
+export const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
 
-/** "SERVERS (8)      5 up · 1 down · 2 unknown". */
-export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number): Line {
-  const title = `SERVERS (${row.count})`;
-  const parts = (['up', 'down', 'unknown', 'ended'] as const).filter((s) => row.states[s] > 0).map((s) => `${row.states[s]} ${s}`).join(' · ');
-  const room = w - title.length - 1;
-  return parts && room >= 4 ? ends([seg(title, 'cyan', true)], [seg(fit(parts, room), 'grey')], w) : [seg(title, 'cyan', true)];
+/** The counts of the header, in this order. */
+const COUNTS: readonly ServerStateName[] = ['up', 'down', 'unknown', 'ended'];
+/** The counts that go, one at a time, while the line is too narrow; down never goes before these. */
+const DROP: readonly ServerStateName[] = ['ended', 'unknown', 'up'];
+
+/** "SERVERS (8) ▾      5 up · 1 down · 2 unknown", the down count in its colour; the same line, with ▸, is all that a folded section shows. selected: the cursor is on it. */
+export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number, selected = false): Line {
+  const left: Line = [...(selected ? [seg('› ', 'fg')] : []), seg(`SERVERS (${row.count})`, 'cyan', true), seg(foldSign(row.fold), 'grey')];
+  const counts = (names: readonly ServerStateName[]): Line => names.flatMap((s, i): Seg[] => [...(i ? [seg(' · ', 'grey')] : []), seg(`${row.states[s]} ${s}`, s === 'down' ? STATE_COLOR.down : 'grey')]);
+  let shown: readonly ServerStateName[] = COUNTS.filter((s) => row.states[s] > 0);
+  for (const s of DROP) if (width(left) + 1 + width(counts(shown)) > w) shown = shown.filter((x) => x !== s);
+  const right = counts(shown);
+  return right.length && width(left) + 1 + width(right) <= w ? ends(left, right, w) : left;
 }
 
 const countText = (row: {readonly done: number; readonly total: number}): string => (row.total === 0 ? '' : `${row.done}/${row.total}${row.done === row.total ? ' ✓' : ''}`);
@@ -34,11 +41,25 @@ const countText = (row: {readonly done: number; readonly total: number}): string
 /** The columns of the [confirm deletion?] of a row that waits for it: at the right end. */
 export const serverConfirmCols = (w: number): {readonly from: number; readonly to: number} => ({from: Math.max(0, w - SERVER_CONFIRM.length), to: w});
 
-/** "› ● local - feat-search      2/5"; button: what a row that waits for its deletion shows in place of the count. */
+/** "  :4300 :4000 udp +2" in at most `room` columns, each port of a link a link, the others plain text; nothing when not one port fits. */
+function portSegs(s: Server, room: number): Line {
+  const ports = serverPorts(s);
+  for (let n = ports.length; n > 0; n--) {
+    const line: Line = [...ports.slice(0, n).flatMap((p, i): Seg[] => [seg(i ? ' ' : '  '), p.url === undefined ? seg(`:${p.port} ${p.proto}`, 'grey') : {...seg(`:${p.port}`, 'blue'), open: p.url}]),
+      ...(n < ports.length ? [seg(` +${ports.length - n}`, 'grey')] : [])];
+    if (width(line) <= room) return line;
+  }
+  return [];
+}
+
+/** "› ● local - feat-search  :4300      2/5": the ports get the room that the whole name leaves; button: what a row that waits for its deletion shows in place of the count. */
 export function serverRowLine(row: ServerRow, selected: boolean, w: number, armed: boolean): {readonly line: Line; readonly button: string} {
   const right = armed ? SERVER_CONFIRM : row.state.state === 'ended' ? 'ended' : countText(row);
-  const name = fit(serverName(row.server), Math.max(1, w - 4 - (right ? right.length + 1 : 0)));
-  const left: Line = [seg(selected ? '› ' : '  '), seg(STATE_MARK[row.state.state], STATE_COLOR[row.state.state]), seg(' '), seg(name, selected ? 'fg' : 'grey')];
+  const room = Math.max(1, w - 4 - (right ? right.length + 1 : 0));
+  const full = serverName(row.server);
+  const name = fit(full, room);
+  const left: Line = [seg(selected ? '› ' : '  '), seg(STATE_MARK[row.state.state], STATE_COLOR[row.state.state]), seg(' '), seg(name, selected ? 'fg' : 'grey'),
+    ...(name === full ? portSegs(row.server, room - name.length) : [])];
   const tail: Line = armed || !right ? [] : [seg(right, row.total > 0 && row.done === row.total ? 'green' : 'grey')];
   return {line: ends(left, tail, armed ? w - right.length : w), button: armed ? right : ''};
 }
@@ -75,6 +96,7 @@ const COPY = '[copy]';
 /** The detail of one server. */
 export function serverDetail(o: ServerDrawOptions): ServerDrawn {
   const {server: s, state, width: w} = o;
+  const ports = s.ports ?? [];
   const lines: Line[] = [];
   const first: number[] = [];
   const last: number[] = [];
@@ -83,10 +105,10 @@ export function serverDetail(o: ServerDrawOptions): ServerDrawn {
   const right: Line = [seg(word, STATE_COLOR[state.state]), ...(count ? [seg(` ${count}`, 'grey')] : [])];
   lines.push(ends([seg(fit(serverName(s), Math.max(1, w - width(right) - 1)), 'fg', true)], right, w));
   lines.push(...fitSegs([seg([serverProject(s), s.lane ? `lane ${s.lane}` : 'no lane', s.version ? `version ${serverVersion(s)}` : 'no version'].filter(Boolean).join(' · '), 'grey')], w));
-  if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length ? [seg(' · r checks again', 'dim')] : [])], w));
-  lines.push([], [seg('LINKS', 'cyan', true)]);
-  if (!s.links.length) lines.push([seg('  no link', 'dim')]);
-  const labels = Math.min(Math.max(0, ...s.links.map((l) => l.label.length)), Math.max(4, Math.floor(w / 4)));
+  if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length + ports.length ? [seg(' · r checks again', 'dim')] : [])], w));
+  if (s.links.length || !ports.length) lines.push([], [seg('LINKS', 'cyan', true)]);
+  if (!s.links.length && !ports.length) lines.push([seg('  no link', 'dim')]);
+  const labels = Math.min(Math.max(0, ...[...s.links, ...ports].map((l) => l.label.length)), Math.max(4, Math.floor(w / 4)));
   s.links.forEach((l, at) => {
     const on = at === o.cursor;
     const lead = `${on ? '›' : ' '}${fit(l.label, labels).padEnd(labels)} `;
@@ -97,11 +119,24 @@ export function serverDetail(o: ServerDrawOptions): ServerDrawn {
     lines.push(mark([{...seg(lead, on ? 'fg' : 'grey'), server: {act: 'select', at}}, {...seg(url, 'blue'), open: l.url, server: {act: 'open', at}}, seg(' '.repeat(room - url.length + 1)),
       {...seg(OPEN, 'blue'), server: {act: 'open', at}}, seg(' '), {...seg(COPY, 'blue'), server: {act: 'copy', at}}], on));
   });
+  if (ports.length) lines.push([], [seg('PORTS', 'cyan', true)]);
+  ports.forEach((p, n) => {
+    const at = s.links.length + n;
+    const on = at === o.cursor;
+    const select = {act: 'select', at} as const;
+    const lead = `${on ? '›' : ' '}${fit(p.label, labels).padEnd(labels)} `;
+    const room = Math.max(1, w - lead.length - COPY.length - 1);
+    const text = fit(`${hostPort(p)} ${p.proto}`, room);
+    first.push(lines.length);
+    last.push(lines.length);
+    // no [open]: it is no web page
+    lines.push(mark([{...seg(lead, on ? 'fg' : 'grey'), server: select}, {...seg(text, 'fg'), server: select}, seg(' '.repeat(room - text.length + 1)), {...seg(COPY, 'blue'), server: {act: 'copy', at}}], on));
+  });
   const done = o.total ? `${o.done} of ${o.total} done` : '';
   lines.push([], ends([seg('TO TEST', 'cyan', true)], [seg(done, 'grey')], w));
   if (!s.items.length) lines.push([seg('  nothing to test yet', 'dim')]);
   s.items.forEach((i, n) => {
-    const at = s.links.length + n;
+    const at = s.links.length + ports.length + n;
     const on = at === o.cursor;
     const m = itemMark(s, i);
     const select = {act: 'select', at} as const;

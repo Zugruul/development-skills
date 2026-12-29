@@ -41,8 +41,8 @@ echo "== engine: the state follows each node transition, as the old section did 
 same "preview, new" pv
 enode pv plan "done" --result pass; same "plan done" pv
 enode pv review "done" --result changes; same "plan review asks changes" pv
-# a ready human node: the engine asks the user, so the lane shows needs over its stored state
-enode pv review "done" --result pass; check "plan review passes: the stored state, shown needs" "planning needs" "$(estate pv) $(eold pv)"
+# a ready human node is a decision of the orchestrator: the lane stays in its section
+enode pv review "done" --result pass; check "plan review passes: the stored state, also shown" "planning planning" "$(estate pv) $(eold pv)"
 enode pv approve "done" --result pass; same "approved" pv
 check "planning to working: the plan is approved" "working" "$(estate pv)"
 check "the move is in the history" "state planning -> working" "$(yq -r '.history[]' "$E_DIR/pv.yaml")"
@@ -68,13 +68,13 @@ check "a finished report lane is done by its report check" "done" "$(estate inv)
 same "a done report lane" inv
 
 echo "== engine: needs and paused are shown, not stored =="
-en lane ask --repo "$E_REPO" --lane pa --text "which name?" >/dev/null
+en lane ask --person access --repo "$E_REPO" --lane pa --text "which name?" >/dev/null
 check "an open question: shown needs" "needs" "$(eshown pa)"
 check "the state stays" "landable" "$(estate pa)"
 check "needs: shown equals the old section" "$(eold pa)" "$(eshown pa)"
 en lane answer --repo "$E_REPO" --lane pa --text "b" >/dev/null
 check "answered: shown landable" "landable" "$(eshown pa)"
-check "a cleanup question is no need" "landable" "$(en lane ask --repo "$E_REPO" --lane pa --kind cleanup --text "Cleanup?" >/dev/null; eshown pa)"
+check "a cleanup question is no need" "landable" "$(en lane ask --person access --repo "$E_REPO" --lane pa --kind cleanup --text "Cleanup?" >/dev/null; eshown pa)"
 en engine pause --repo "$E_REPO" --lane pa --text "hold it" >/dev/null
 check "paused: shown paused" "paused" "$(eshown pa)"
 check "the pause is the user's order" "hold it" "$(yq -r '.paused.text' "$E_DIR/pa.yaml")"

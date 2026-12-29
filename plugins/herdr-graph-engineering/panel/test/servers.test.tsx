@@ -11,16 +11,19 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows, type Row} from '../src/model/rows.js';
-import {isSelectable} from '../src/model/row-model.js';
-import {itemMark, parseResults, parseServers, serverCount, serverName, serverRowId, serverState, webUrl} from '../src/model/servers.js';
+import {isSelectable, SERVERS_HEADER_ID} from '../src/model/row-model.js';
+import {itemMark, parseResults, parseServers, serverCount, serverName, serverPorts, serverRowId, serverState, webUrl} from '../src/model/servers.js';
 import {splitWidth} from '../src/model/layout.js';
 import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {effectTarget, INITIAL, interactiveAt, listScroll, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
+import {serversHeadLine} from '../src/model/servers-cells.js';
 import {createStore} from '../src/state/store.js';
 import {mockEffects, realEffects, type Outcome} from '../src/source/effects.js';
+import {readNeedsOpen, readServersOpen, writeGraphView, writeNeedsOpen, writeServersOpen} from '../src/source/ui-state.js';
+import {KEY_HELP} from '../src/input/keys.js';
 import {LiveSource} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
@@ -130,17 +133,17 @@ test('webUrl: http and https only, and no character that a shell of the opener r
 
 test('eight servers: the header counts the states, each row has its mark, name and count, a long name is cut', () => {
   const out = frame(snapOf(EIGHT), 60);
-  assert.match(out, /SERVERS \(8\) +4 up · 1 down · 2 unknown · 1 ended/);
-  assert.match(out, /● local - feat-search +1\/3/);
+  assert.match(out, /SERVERS \(8\) ▾ +4 up · 1 down · 2 unknown · 1 ended/);
+  assert.match(out, /● local - feat-search {2}:3000 +1\/3/);
   assert.match(out, /× local - fix-login/);
   assert.match(out, /\? ephemeral - demo-7/);
-  assert.match(out, /● local - chore-deps +2\/2 ✓/);
+  assert.match(out, /● local - chore-deps {2}:3000 +2\/2 ✓/);
   assert.match(out, /local - feat-invoice-export\S*…/);
   assert.match(out, /– ephemeral - pr-9 +ended/);
 });
 
 test('one server; no server: one line says how to add one; no servers part in the snapshot: no section', () => {
-  assert.match(frame(snapOf([FIX]), 60), /SERVERS \(1\) +1 down/);
+  assert.match(frame(snapOf([FIX]), 60), /SERVERS \(1\) ▾ +1 down/);
   const none = frame(snapOf([]), 60);
   assert.match(none, /SERVERS \(0\)/);
   assert.match(none, /add one: servers\.sh add --type T --id I/);
@@ -163,7 +166,7 @@ test('a wide pane shows the selected server beside the list, with its links and 
   const snap = snapOf(EIGHT);
   const out = frame(snap, 120, 30, {cursorId: idOf(snap, 'feat-search')});
   assert.match(out, /SERVERS \(8\) .*│ local - feat-search +● up 1\/3/);
-  assert.match(out, /› ● local - feat-search +1\/3 │/);
+  assert.match(out, /› ● local - feat-search {2}:3000 +1\/3 │/);
   assert.match(out, /shop · lane feat-search · version a1b2c3/);
   assert.match(out, /LINKS/);
   assert.match(out, /app +http:\/\/127\.0\.0\.1:3000 +\[open\] \[copy\]/);
@@ -228,7 +231,6 @@ test('o opens and y copies the link at the cursor; on an item, the link that giv
   const p = panel(snapOf(EIGHT), 60);
   p.pick('feat-search');
   assert.equal(p.key('y'), null, 'in the list y copies nothing');
-  assert.equal(p.key('o'), null, 'in the list o opens no server link');
   p.key('', {return: true});
   p.key('j');
   assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'https://git.example.test/shop/pull/12', web: true});
@@ -255,6 +257,143 @@ test('clicks: [open], [copy] and a box act, also in the wide preview; the pointe
   assert.equal(interactiveAt(p.state, box.line, box.col, p.ctx()), true);
   const title = p.cell('LINKS');
   assert.equal(interactiveAt(p.state, title.line, title.col, p.ctx()), false);
+});
+
+/** The list row of a server as drawn, and a click on a text of it. */
+const rowText = (snap: ViewSnapshot, id: string, columns: number, more: Partial<PanelState> = {}): string => {
+  const line = frame(snap, columns, 30, more).split('\n').find((l) => l.includes(`- ${id.slice(0, 8)}`));
+  assert.ok(line !== undefined, `no row ${id}`);
+  return line;
+};
+const link = (label: string, url: string): Server['links'][number] => ({label, url, check: false});
+const PORTS = srv('local', 'my-feature', {links: [link('pull request', 'https://git.example.test:8443/1'), link('app', 'http://localhost:4300'), link('docs', 'http://localhost:4300/docs'), link('api', 'http://127.0.0.1:4301'), link('db', 'http://192.168.1.5:4302')],
+  items: [item(1, 'a')]});
+
+test('the ports of a local server: each one time, with its first link; none of another host; none when it is not local', () => {
+  assert.deepEqual(serverPorts(PORTS), [{port: 4300, url: 'http://localhost:4300'}, {port: 4301, url: 'http://127.0.0.1:4301'}, {port: 4302, url: 'http://192.168.1.5:4302'}]);
+  assert.deepEqual(serverPorts({...PORTS, type: 'staging'}), []);
+  assert.deepEqual(serverPorts(DEMO), []);
+  const of = (url: string): number[] => serverPorts(srv('local', 'x', {links: [link('a', url)]})).map((p) => p.port);
+  assert.deepEqual(of('http://localhost/x'), [80], 'the port of the scheme');
+  assert.deepEqual(of('HTTPS://LOCALHOST?x'), [443]);
+  for (const h of ['[::1]', '[fd00::1]', '0.0.0.0', 'app.localhost', '10.1.2.3', '172.16.0.1', '172.31.0.1', '169.254.1.1']) assert.deepEqual(of(`http://${h}:81`), [81], h);
+  for (const h of ['172.32.0.1', '11.0.0.1', 'localhost.example.test', '10.example.test']) assert.deepEqual(of(`http://${h}:81`), [], h);
+  assert.deepEqual([...of('http://localhost:0'), ...of('http://localhost:70000')], [], 'no port has that number');
+});
+
+test('the row shows the ports; the last ones become +N; the name wins on a narrow panel', () => {
+  const snap = snapOf([PORTS, PR], []);
+  assert.match(rowText(snap, 'my-feature', 60), /\? local - my-feature {2}:4300 :4301 :4302 +0\/1/);
+  assert.match(rowText(snap, 'my-feature', 40), /\? local - my-feature {2}:4300 \+2 +0\/1/);
+  const narrow = rowText(snap, 'my-feature', 32);
+  assert.match(narrow, /local - my-feature +0\/1/);
+  assert.doesNotMatch(narrow, /[:+]\d/);
+  assert.doesNotMatch(rowText(snap, 'pr-1234', 60), /:\d/);
+  for (let w = 30; w < 70; w++) assert.doesNotMatch(rowText(snap, 'my-feature', w), /my-f\S*… +[:+]\d/, `no port beside a cut name: ${w}`);
+});
+
+test('one press on a port opens its first link at once; another part of the row does what it did; o opens the first link', () => {
+  const p = panel(snapOf([PORTS, FIX, PR], []), 60);
+  const at = (id: string, text: string): {line: number; col: number} => {
+    const c = p.ctx();
+    const r = c.rows.findIndex((x) => x.kind === 'server' && x.server.id === id);
+    const col = `  ? ${serverName((c.rows[r] as Extract<Row, {kind: 'server'}>).server)}  :4300 :4301 :4302`.indexOf(text);
+    assert.ok(r >= 0 && col >= 0);
+    return {line: c.layout.listTop + r, col};
+  };
+  p.pick('fix-login');
+  assert.deepEqual(p.send({type: 'click', ...at('my-feature', ':4300')}), {type: 'openUrl', url: 'http://localhost:4300', web: true}, 'also on a row that is not selected');
+  assert.equal(p.state.mode, 'list', 'no detail screen');
+  assert.deepEqual(p.send({type: 'click', ...at('my-feature', ':4301')}), {type: 'openUrl', url: 'http://127.0.0.1:4301', web: true});
+  p.send({type: 'hover', ...at('my-feature', ':4301')});
+  assert.equal(p.state.hoverLink, 'http://127.0.0.1:4301', 'the port shows that it can be pressed');
+  p.send({type: 'hover', ...at('my-feature', 'my-f')});
+  assert.equal(p.state.hoverLink, null);
+  p.pick('fix-login');
+  assert.equal(p.send({type: 'click', ...at('my-feature', 'my-f')}), null, 'the first click on the name selects');
+  assert.equal(p.state.mode, 'list');
+  assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'https://git.example.test:8443/1', web: true});
+  assert.equal(p.state.mode, 'list');
+  p.send({type: 'click', ...at('my-feature', 'my-f')});
+  assert.equal(p.state.mode, 'detail', 'the second one opens the detail');
+  p.key('', {escape: true});
+  assert.equal(p.send({type: 'click', line: at('pr-1234', 'pr-1').line, col: 26}), null, 'a server that is not local has no port to press');
+  const none = panel(snapOf([DEMO]), 60);
+  none.pick('demo-7');
+  assert.equal(none.key('o'), null);
+  assert.match(none.state.message, /no link/);
+});
+
+test('a row that asks for its deletion: a press on a port that shows opens it, one on a hidden port only cancels', () => {
+  const press = (columns: number, col: number): readonly [Effect | null, string | null] => {
+    const p = panel(snapOf([PORTS], []), columns);
+    p.pick('my-feature');
+    p.key('x');
+    const e = p.send({type: 'click', line: p.ctx().layout.listTop + p.at(), col});
+    return [e, p.state.noteArmed];
+  };
+  const col = '  ? local - my-feature  '.length;
+  assert.deepEqual(press(70, col), [{type: 'openUrl', url: 'http://localhost:4300', web: true}, null]);
+  assert.deepEqual(press(46, col), [null, null]);
+});
+
+const GAME = srv('local', 'game', {links: [], ports: [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: false}, {label: 'admin', host: '[::1]', port: 4001, proto: 'tcp', check: false}], items: [item(1, 'Two players join')]});
+const gameRes = (state: ServerResult['state'], why: string): ServerResult => ({how: 'socket', url: 'udp://127.0.0.1:4000', state, why, at: AT, denied: false});
+
+test('a server that is not a web page: its ports are read, a bad one is left out, and an old file has none', () => {
+  const [s, old] = parseServers(JSON.stringify({v: 1, servers: [{type: 'local', id: 'game', links: [], items: [], ports: [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: true},
+    {label: 'a', host: '127.0.0.1', port: 0, proto: 'udp'}, {label: 'b', host: 'h; rm', port: 1, proto: 'udp'}, {label: 'c', host: 'h', port: 1, proto: 'icmp'}, {label: 'd', host: 'h', port: '1', proto: 'tcp'}, 5]}, {type: 'local', id: 'old', links: [], items: []}]}));
+  assert.deepEqual(s?.ports, [{label: 'game', host: '127.0.0.1', port: 4000, proto: 'udp', check: true}]);
+  assert.equal(old?.ports, undefined);
+  assert.deepEqual(parseResults(JSON.stringify({v: 1, results: [gameRes('up', '')]})).map((r) => r.how), ['socket']);
+});
+
+test('the state of a server that is not a web page: up, down and unknown, in the row and in the detail', () => {
+  const at = Date.parse(NOW);
+  assert.equal(serverState(GAME, [gameRes('up', '')], at).state, 'up');
+  assert.equal(serverState(GAME, [{...gameRes('up', ''), how: 'port'}], at).why, 'not checked yet', 'a result of a link is not one of a port');
+  const both = {...GAME, links: [link('stats', 'http://localhost:4300')]};
+  assert.equal(serverState(both, [gameRes('up', '')], at).why, 'not checked yet', 'the first link comes before the first port');
+  assert.equal(serverState({...both, ports: (both.ports ?? []).map((p, i) => ({...p, check: i === 0}))}, [gameRes('up', '')], at).state, 'up', 'the one with the check gives the state');
+  const shown = (state: ServerResult['state'], why: string): string => {
+    const snap = snapOf([GAME], [gameRes(state, why)]);
+    assert.match(rowText(snap, 'game', 60), new RegExp(`${{up: '●', down: '×', unknown: '\\?'}[state]} local - game {2}:4000 udp :4001 tcp +0/1`));
+    return frame(snap, 60, 30, {cursorId: idOf(snap, 'game'), mode: 'detail'});
+  };
+  assert.match(shown('up', ''), /local - game +● up 0\/1/);
+  const down = shown('down', 'no program listens on udp port 4000');
+  assert.match(down, /× down/);
+  assert.match(down, /no program listens on udp port 4000/);
+  const unknown = shown('unknown', 'the sockets of Windows cannot be read');
+  assert.match(unknown, /the sockets of Windows cannot be read · r checks again/);
+  assert.match(unknown, /PORTS/);
+  assert.match(unknown, /game +127\.0\.0\.1:4000 udp +\[copy\]/);
+  assert.doesNotMatch(unknown, /LINKS|\[open\]|:\/\//);
+});
+
+test('a server that started again: a result for an earlier start does not count', () => {
+  const at = Date.parse(NOW);
+  const again = {...GAME, started: AT};
+  assert.equal(serverState(again, [gameRes('up', '')], at).why, 'not checked yet');
+  assert.equal(serverState(again, [{...gameRes('up', ''), started: '2026-12-22T09:58:59Z'}], at).why, 'not checked yet');
+  assert.equal(serverState(again, [{...gameRes('up', ''), started: AT}], at).state, 'up');
+});
+
+test('a port is never opened: a press selects, o says why, y copies host:port', () => {
+  const p = panel(snapOf([FIX, GAME], []), 60);
+  p.pick('fix-login');
+  const r = p.ctx().rows.findIndex((x) => x.kind === 'server' && x.server.id === 'game');
+  assert.equal(p.send({type: 'click', line: p.ctx().layout.listTop + r, col: '  ? local - game  :4'.length}), null);
+  assert.equal(p.ctx().rows[p.at()]?.id, serverRowId(GAME));
+  assert.equal(p.key('o'), null);
+  assert.match(p.state.message, /127\.0\.0\.1:4000 udp is not a web page/);
+  p.key('', {return: true});
+  assert.deepEqual(p.key('y'), {type: 'copyText', text: '127.0.0.1:4000', what: 'game'});
+  assert.deepEqual(p.click('[copy]', 1), {type: 'copyText', text: '[::1]:4001', what: 'admin'});
+  assert.equal(p.key('', {return: true}), null, 'Enter opens nothing');
+  p.key('G');
+  assert.ok(p.key(' ')?.type === 'serverTick', 'the items come after the ports');
+  assert.deepEqual(p.key('y'), {type: 'copyText', text: '127.0.0.1:4000', what: 'game'}, 'on an item: what gives the state');
 });
 
 test('delete takes two steps, by x or by its button; any other key cancels it', () => {
@@ -295,6 +434,139 @@ test('a server that leaves the list while its detail is open: the list shows aga
   store.reconcile(snapOf([PR]));
   assert.equal(store.getState().mode, 'list');
   assert.match(store.getState().message, /left the list/);
+});
+
+// ---- the section folds as NEEDS YOU does ------------------------------------------------------
+
+const servers = (p: ReturnType<typeof panel>): number => p.ctx().rows.filter((r) => r.kind === 'server').length;
+/** A click on the SERVERS header, on its title. */
+const clickHead = (p: ReturnType<typeof panel>): Effect | null => {
+  const c = p.ctx();
+  return p.send({type: 'click', line: c.layout.listTop + c.rows.findIndex((r) => r.id === SERVERS_HEADER_ID), col: 3});
+};
+const SAVE = (open: boolean): Effect => ({type: 'saveSectionFold', section: 'servers', open});
+
+test('the section starts open; folded it is one line with the number and the counts, in a wide and a narrow pane', () => {
+  assert.equal(INITIAL.serversOpen, true);
+  for (const columns of [120, 60]) {
+    const out = frame(snapOf(EIGHT), columns, 30, {serversOpen: false});
+    assert.match(out, /SERVERS \(8\) ▸ +4 up · 1 down · 2 unknown · 1 ended/);
+    assert.doesNotMatch(out, /feat-search|fix-login/);
+  }
+  assert.doesNotMatch(frame(snapOf([]), 60, 30, {serversOpen: false}), /add one/, 'no server: the line that says how to add one folds too');
+});
+
+test('the counts: a down server keeps its colour, and it is the last count to go when the line is narrow', () => {
+  const row = {kind: 'servershead', id: SERVERS_HEADER_ID, count: 8, states: {up: 4, down: 1, unknown: 2, ended: 1}, fold: 'folded'} as const;
+  const text = (w: number, selected = false): string => serversHeadLine(row, w, selected).map((s) => s.text).join('');
+  for (let w = 22; w <= 70; w++) {
+    for (const selected of [false, true]) {
+      const line = serversHeadLine(row, w, selected);
+      assert.ok(text(w, selected).length <= w, `${w}`);
+      assert.equal(line.find((s) => s.text === '1 down')?.color, 'red', `${w}`);
+    }
+  }
+  assert.match(text(40), /▸ +4 up · 1 down · 2 unknown$/);
+  assert.match(text(24), /▸ +1 down$/);
+  assert.ok(text(60, true).startsWith('› SERVERS (8) ▸'), 'the cursor on the header shows as on NEEDS YOU');
+});
+
+test('Space, Enter, ← →, - + and a click on the header fold and unfold the section; each is saved', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  p.pick('fix-login');
+  assert.deepEqual(p.key('-'), SAVE(false), '- on a server folds the section');
+  assert.deepEqual([servers(p), p.state.cursorId], [0, SERVERS_HEADER_ID], 'the selection goes to the header');
+  assert.deepEqual(p.key(' '), SAVE(true));
+  assert.deepEqual([servers(p), p.state.cursorId], [8, SERVERS_HEADER_ID]);
+  assert.deepEqual(p.key(' '), SAVE(false));
+  assert.deepEqual(p.key('', {return: true}), SAVE(true), 'Enter opens it');
+  assert.deepEqual(p.key('', {leftArrow: true}), SAVE(false));
+  assert.equal(p.key('', {leftArrow: true}), null, 'folded already');
+  assert.deepEqual(p.key('', {rightArrow: true}), SAVE(true));
+  p.key('-');
+  assert.deepEqual(p.key('+'), SAVE(true));
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.deepEqual(clickHead(p), SAVE(true));
+  assert.equal(p.state.needsOpen, INITIAL.needsOpen, 'NEEDS YOU keeps its own fold');
+});
+
+test('the cursor stops on the folded header, and j goes from the open header to the first server', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  clickHead(p);
+  p.send({type: 'edge', to: 'last'});
+  assert.equal(p.state.cursorId, SERVERS_HEADER_ID);
+  assert.match(frame(snapOf(EIGHT), 60, 30, {serversOpen: false, cursorId: SERVERS_HEADER_ID}), /› SERVERS \(8\) ▸/);
+  p.key(' ');
+  p.key('j');
+  assert.equal(p.ctx().rows[p.at()]?.kind, 'server');
+});
+
+test('an open server detail is not lost: - and a click on the header keep it and say how to close it', () => {
+  const p = panel(snapOf(EIGHT), 120);
+  p.pick('fix-login');
+  p.key('', {return: true});
+  const on = p.state.cursorId;
+  for (const act of [() => clickHead(p), () => p.key('-')]) {
+    assert.equal(act(), null);
+    assert.deepEqual([p.state.mode, p.state.cursorId, p.state.serversOpen], ['detail', on, true]);
+    assert.notEqual(p.state.message, '');
+  }
+  clickHead(p);
+  assert.match(p.state.message, /Esc closes the detail/);
+  p.key('', {escape: true});
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.equal(p.state.mode, 'list');
+});
+
+test('a click on the header while the detail of a lane is open gives the keys back to the list', () => {
+  const lane = FIXTURE.lanes[0] as Lane;
+  const p = panel({...snapOf(EIGHT), lanes: [{...lane, section: 'working'}]}, 120);
+  p.key('j');
+  p.key('', {return: true});
+  assert.equal(p.state.mode, 'detail');
+  assert.deepEqual(clickHead(p), SAVE(false));
+  assert.deepEqual([p.state.mode, p.state.cursorId], ['list', SERVERS_HEADER_ID]);
+});
+
+test('a fold from deep in a long section shows the header', () => {
+  const many = Array.from({length: 40}, (_, i) => srv('local', `s-${i}`));
+  const notes = Array.from({length: 30}, (_, i) => ({session: 'g', name: `n${i}`, entries: []}));
+  const p = panel({...snapOf(many), notes}, 60, 20);
+  p.pick('s-39');
+  assert.ok(p.ctx().rows.findIndex((r) => r.id === SERVERS_HEADER_ID) < p.state.scroll, 'the header is above the screen');
+  p.key('-');
+  const c = p.ctx();
+  const top = listScroll(p.state, c);
+  assert.ok(p.at() >= top && p.at() < top + c.layout.listRows, `row ${p.at()} is not on the screen from ${top}`);
+});
+
+test('- on a note does not fold SERVERS above it', () => {
+  const p = panel({...snapOf(EIGHT), notes: [{session: 'g', name: 'n', entries: []}]}, 60);
+  p.send({type: 'edge', to: 'last'});
+  assert.equal(p.ctx().rows[p.at()]?.kind, 'note');
+  assert.equal(p.key('-'), null);
+  assert.equal(p.state.serversOpen, true);
+});
+
+test('the fold survives a restart (panel-ui.json); other writes keep it, and a bad value means open', async () => {
+  const home = join(root, 'fold');
+  const file = join(home, 'herdr-graph', 'panel-ui.json');
+  assert.equal(readServersOpen(file), true, 'no file: open');
+  assert.equal((await real({XDG_STATE_HOME: home}).run({type: 'saveSectionFold', section: 'servers', open: false})).ok, true);
+  assert.equal(readServersOpen(file), false);
+  writeGraphView(file, 'time');
+  writeNeedsOpen(file, true);
+  assert.deepEqual([readServersOpen(file), readNeedsOpen(file)], [false, true]);
+  writeServersOpen(file, true);
+  assert.deepEqual([readServersOpen(file), readNeedsOpen(file)], [true, true]);
+  writeFileSync(file, '{"servers_open":"no"}');
+  assert.equal(readServersOpen(file), true);
+});
+
+test('the key help names the fold of SERVERS', () => {
+  const help = new Map(KEY_HELP);
+  assert.match(help.get('← → Space') ?? '', /NEEDS YOU or SERVERS header/);
+  assert.match(help.get('SERVERS') ?? '', /folds the section/);
 });
 
 // ---- the real effects, with stubs -------------------------------------------------------------
@@ -396,6 +668,15 @@ test('copy: the first clipboard program that works gets the link; with none, the
   assert.equal(osc, `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
   assert.equal(none.ok, true);
   assert.ok(none.message.includes(text) && /no clipboard program/.test(none.message), none.message);
+});
+
+test('copy: host:port of a port goes to the clipboard as it is; another text does not', async () => {
+  stub(join(bin, 'clip-stub'), `cat >"${root}/clipboard"`);
+  for (const text of ['127.0.0.1:4000', '[::1]:4001', 'game.example.test:4000']) {
+    assert.equal((await real().run({type: 'copyText', text, what: 'game'})).ok, true, text);
+    assert.equal(readFileSync(join(root, 'clipboard'), 'utf8'), text);
+  }
+  assert.equal((await real().run({type: 'copyText', text: 'h; rm:1', what: 'game'})).ok, false);
 });
 
 test('open: a server link goes to the web browser of browser-cmd.sh; a link that is no web link is refused', async () => {

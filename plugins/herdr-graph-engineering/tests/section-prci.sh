@@ -140,6 +140,40 @@ check "it says so" "the pull request is MERGED" "$out"
 check_eq "no gh call at all" "" "$(cat "$Q_TMP/gh/gh.log" 2>/dev/null)"
 check_absent "the script names no gh call" "gh_call" "$(grep -v '^#' "$PLUGIN/scripts/pr-ci.sh")"
 
+echo "== pr-ci: the gate policy of the pull request's lane =="
+qs() { local s="$1"; shift; (cd "$Q_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$Q_TMP/state" XDG_CONFIG_HOME="$Q_TMP/config" PATH="$FIX/stub-herdr:$Q_TMP/bin:$PATH" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP/gh" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+printf '{}' >"$Q_TMP/state.json"
+rm -f "$Q_ST/loop.pid" # it names this test, and stop_loops stops what it names
+qs lane new --repo "$Q_REPO" --lane p --pattern solo --idea x --gate true --branch feat/x >/dev/null
+qs lane set --repo "$Q_REPO" --lane p --key pr --value "$Q_PR" >/dev/null
+check_eq "the lane has the pull request" "$Q_PR" "$(yq -r .pr "$Q_REPO/.git/herdr-graph/p.yaml")"
+# qpol NAME RC-NONE RC-SKIPPED RC-BILLED: the exit code for no check, only skipped checks, a job GitHub
+# never started, a failed check (always 1) and a passed CI (always 0), and no error line in any answer
+qpol() {
+    local all="" out
+    qfacts 10 COMPLETED SUCCESS; cp "$Q_F" "$Q_TMP/c"
+    jq '.prs["7"].checks = [] | .prs["7"].checksTotal = 0' "$Q_TMP/c" >"$Q_F"
+    out="$(pc --pr "$Q_PR")"; check_rc "$1: no check at all" "$2" $?; all="$all$out"$'\n'
+    jq '.prs["7"].checks[].conclusion = "SKIPPED"' "$Q_TMP/c" >"$Q_F"
+    out="$(pc --pr "$Q_PR")"; check_rc "$1: only skipped checks" "$3" $?; all="$all$out"$'\n'
+    jq '.billing = {"44": true} | .prs["7"].checks[1] += {conclusion: "FAILURE", detailsUrl: "https://github.com/o/r/actions/runs/7/job/44"}' "$Q_TMP/c" >"$Q_F"
+    out="$(pc --pr "$Q_PR")"; check_rc "$1: a job that GitHub never started" "$4" $?; all="$all$out"$'\n'
+    qfacts 10 COMPLETED FAILURE
+    out="$(pc --pr "$Q_PR")"; check_rc "$1: a failed check stays failed" 1 $?; all="$all$out"$'\n'
+    qfacts 10 COMPLETED SUCCESS
+    out="$(pc --pr "$Q_PR")"; check_rc "$1: a passed CI" 0 $?; all="$all$out"$'\n'
+    check_eq "$1: one line for each answer, no error" "5 5" "$(grep -c . <<<"$all") $(grep -c '^CI ' <<<"$all")"
+}
+qpol "no policy" 5 0 0
+qs session setting gate-policy ci-browser --repo "$Q_REPO" --lane p >/dev/null
+qpol "ci-browser" 3 3 1
+qs session setting ignore-ci on --repo "$Q_REPO" --lane p >/dev/null
+qpol "ci-browser with ignore-ci on" 5 0 0
+qs session setting ignore-ci clear --repo "$Q_REPO" --lane p >/dev/null
+qs session setting gate-policy fast --repo "$Q_REPO" --lane p >/dev/null
+qpol "fast, which does not wait for CI" 5 0 0
+stop_loops
+
 echo "== pr-ci: the texts that send agents to CI name it =="
 for r in implementer fast-implementer hotfix-implementer atomic-implementer reviewer pr-reviewer investigator monitor poster step-agent; do
     check "role $r names it" "{scripts}/pr-ci.sh --pr" "$(cat "$PLUGIN/roles/$r.md")"
@@ -151,4 +185,4 @@ check "the orchestrate skill names it" "pr-ci.sh" "$(cat "$PLUGIN/skills/orchest
 check_eq "the pull request section of a brief names it, for both cases" "2" "$(sed -n '/^brief_pr()/,/^}/p' "$PLUGIN/scripts/engine.sh" | grep -c 'pr-ci.sh')"
 
 rm -rf "${Q_TMP:?}"
-unset -f pc qgit qfacts qloop
+unset -f pc qgit qfacts qloop qs qpol

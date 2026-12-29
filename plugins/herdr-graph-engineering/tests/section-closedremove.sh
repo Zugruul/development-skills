@@ -290,7 +290,7 @@ echo "== closedremove: the live orchestrators in the view =="
 kg session set --key orchestrator --value graph-2 --session two >/dev/null
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check_eq "only graph and graph-N agents, by name, with their session" \
-    '[{"name":"graph","session":"graph","status":"idle","pane":"w1:p1","tab":"","afk":false},{"name":"graph-2","session":"two","status":"working","pane":"w1:p4","tab":"","afk":false}]' \
+    '[{"name":"graph","session":"graph","status":"idle","pane":"w1:p1","tab":"","afk":false,"digest":0},{"name":"graph-2","session":"two","status":"working","pane":"w1:p4","tab":"","afk":false,"digest":0}]' \
     "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"
 check "every lane entry carries the same list" "1" "$(jq '[.[] | .orchestrators] | unique | length' "$KDA/view.json")"
 # afk: the session's AFK is on (src/afk.sh afk_json); the panel's AFK card shows while one is

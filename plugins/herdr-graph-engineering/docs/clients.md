@@ -25,9 +25,15 @@ Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks. Th
 | A lane agent's result at turn end | `Stop` hook | `Stop` hook | `session.idle` |
 | Its question | `AskUserQuestion` hooks | `request_user_input` hooks, where Codex offers that tool. By default Codex asks in text; its result line and screen report the question | `question.*` events |
 | Its permission request | `PermissionRequest` hook | `PermissionRequest` hook | `permission.asked` |
+| An action that the client's own check refused | `PermissionDenied` hook (auto mode). It does not run when a `deny` rule of the settings refuses the action | **Codex has no such hook**. The lane shows as `stopped`, and the engine prompts the agent once | **OpenCode has no such event**. The same as Codex |
 | Its client's own error | `StopFailure` hook | **Codex has no such hook**. The lane shows as `stopped` or from its screen, and the orchestrator reads the screen | `session.error` |
 | The orchestrator must not leave a question unasked; the AFK reminder | `Stop`, `UserPromptSubmit` hooks | The same hooks | `session.idle`, `chat.message` |
 | Waking the orchestrator | The waiter (`asyncRewake`) | **No waiter** (Codex ignores `asyncRewake`). The push of the Herdr plugin wakes it | The waiter, run by the OpenCode plugin. It sends the message through the API of OpenCode |
+| The chat rules with the next message of the orchestrator | `UserPromptSubmit` hook | The same hook | `chat.message` |
+| A foreground wait of 5 s or more in the orchestrator's chat is stopped | `PreToolUse` hook, exit 2. The way out: `run_in_background: true` | The same hook. Codex gives the hook the command only, so the hook cannot see a background terminal and stops each such wait. The way out: end the turn, or `CMD >FILE 2>&1 &` | `tool.execute.before` throws. The way out: `background: true`, where the shell tool has it, or end the turn |
+| A long program whose result alone matters | Its background shell, for each client: [Where a task runs](../references/orchestrator-needs.md#where-a-task-runs) | The same table | The same table |
+| A long program that a person watches | `terminal.sh side` opens a pane of Herdr beside the agent of the lane | The same script | The same script |
+| A step that only the user can do | `terminal.sh` or `setup.sh` opens a pane of Herdr below the chat ([which one](../references/orchestrator-needs.md#which-screen)). The tool hook (`PreToolUse`) keeps each agent out of that pane, and stops the orchestrator when it makes such a pane by hand | The same script and the same hook | The same script; the plugin runs the same check before each tool call |
 | The resume block after a compaction | `PreCompact`, `SessionStart` hooks | The same hooks | The compaction events |
 | Asking you (TL;DR first: a short question, the detail one step away) | `AskUserQuestion`, with the detail in the preview of each option | A numbered block that ends the turn, with the detail in a details file that it names | `question`, with the detail in a details file that it names |
 
@@ -42,6 +48,8 @@ The push types only into an input box that it can recognise by its `❯` or `›
 **`atomic` lanes** are YAML, bash and skill text. They are the same for all three clients. The implementer's `git push` runs under the permission mode of each client, and that mode can stop it. The lane then waits on that question. Tests used only local repositories, a stub `herdr` and a stub `gh`. It was **not run** with a real Claude Code, Codex or OpenCode agent: that needs a test repository on GitHub that its owner approves. It was not run against GitHub itself, a fork included.
 
 The Herdr panel is a Herdr pane. The same Node program runs it for all three clients. It reads lane files and never talks to a client. The hermetic tests cover it. No run with a real client was made, because no client takes part.
+
+**The guided set-up** ([guided-setup.md](../references/guided-setup.md)) is a Herdr pane with a Node program. It is the same for the three clients. Each client opens it with `setup.sh`, and its end wakes the orchestrator as each other event does. The guard that keeps agents out of the pane is in the `PreToolUse` hook of Claude Code and Codex, and in `tool.execute.before` of OpenCode. In Codex it runs only after you trust the hooks. Hermetic tests cover the screen in a pseudo terminal and the guard with the call of each client. It was **not run** with a real client: the set-up needs a person and a live Herdr.
 
 **The browser check** (`browser-validator`, [Browser check](lane-types.md#browser-check)) uses the browser tool of the client that its agent runs in:
 
@@ -79,6 +87,6 @@ The plugin targets OpenCode 1.x. The plugin API that the newer documentation of 
 - `bash` 3.2 or later (the macOS default; WSL on Windows).
 - `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh` for pull requests.
-- Node.js 20 or later for the [Herdr panel](panel.md).
+- Node.js 20 or later for the [Herdr panel](panel.md) and for the screen of a guided set-up. Without it, the orchestrator gives the steps in the chat.
 
 The scripts of the plugin use no Python. The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.

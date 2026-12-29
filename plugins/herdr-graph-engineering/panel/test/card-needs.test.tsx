@@ -119,7 +119,7 @@ test('the Reason of a stuck lane: what happened and who must act, in plain words
 test('the Reason of a live ask that is only a report path: no path and no agent name', () => {
   const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('price-table', 'needs', {asks: [{node: 'sheet', agent: 'claude-price-table-sheet', text: REPORT, gen: 'g1'}]})]};
   const card = cardText(INITIAL, snap).join(' ').replace(/ ▌ /g, ' ');
-  assert.match(card, /Reason: The sheet step has a question for you\. The question is in its report\. Read the report, then answer the agent\./);
+  assert.match(card, /Reason: The sheet step has a question, but gave only a file\. The orchestrator writes the question in words\./);
   assert.doesNotMatch(card, /\/work|\.md|claude-/);
 });
 
@@ -170,7 +170,7 @@ test('folded: n steps the card and says waiting k of n · name; nothing waiting:
 test('the section folds and unfolds: Space, Enter, → and ← on its header, - and +, a click; each is saved', () => {
   const onHead: PanelState = {...INITIAL, cursorId: 'Hneeds'};
   const [opened, e1] = act(onHead, {type: 'fold', open: null});
-  assert.deepEqual([opened.needsOpen, e1], [true, {type: 'saveNeedsFold', open: true}]);
+  assert.deepEqual([opened.needsOpen, e1], [true, {type: 'saveSectionFold', section: 'needs', open: true}]);
   assert.ok(ctxFor(opened).rows.some((r) => r.kind === 'title'), 'Space draws the old rows');
   assert.equal(act(opened, {type: 'fold', open: null})[0].needsOpen, false, 'Space again folds them');
   assert.equal(act(onHead, {type: 'activate'})[0].needsOpen, true, 'Enter opens it');
@@ -182,7 +182,7 @@ test('the section folds and unfolds: Space, Enter, → and ← on its header, - 
   const ctx = ctxFor(INITIAL);
   const at = ctx.rows.findIndex((r) => r.id === 'Hneeds');
   const [clicked, e2] = update(INITIAL, {type: 'click', line: ctx.layout.listTop + at, col: 3}, ctx);
-  assert.deepEqual([clicked.needsOpen, clicked.cursorId, e2], [true, 'Hneeds', {type: 'saveNeedsFold', open: true}]);
+  assert.deepEqual([clicked.needsOpen, clicked.cursorId, e2], [true, 'Hneeds', {type: 'saveSectionFold', section: 'needs', open: true}]);
   // the cursor reaches the folded header with the keys
   assert.equal(run(INITIAL, {type: 'edge', to: 'first'}).cursorId, 'Hneeds');
 });

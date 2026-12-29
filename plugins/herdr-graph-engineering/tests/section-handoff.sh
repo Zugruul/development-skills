@@ -203,7 +203,7 @@ hs report --repo "$H_REPO" --lane p5 --node review --run "$(hl p5 .nodes.review.
 check "at the round limit the review counts as passed" "done pass" "$(hl p5 '.nodes.review.status + " " + .nodes.review.result')"
 check "the history says why" "review round limit 1 reached: its findings go to a follow-up lane, the change lands" "$(hl p5 '.history[]')"
 check "no retry" "0" "$(hl p5 '.nodes.impl.retries // 0')"
-check "the findings become one follow-up need" "follow-up: findings of p5/review (round 1)" "$(hs session show 2>&1)"
+check "the findings become one follow-up lane" "counted review round 1 as passed; its findings are lane" "$(hs decide list 2>&1 | grep ' p5')"
 check "the decision is recorded" "counted review round 1 as passed" "$(hs decide list --json 2>&1 | jq -r '.[] | select(.lane == "p5") | .what')"
 check "the reviewer is told the limit" "**A review has a round limit.**" "$(cat "$PLUGIN/roles/reviewer.md")"
 unset HERDR_GRAPH_REVIEW_ROUNDS
@@ -233,7 +233,7 @@ unset HERDR_GRAPH_REVIEW_ROUNDS
 
 echo "== handoff: AFK changes nothing at the review round limit =="
 export HERDR_GRAPH_REVIEW_ROUNDS=1
-# AFK changes nothing here: the engine still lands the change and makes the follow-up need (settings skill, afk)
+# AFK changes nothing here: the engine still lands the change and queues the follow-up lane (settings skill, afk)
 hs session afk on >/dev/null 2>&1
 hlane p6 pair
 hs engine start --repo "$H_REPO" --lane p6 --node impl >/dev/null 2>&1
@@ -243,7 +243,7 @@ H_REP="$(hreport p6 review "finding: z is wrong")"
 hs report --repo "$H_REPO" --lane p6 --node review --run "$(hl p6 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
 check "AFK: at the round limit the review counts as passed" "done pass" "$(hl p6 '.nodes.review.status + " " + .nodes.review.result')"
 check "AFK: no retry past the limit" "0" "$(hl p6 '.nodes.impl.retries // 0')"
-check "AFK: the findings become one follow-up need" "follow-up: findings of p6/review (round 1)" "$(hs session show 2>&1)"
+check "AFK: the findings become one follow-up lane" "counted review round 1 as passed; its findings are lane" "$(hs decide list 2>&1 | grep ' p6')"
 hs session afk off >/dev/null 2>&1
 # the later checks count lanes and agents: p6 leaves no trace
 rm -f "${H_DIR:?}/p6.yaml"
@@ -357,12 +357,12 @@ hlane i2-fast solo
 # outlives its stop cannot hold this capture). The budget of 8 s leaves the fast lane room on a
 # loaded runner; the tick must end well before the slow call would (under 90 s). The tick budget of
 # 600 s keeps the ~20 lanes before them from eating the run's budget on a slow runner (a step is
-# clamped to what is left), and a start reserve of 0 keeps the fast lane's start in its step: the
-# reserve (section-start) would defer it once a second of its 8 s has passed.
+# clamped to what is left). In this suite a step waits for its start job (HERDR_GRAPH_START_JOB_WAIT), so
+# the slow start holds the step; in real use the step ends and only the job hangs (section-startjob).
 mkdir -p "$H_TMP/slow"
 printf '#!/usr/bin/env bash\ncase " $* " in *w-i1*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$H_TMP/slow/herdr" && chmod +x "$H_TMP/slow/herdr"
 H_T0=$SECONDS
-H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 HERDR_GRAPH_TICK_BUDGET=600 HERDR_GRAPH_START_RESERVE=0 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
+H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 HERDR_GRAPH_TICK_BUDGET=600 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
 check "the slow lane is stopped at the lane budget, and says why" "DO i1-slow look; why: its tick step ran past the lane budget of 8s" "$H_OUT"
 check "the other lane starts its node in the same tick" "STARTED i2-fast impl" "$H_OUT"
 check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 90 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"

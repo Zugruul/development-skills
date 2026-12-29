@@ -3,12 +3,16 @@
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
 import {serverCount, serverMatches, serverRowId, serverState} from './servers.js';
+import {listedTerminals, terminalMatches, terminalRowId} from './terminals.js';
 import {lifecycleRowText} from './lifecycle.js';
 import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
+import {MARK_SEG, seg, type Line, type Seg} from './lines.js';
+import {withMarks} from './pr-mark.js';
+import {SECTION_COLOR} from './tones.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
-import {laneReason, openRequests, refKey, requestLine} from './requests.js';
+import {laneReason, openRequests, refKey, requestLine, saidByBlock} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
 import {checkFailed, checkFailedLine} from './monitor-check.js';
 import {monitorHead} from './monitor-cells.js';
@@ -20,7 +24,7 @@ import {waitingText} from './flow.js';
 import {laneBadges} from './targets.js';
 import {pauseLine, shownLane, worksText} from './pause.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
-import {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
+import {closedAvailable, defaultFolded, DISMISS_MARK, foldSign, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, SERVERS_HEADER_ID, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
 
 export {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK};
 export type {ClosedButton, ClosedMarks, Dismiss, Row};
@@ -47,6 +51,7 @@ export interface HeadPr {
   readonly url: string;
   readonly from: number;
   readonly to: number;
+  readonly conflict?: true;
 }
 
 /**
@@ -70,7 +75,7 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
   for (const p of ordered) {
     const text = `#${p.number}`;
     if (at + 1 + text.length > end) break;
-    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length});
+    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length, ...(p.conflict ? {conflict: true} : {})});
     at += 1 + text.length;
   }
   const hidden = ordered.length - prs.length;
@@ -78,11 +83,50 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
   return {prs, more};
 }
 
+/** How a lane head is drawn, besides its lane. */
+export interface HeadLook {
+  readonly folded: boolean;
+  readonly width: number;
+  /** Changed since the last key press: • before the name. */
+  readonly changed?: boolean;
+  /** The text of [start] at its right end. */
+  readonly start?: string | undefined;
+  /** The Look part (model/look-cells.ts laneLook). */
+  readonly look?: string;
+  /** The columns of the NO_COLOR ◂ mark while it shows. */
+  readonly cursor?: number;
+}
+
+/**
+ * The left part of a lane head, up to its [start] and badges: chevron, name, pattern, repository, its pull request
+ * numbers (links, a red * after one that conflicts), "<node> failing", the note, the Look, and the spaces to the
+ * right part. ui/LaneHead.tsx draws it; state/hit.ts finds the number under a click in it.
+ */
+export function laneHeadLine(lane: Lane, {folded, width, changed = false, start, look = '', cursor = 0}: HeadLook): Line {
+  const right = laneBadges(lane);
+  const repo = lane.repo.split('/').at(-1) ?? '';
+  const note = lane.addressedNote ? ` · ${lane.addressedNote}` : '';
+  const tail = (right ? right.length + 1 : 0) + cursor + (start ? start.length + 1 : 0);
+  const {prs, more} = laneHeadPrs(lane, width, changed, start);
+  const base: Seg[] = [seg(`${folded ? '▸' : '▾'} `, SECTION_COLOR[lane.section]), ...(changed ? [seg('• ', 'cyan')] : []), seg(lane.lane, 'fg', true), seg(`  ${lane.pattern_name} · ${repo}`, 'grey'),
+    ...prs.flatMap((p): Seg[] => [seg(' '), {text: p.text, pr: 'open', open: p.url, ...(p.conflict ? {conflict: true} : {})}]), seg(more, 'dim')];
+  const len = (segs: readonly Seg[]): number => segs.reduce((n, s) => n + s.text.length, 0);
+  const tag = failingTag(lane, width - len(base) - note.length - tail - 4);
+  const left = [...base, ...(tag ? [seg(' · ', 'grey'), seg(tag, 'red')] : []), seg(note, 'dim')];
+  // the Look on the lane row: the spinner while a node runs, the nodes done of all with eighths+pie;
+  // dropped whole when the row would not fit, never cutting the name, the badges, the age or the PR
+  if (look && len(left) + look.length + tail <= width) left.push(seg(look, 'amber'));
+  left.push(seg(' '.repeat(Math.max(1, width - len(left) - tail))));
+  return withMarks(left.filter((s) => s.text), width - tail, MARK_SEG);
+}
+
 /** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
   const title = `${row.title} (${row.count})`;
   if (row.cols) return (title + row.cols.slice(title.length)).trimEnd();
-  return row.needs === 'folded' ? `${title} ▸ ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
+  if (!row.needs) return title;
+  const head = title + foldSign(row.needs);
+  return row.needs === 'folded' ? `${head} ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : head;
 }
 
 /** The words after the folded NEEDS YOU header's count while the card is drawn: its items are on the card; n steps it. */
@@ -90,7 +134,7 @@ export const NEEDS_FOLDED_TEXT = 'on the card above · n next';
 
 /** The part of a header the [N address all] must leave room for: the folded NEEDS YOU header's words are cut first. */
 function headerMin(row: Extract<Row, {kind: 'header'}>): string {
-  return row.needs === 'folded' ? `${row.title} (${row.count}) ▸` : headerLeft(row);
+  return row.needs === 'folded' ? `${row.title} (${row.count})${foldSign(row.needs)}` : headerLeft(row);
 }
 
 export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {some: '[remove some]', all: '[remove all]', configure: '[configure]'};
@@ -183,10 +227,10 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
   });
 }
 
-/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert or a decision of the ui-design hub. */
+/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert, a terminal, a decision of the ui-design hub or an agent that waits in its own pane. */
 function addressable(snap: ViewSnapshot): boolean {
-  return snap.needs.some((n) => !n.prompts.length && !n.group && !n.alert)
-    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui')); });
+  return snap.needs.some((n) => !n.prompts.length && !n.group && !n.alert && n.terminal === undefined)
+    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui' && r.ref.kind !== 'block')); });
 }
 
 /** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
@@ -249,6 +293,8 @@ export interface RowOptions {
   readonly width: number;
   /** The NEEDS YOU section open (false: only its header, folded under the next move card); absent: open. */
   readonly needsOpen?: boolean;
+  /** The SERVERS section open (false: only its header, with the counts); absent: open. */
+  readonly serversOpen?: boolean;
 }
 
 const CLOSED_SHOWN = 5;
@@ -334,7 +380,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   // a paused lane: why, one line cut to the width; then an agent that still works
   if (l.section === 'paused') rows.push({kind: 'last', id: `L${key}${ID_SEP}paused`, key, text: fit(pauseLine(l), w), first: true});
   const works = worksText(shownLane(l));
-  const worker = works ? `now: ${works}` : nowText(shownLane(l));
+  const worker = works ? `now: ${works}` : nowText(shownLane(l), now);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
   const waiting = waitingText(l);
@@ -353,7 +399,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
     // an agent blocked on a prompt: [focus] switches to its pane (the user approves there; the panel types nothing)
-    const pane = r.ref.kind === 'live' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
+    const pane = r.ref.kind === 'live' || r.ref.kind === 'block' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
     rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {}), ...(pane ? {pane} : {})});
     // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
@@ -362,15 +408,20 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
         rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}${line ? `:${line}` : ''}`, key, qid, line}));
     }
     rows.push(...fileRows(`L${key}${ID_SEP}f${rid}`, r.files, r.options, width, key));
+    if (r.ref.kind === 'block') {
+      // every line of it: the action, what the check said, what to do
+      r.text.split('\n').flatMap((t) => wrap(t, w - 2)).forEach((p, i) => rows.push(piece(p, i)));
+      continue;
+    }
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
   const reason = laneReason(l);
   if (reason) wrapped('question', `L${key}${ID_SEP}q`, `? ${reason}`);
-  for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
+  for (const [i, a] of l.attention.entries()) if (!saidByBlock(l, a)) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
   const fn = focusNode(shownLane(l));
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
   for (const p of l.prs) {
-    rows.push({kind: 'pr', id: `L${key}${ID_SEP}pr${p.number}`, key, label: prLabel(p), tone: prTone(p), url: p.url});
+    rows.push({kind: 'pr', id: `L${key}${ID_SEP}pr${p.number}`, key, label: prLabel(p), tone: prTone(p), url: p.url, ...(p.conflict ? {conflict: true} : {})});
   }
   const last = l.recent.at(-1);
   if (last && l.section !== 'closed') {
@@ -428,7 +479,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
-        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {})});
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {}), ...(n.terminal !== undefined ? {terminal: n.terminal} : {})});
       rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
       const detail = n.session === 'graph' || n.alert ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
@@ -450,6 +501,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     if (hidden > 0) rows.push({kind: 'more', id: 'more-closed', hidden, ...(onMore ? {buttons: {remove}} : {})});
     if (!onMore) rows.push({kind: 'closedbar', id: 'closed-bar', remove});
   }
+  rows.push(...terminalRows(snap, opt, rows.length > 0));
   rows.push(...serverRows(snap, opt, rows.length > 0));
   rows.push(...noteRows(snap, opt, rows.length > 0));
   return rows;
@@ -457,14 +509,24 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
 
 /** The MONITORING group alone, as the list draws it (the epics screen shows it above its table); no monitor: no rows. */
 export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
-  const {notes: _notes, servers: _servers, repos: _repos, ...rest} = snap;
+  const {notes: _notes, servers: _servers, terminals: _terminals, repos: _repos, ...rest} = snap;
   // not the CLOSED header that a monitor's keep limit shows (keep N, [configure]): it is the control screen's,
   // and its buttons do nothing here; the epics screen has its own [configure]
   return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt)
     .filter((r) => r.kind !== 'closedbar' && r.id !== 'gap-closed' && !(r.kind === 'header' && r.section === 'closed'));
 }
 
-/** The SERVERS group, before NOTES: its header, then one line per server; with no server, how to add one. */
+/** The TERMINALS group, before SERVERS: its header, then one line per prepared terminal; none: no group. */
+function terminalRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
+  const shown = listedTerminals(snap.terminals ?? [], snap.needs).filter((t) => terminalMatches(t, opt.filter));
+  if (!shown.length) return [];
+  const states = {waiting: 0, running: 0, done: 0, failed: 0, declined: 0, lost: 0};
+  for (const t of shown) states[t.state] += 1;
+  return [...(gap ? [{kind: 'gap' as const, id: 'gap-terminals'}] : []), {kind: 'terminalshead', id: 'Hterminals', count: shown.length, states},
+    ...shown.map((terminal): Row => ({kind: 'terminal', id: terminalRowId(terminal), terminal}))];
+}
+
+/** The SERVERS group, before NOTES: its header, then (when it is open) one line per server; with no server, how to add one. */
 function serverRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
   if (!snap.servers) return [];
   const {servers, results} = snap.servers;
@@ -474,8 +536,9 @@ function serverRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
   if (opt.filter && !shown.length) return [];
   const states = {up: 0, down: 0, unknown: 0, ended: 0};
   for (const r of shown) states[r.state.state] += 1;
-  return [...(gap ? [{kind: 'gap' as const, id: 'gap-servers'}] : []), {kind: 'servershead', id: 'Hservers', count: shown.length, states},
-    ...(shown.length ? shown : [{kind: 'serversnone' as const, id: 'Hservers-none'}])];
+  const folded = opt.serversOpen === false;
+  return [...(gap ? [{kind: 'gap' as const, id: 'gap-servers'}] : []), {kind: 'servershead', id: SERVERS_HEADER_ID, count: shown.length, states, fold: folded ? 'folded' : 'open'},
+    ...(folded ? [] : shown.length ? shown : [{kind: 'serversnone' as const, id: 'Hservers-none'}])];
 }
 
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */

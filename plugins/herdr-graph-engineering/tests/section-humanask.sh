@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # section-humanask.sh -- sourced by run-tests.sh; do not run standalone.
-# A step that waits for the user always shows under NEEDS YOU: the engine records the question of a
-# ready human node, of a post step that AFK leaves to the user, of a failed gate with no retry edge and
-# of a retry at its limit by itself, once for each run of the node. lane.sh ask replaces its text in place,
+# A step that the user reserved (a standing answer with --limit human-node) always shows under NEEDS YOU: the
+# engine records its question by itself, once for each run of the node. A failed gate and a retry at its limit
+# are a decision, never a question. lane.sh ask replaces its text in place,
 # and an acknowledged event hides no step that has no open question.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -21,6 +21,7 @@ printf '{}' >"$HA_TMP/gh.json"
 printf '%s' '{"agents": {"o": {"name": "graph", "pane_id": "w1:p1", "agent": "claude", "agent_status": "idle"}}}' >"$HA_TMP/state.json"
 ha session set --key pane --value w1:p1 >/dev/null
 ha session set --key orchestrator --value graph >/dev/null
+ha session add --list standing --text "I say yes to each step myself" --limit human-node >/dev/null
 cat >"$HA_TMP/look.yaml" <<'YAML'
 when: "x"
 nodes:
@@ -43,7 +44,7 @@ echo "== human ask: the engine records the question of a ready human node =="
 halane lk look
 hanode lk first --status "done" --result pass
 out="$(hatick)"
-check "the question is in the lane, with the pattern's text" "human look The list is ready: may the removal start?" "$(hal lk '(.questions // [])[0] | "\(.kind) \(.node) \(.text)"')"
+check "the question is in the lane, with the pattern's text" "limit look The list is ready: may the removal start?" "$(hal lk '(.questions // [])[0] | "\(.person) \(.node) \(.text)"')"
 check "the lane shows under NEEDS YOU, not working" "needs" "$(hav lk .section)"
 check "engine.sh why says it waits for the user, and for what" "needs you: The list is ready: may the removal start?" "$(ha engine why --repo "$HA_REPO" --lane lk)"
 check "the tick still names it for the orchestrator" "DO lk ask look: The list is ready: may the removal start?" "$out"
@@ -52,7 +53,7 @@ check "once: later ticks record no second question" "1" "$(hal lk '.questions | 
 check "the event wakes the orchestrator" "lk/look do-ask" "$(hapend)"
 
 echo "== human ask: lane.sh ask replaces the text of the engine's question =="
-out="$(ha lane ask --repo "$HA_REPO" --lane lk --node look --kind human --title "Start removal" --text "Remove 3 old folders?" --option yes --option no)"
+out="$(ha lane ask --person access --repo "$HA_REPO" --lane lk --node look --kind human --title "Start removal" --text "Remove 3 old folders?" --option yes --option no)"
 check "the same question id" "QUESTION 1" "$out"
 check "its text, title and options are replaced, no second entry" '1 Remove 3 old folders? Start removal ["yes","no"]' "$(hal lk '"\(.questions | length) \(.questions[0].text) \(.questions[0].title) \(.questions[0].options | tojson)"')"
 check "the line of the lane follows" "Remove 3 old folders?" "$(hal lk .question)"
@@ -82,7 +83,7 @@ check "the node recorded with no answer closes the engine's question" "0" "$(hal
 echo "== human ask: a question that is there already, and one that was dismissed =="
 halane od look
 hanode od first --status running
-ha lane ask --repo "$HA_REPO" --lane od --node look --kind human --text "May I?" >/dev/null
+ha lane ask --person access --repo "$HA_REPO" --lane od --node look --kind human --text "May I?" >/dev/null
 hanode od first --status "done" --result pass
 hatick >/dev/null
 check "a lane with a question gets no second one" "1 May I?" "$(hal od '"\(.questions | length) \(.questions[0].text)"')"
@@ -99,35 +100,31 @@ echo "== human ask: a failed gate with no retry edge, and a retry at its limit =
 halane fg gate
 hanode fg impl --status "done" --result pass
 HERDR_GRAPH_IN_TICK=1 hanode fg tests --status failed --result fail --exit 1
-check "the failed gate is named for the orchestrator" "DO fg ask tests" "$(hatick)"
-check "and its question is recorded" "failed tests tests failed" "$(hal fg '(.questions // [])[0] | "\(.kind) \(.node) \(.text)"')"
-check "under NEEDS YOU" "needs" "$(hav fg .section)"
+check "the failed gate is decided" "DO fg decide tests" "$(hatick)"
+check "no question" "0" "$(hal fg '(.questions // []) | length')"
+check "it stays in its section" "working" "$(hav fg .section)"
 ha engine pause --repo "$HA_REPO" --lane fg --text "later" >/dev/null
 check "paused: the gate is a failed gate again, not one to run" "failed" "$(hal fg .nodes.tests.status)"
 ha engine resume --repo "$HA_REPO" --lane fg >/dev/null; hatick >/dev/null
-check "resumed: the question is there again" "needs" "$(hav fg .section)"
+check "resumed: it is decided again" "DO fg decide tests" "$(hatick)"
 halane mx max
 yq -i '.nodes.impl.retries = 1' "$HA_REPO/.git/herdr-graph/mx.yaml"
 hanode mx impl --status "done" --result pass
 HERDR_GRAPH_IN_TICK=1 hanode mx tests --status failed --result fail --exit 1
-hatick >/dev/null
-check "the retry limit is asked by the engine" "retry-limit tests" "$(hal mx '(.questions // [])[0] | "\(.kind) \(.node)"')"
-check "under NEEDS YOU too" "needs" "$(hav mx .section)"
+check "the retry limit is decided too" "DO mx decide tests: the retry limit is reached" "$(hatick)"
+check "with no question" "0" "$(hal mx '(.questions // []) | length')"
 
-echo "== human ask: AFK decides as before =="
+echo "== human ask: AFK on: the reserved step is one question that waits =="
 halane af look
-ha session afk on >/dev/null; ha session automerge on >/dev/null
-hanode af first --status "done" --result pass
-check "a second opinion decides" "DO af second-opinion look" "$(hatick)"
-check "no question is recorded" "0" "$(hal af '(.questions // []) | length')"
-ha session afk off >/dev/null
-hatick >/dev/null
-check "AFK off: the waiting lane gets its question" "1" "$(hal af '(.questions // []) | length')"
 ha session afk on >/dev/null
-check "AFK on again: it decides the open question" "DO af second-opinion look" "$(hatick)"
-ha session automerge off >/dev/null
-check "AFK without auto-merge leaves the step to the user" "needs" "$(hav af .section)"
+hanode af first --status "done" --result pass
+out="$(hatick)"; hatick >/dev/null
+check "one question is recorded" "1 limit" "$(hal af '((.questions // []) | length | tostring) + " " + .questions[0].person')"
+check "no line asks the user" "DO af around look" "$out"
+check_eq "and no digest line" 0 "$(ha decide list --json | jq '[.[] | select(.lane == "af" and .class == "needs-person")] | length')"
 ha session afk off >/dev/null
+check "AFK off: the same question is asked" "DO af ask look" "$(hatick)"
+check_eq "AFK off: it is still one" 1 "$(hal af '(.questions // []) | length')"
 
 export XDG_STATE_HOME="$HA_STATE_OLD"
 rm -rf "${HA_TMP:?}"

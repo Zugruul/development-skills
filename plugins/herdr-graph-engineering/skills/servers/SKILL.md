@@ -1,6 +1,6 @@
 ---
 name: servers
-description: Adds, updates, lists and removes the servers that the user can test - local servers and ephemeral environments, each with its links, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
+description: Adds, updates, lists and removes the servers that the user can test - local servers and environments such as production, preview or staging, each with its links, its ports, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
 allowed-tools: Bash
 ---
 
@@ -10,13 +10,31 @@ allowed-tools: Bash
 
 Paths are relative to this `SKILL.md`; the script is `../../scripts/servers.sh`, the only writer of the servers. The argument is `$ARGUMENTS`: what the user wants to add, change or see. With no argument, run `list`.
 
-A server is a place where the user can test a change: a type (`local`, `ephemeral`, or another word such as `staging`) and an id, with links, a version, and a list of what a person must test there.
+A server is a place where the user can test a change: a type (the name of its environment) and an id, with links, a version, and a list of what a person must test there.
+
+## The type
+
+| Type | Use it for | Example link |
+| --- | --- | --- |
+| `local` | A server on this computer | `http://localhost:4300` |
+| `production` | The environment with that name | `https://shop.example.test` |
+| `preview` | The environment with that name | `https://preview.example.test` |
+| `staging` | The environment with that name | `https://staging.example.test` |
+| `development` | The environment with that name | `https://dev.example.test` |
+| `ephemeral` | Only an environment that is made for a short time and then goes away, such as one of a pull request | `https://pr-1234.example.test` |
+
+- `NOT STORED` for `ephemeral` means that each link is on this computer or on a private address. Use the type that the message names.
+- `WARNING` for `local` means that each link is on another host. Use the name of that environment.
+- A server that is in the list keeps its type. To change it, add it with the new type, then remove the old one with `del`.
 
 ## The commands
 
 | The user wants | Run `bash "../../scripts/servers.sh"` with |
 | --- | --- |
-| Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]...` |
+| Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]... [--port [<label>=][<host>:]<port>/udp]...` |
+| Start a server and register it in one step | `run --id <id> [--port <port>/udp] [the options of add] -- <command>` |
+| Say that a server ended | `end --id <id> [--repo <r>]` |
+| Remove a port | `port del --type <type> --id <id> --label <label>` |
 | Add or change one link; remove one | `link add --type <type> --id <id> --label <label> --url <url> [--check]`; `link del ... --label <label>` |
 | Add a check to the test list | `item add --type <type> --id <id> --text "<what to test>"` (`--cannot "<why>"` when it cannot be tested there) |
 | Change or remove a check | `item set ... --item <n> [--text ...] [--cannot ... or --can]`; `item del ... --item <n>` |
@@ -27,6 +45,9 @@ A server is a place where the user can test a change: a type (`local`, `ephemera
 
 - The same `add` again changes nothing. A new version keeps the links, the checks and the ticks: an old tick then shows "tested on the version before".
 - A local id is unique in its repository: another `add` with the same id changes that server. For a server of a lane, use the lane's name as the id, and `<lane>-<name>` for a second one.
+- A server that is not a web page: `--port 7777/udp` in place of `--link` (`udp` or `tcp`; `game=127.0.0.1:7777/udp` with a label and a host). Its state comes from the open sockets of this computer: no packet goes to it.
+- `run` starts the program as itself: same terminal, signals and exit code. Its entry shows `ended` when the program ends, in each way, and leaves the list a day later. For a program that you start in the background yourself, `add ... --pid <its process id>` does the same.
+- `ended` keeps the checks and the ticks: the next `add` or `run` with the same id starts the entry again.
 - `TWO SERVERS` means that the type and id name more than one: ask the user which, then add `--project` or `--repo`.
 - Show the script's lines as they are. Add nothing else.
 
@@ -37,6 +58,6 @@ A server is a place where the user can test a change: a type (`local`, `ephemera
 
 ## In the graph panel
 
-The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server.
+The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. A local server shows its ports (`:4300`): one press on a port opens it in the browser. The port of a server that is not a web page shows its protocol (`:7777 udp`): nothing opens it, and `y` copies its `host:port`. `o` opens the first link of the selected server. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server. `-` on a server, or a click on the header, folds the section to one line that keeps the counts; Space, Enter or a click on the header opens it again.
 
-Without the panel (no Node.js 20), `list` prints the same: the state, the links and the checks.
+Without the panel (no Node.js 20), `list` prints the same: the ports, the state, the links and the checks.

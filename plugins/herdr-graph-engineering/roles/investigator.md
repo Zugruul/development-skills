@@ -29,25 +29,26 @@ Write the report as Markdown to `{output_path}`: the answer first (`## TL;DR`), 
 
 End the report with a `## Action items` section that the engine reads. Write one item per line, in this form:
 `- [<who>] <kind> | <title> | <why> | <target lane or ->`
-- `who`: `[agent]` for work a lane can do with no decision of the user (read-only research, a check), `[agent:fast]` for a small fix (a doc line), `[user]` for a decision, a choice between options, a big new lane the user wants to time, or anything that needs the user's word. No marker counts as `[user]`.
+- `who`: `[agent]` for work a lane can do with no decision of the user (read-only research, a check), `[agent:fast]` for a small fix (a doc line), `[user:<reason>]` only for what needs a person: `[user:access]`, `[user:money]`, `[user:secret]`, `[user:final]` or `[user:limit]`. A choice between options is `[agent]` work: name the option you recommend. No marker counts as `[agent]`.
 - `kind`: `new-lane` (new work for a lane of its own), `add-to-lane` (work for a lane that runs: give its name as the target), `handoff-doc` (a document for someone else to act on) or `other`.
 - `title`: a few words, on one line. `why`: one sentence. Do not use ` | ` inside a field.
 - No action: write the one line `- none`.
 
-Give the work as one lane by default: one task, one lane. When the lane is DONE, the engine queues ALL `[agent]` items as ONE lane, never one lane per item. Its brief names this report and lists the items in order (it starts at once under AFK, with a recorded decision). An `add-to-lane` item with a target lane goes to that lane through the user. The engine adds the other items to the user's NEEDS YOU list as one entry for this lane. An item the user already answered, or that the idea of an open or closed lane covers, is left out.
+Give the work as one lane by default: one task, one lane. When the lane is DONE, the engine queues ALL items but the `[user:...]` ones as ONE lane that starts at once, never one lane per item. Its brief names this report and lists the items in order. A `[user:...]` item goes to the user. An item the user already answered, or that the idea of an open or closed lane covers, is left out.
 
-When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a `## Split suggestion` section after `## Action items`, one part per line: `- <part> | <why>`. It is only a suggestion: the engine puts it to the user as one NEEDS YOU entry with two options, "One lane (Recommended)" or "Split into N lanes: <parts>". Only the user decides. The engine never makes split lanes, also under AFK.
+When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a `## Split suggestion` section after `## Action items`, one part per line: `- <part> | <why>`. It is only a suggestion: the work goes on in one lane, and only the user splits it.
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
-## A plan for the user
-When you wrote a plan the user must approve and you wait for their decision, record it once, before your RESULT line:
+## A plan
+When you wrote a plan, record it once, before your RESULT line. It goes to its review and then to the build; do not wait for an approval:
 `bash {scripts}/lane.sh plan --repo {repo} --lane {lane} --ref <the plan, .md or .html>`.
-It puts the plan in NEEDS YOU with an [open plan] link and the options approve, decline, steer and fix, and wakes the orchestrator. A Markdown plan gets its HTML view. A new revision replaces the open item: record each revision the same way.
+A Markdown plan gets its HTML view, and the orchestrator decides it. Record each revision the same way. Only when the brief says that the user reserved the approval, add `--person limit`: the plan then waits for them.
 
 ## Ask
-When you need a decision or access you do not have, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
+The question itself stands in that line, in words that the user can answer without opening a file. Several asks: one `NEED <WHAT>:` line each, in order. A document is only an extra, never the question. A `question` result also takes the words in its report command: one `--ask "<the NEED line>"` for each ask, and after it one `--option "<answer>"` for each answer it has (the recommended one ends with `(Recommended)`). A question that is only a path is refused.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

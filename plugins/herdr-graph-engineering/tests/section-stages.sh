@@ -25,7 +25,7 @@ check "the review of its own plan is PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result changes
 check "changes on the plan: still PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result pass
-check "the plan's approval waits for the user: the engine asks, NEEDS YOU" "needs" "$(gsec pv)"
+check "the plan's approval is a decision of the orchestrator" "planning" "$(gsec pv)"
 gnode pv approve "done" --result pass
 check "PLANNING to WORKING: the plan is approved" "working" "$(gsec pv)"
 
@@ -65,7 +65,7 @@ echo "== stages: NEEDS YOU only for the user's decisions =="
 gnew q solo
 gnode q impl running --agent claude-q
 gagent claude-q working
-sg lane ask --repo "$G_REPO" --lane q --node impl --kind agent --text "claude-q asks: /tmp/q.md" >/dev/null
+sg lane ask --person access --repo "$G_REPO" --lane q --node impl --kind agent --text "claude-q asks: /tmp/q.md" >/dev/null
 check "a recorded question: NEEDS YOU" "needs" "$(gsec q)"
 sg lane answer --repo "$G_REPO" --lane q --text yes >/dev/null
 check "answered: back to its stage" "working" "$(gsec q)"

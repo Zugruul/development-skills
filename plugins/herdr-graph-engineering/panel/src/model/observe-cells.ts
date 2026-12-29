@@ -113,7 +113,7 @@ function metricsLines(lane: Lane, now: string, width: number): Line[] {
   const a = lane.answer_stats;
   const ansRows: Line[] = a ? [
     ...row('by you', String(a.answered_user), width, undefined, keyW),
-    ...row('by AFK', String(a.answered_afk), width, undefined, keyW),
+    ...row('by orchestrator', String(a.answered_afk), width, undefined, keyW),
     ...(a.answered_unknown ? row('no author', `${a.answered_unknown} (before lane.sh answer --by)`, width, 'grey', keyW) : []),
     ...row('withdrawn', String(a.withdrawn), width, undefined, keyW),
     ...row('median wait', a.wait_total !== undefined && a.wait_total > a.wait_s_user.length ? 'n/a (incomplete)' : ((m) => (m === null ? 'n/a (under 3 values)' : seconds(Math.round(m))))(median(a.wait_s_user)), width, undefined, keyW),
@@ -158,7 +158,7 @@ function metricsLines(lane: Lane, now: string, width: number): Line[] {
   // decisions
   const ds = lane.decisions;
   const decRows: Line[] = ds ? [
-    ...row('by AFK', String(ds.filter((d) => whoDecided(d) === 'AFK').length), width, undefined, keyW),
+    ...row('by orchestrator', String(ds.filter((d) => whoDecided(d) === 'orch').length), width, undefined, keyW),
     ...row('by the engine', String(ds.filter((d) => whoDecided(d) === 'engine').length), width, undefined, keyW),
   ] : row('decisions', TOO_OLD, width, undefined, keyW);
   const dcov = ds && (lane.decisions_total ?? ds.length) > ds.length ? `, the last ${ds.length} of ${lane.decisions_total}` : '';
@@ -166,7 +166,7 @@ function metricsLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
-const WHO_COLOR: Readonly<Record<string, ColorName>> = {user: 'green', AFK: 'purple', engine: 'blue', agent: 'cyan'};
+const WHO_COLOR: Readonly<Record<string, ColorName>> = {user: 'green', orch: 'purple', engine: 'blue', agent: 'cyan'};
 
 /** "12-03 07:01": a history time as month-day and local hour. */
 function stamp(at: string): string {

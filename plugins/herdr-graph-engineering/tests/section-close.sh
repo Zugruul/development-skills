@@ -93,7 +93,7 @@ check "the reviewer that passed closes" "CLOSE review w2:t4" "$out"
 echo "== close: review, the reviewer waits for the approval =="
 c lane new --repo "$C_REPO" --lane rev-1 --pattern review --idea x --input pr=https://github.com/o/r/pull/7 --workspace w2 >/dev/null
 cst "w2:t2 w2:t3"
-cnode --lane rev-1 --node review --status "done" --result pass --ref /tmp/d.md --tab w2:t2
+cnode --lane rev-1 --node review --status "done" --result pass --ref abc1234 --tab w2:t2
 out="$(cd_ --lane rev-1 --dry-run)"
 check "the reviewer stays until approve is decided" "KEEP review" "$out"
 check "the reason names the approval" "approve is not decided" "$out"

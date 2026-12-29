@@ -281,7 +281,7 @@ collect)
         run="$(jq -r '.run // ""' <<<"$f")"
     else
         f=""
-        run="$(yq -r '.history[]' "$file" | sed -nE "s/.* $node running( .*)? - run ([0-9]+)\$/\\2/p" | tail -1)"
+        run="$(yq -r '.history[] | split("\n") | .[0]' "$file" | sed -nE "s/^[^ ]+ $node running( .*)? - run ([0-9]+)\$/\\2/p" | tail -1)"
     fi
     [ -n "$pane" ] || die "NO GATE RUN: no heartbeat for $node in lane $lane; pass --pane PANE to read its tab" 6
     code="$(tab_exit "$pane" "$run")"

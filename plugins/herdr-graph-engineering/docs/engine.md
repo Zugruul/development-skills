@@ -160,7 +160,9 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
 
 - For every node recorded as `running`, `status.sh` (and the panel through it) looks at its agent in Herdr.
 - An agent that is blocked, gone, finished, asking, failed or stopped gets an attention line (`!`).
-- Only a question or a blocked agent moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- Only a question that needs you ([the five reasons](../references/needs-person.md)) or an open permission prompt moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- **A refused action**: the check of the client refused an action, and the agent ended its turn with no result, step or question. The engine sends that agent one message: leave this action out, do the rest, and name it as not done. Nobody tries the action in another way. The lane shows the last refused action, its time and the count of this turn. It goes when the agent works again.
+- **An open permission prompt** is only yours. Neither the engine nor the orchestrator answers it. Both items have `[focus]` only.
 
 `src/result.sh` reads what a finished agent claims, in this order:
 
@@ -169,6 +171,7 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
    - the last line of the final message that is not empty, at turn end;
    - the exact question and options of a question dialog;
    - the tool of a permission request;
+   - an action that the check of Claude Code refused (`PermissionDenied`). It is kept beside the claim, because the claim of the turn end replaces the old one. The hook prints nothing, so it never asks for a retry;
    - the client's own error.
 
    With a hook claim, the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
@@ -266,19 +269,19 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - A reminder comes after 5 minutes and after 15 minutes unhandled. It goes to the orchestrator and shows as a Herdr notification.
   - With the second reminder, at 15 minutes, an event that waits for the user marks the lane **‼ needs manual intervention** under NEEDS YOU. An event of the orchestrator adds an **‼ orchestrator:** line to the lane in its own section, out of the NEEDS YOU count.
   - A `gate-*` or `recorded-*` event never escalates. It closes by itself (`auto-acked: superseded by <what>`) when the lane state supersedes it, or once it was delivered and the next tick left no DO line for its node.
-  - A question that waits for you reminds only you.
+  - A question that waits for you reminds only you. With AFK on there is none.
   - Herdr can show no notification. Its config key `ui.toast.delivery` decides. Then `herdr notification show` answers `shown: false`, and `notify.sh list` says so.
-- **Questions** go to you at once, in a dialog, one decision per question.
+- **Questions** that need you go to you at once, in a dialog, one decision per question. The orchestrator decides every other one and records it, with AFK on and off.
   - A lane keeps every open question.
   - An answer never sends a node with a live agent back to `waiting`.
-  - The `Stop` hook (or the OpenCode plugin) refuses one time to end a turn that leaves a question unasked.
+  - The `Stop` hook (or the OpenCode plugin) refuses one time to end a turn that leaves such a question unasked.
 
 **The lane hooks only observe.**
 
 - The plugin's hooks load in every chat where the plugin is enabled.
 - In a pane that is not a lane agent's pane and not the orchestrator's pane, they exit after one file test.
 - In a lane pane they print nothing, decide nothing and always exit 0.
-- No hook guards or blocks a command.
+- No hook of the graph guards or blocks a command of a lane agent. In the orchestrator's chat, one hook stops a foreground wait (below) and a pane that the chat makes by hand for a step of the user ([Prepared terminals](../references/prepared-terminals.md)). The guard of the [data rules](../references/data-rules.md) is separate and runs in every session.
 
 Both parts must be installed and current:
 
@@ -286,6 +289,47 @@ Both parts must be installed and current:
 - the Herdr plugin: events, push and panel. You install and update it separately.
 
 Codex asks you to review and trust plugin hooks. Until you trust them, only the sweep, result files and screens report for Codex agents.
+
+## Chat rules and the wait hook
+
+The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll, register each server that it starts for you, never tell the user to run a command. The first line is their number (`RULES 4`). Raise the number with each change of the text.
+
+**Each orchestrator session gets a version one time.** The session file records the number and the time. The rules come:
+
+- with `start.sh`, at each session start and after a compaction, because the chat is then new;
+- with the resume block, when `resume.sh` runs in the chat;
+- in the wake after a plugin update, when the chat has an older number;
+- with the next message, when the chat has an older number or none. A session that already runs gets them so, with no reload;
+- with the first stopped wait, when the chat has no rules yet.
+
+**The hook** (`hook.sh send`) stops a shell command of this chat that waits 5 s or more in the foreground. `src/waits.awk` reads the command as a shell does and adds up its waits:
+
+| Counted | Not counted |
+| --- | --- |
+| `sleep`, with a unit, in a chain, a subshell, `$(...)`, `bash -c`, `eval`, `ssh HOST CMD` | Quoted text, a here-document, a comment, a file name, a commit message, a search |
+| A loop: its count times its body. A count that is not known has no end | `CMD &`, until a `wait` in the same command |
+| `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait`, `herdr agent prompt --wait` without `--until working` | A file that has a sleep in it: no file is opened |
+| `gh run watch`, `--watch`, `npm run watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait`, `kubectl get -w`, `aws ... wait`, also with options before the subcommand | A command in the background of the client, a subagent, a call that the client stops before 5 s, `bash -n FILE` |
+
+- It only denies, with the reason and the right way in two lines. It never answers "allow" and never changes a command. Thus the client's permission prompts and the data rules guard decide as before.
+- It acts only in the pane of the orchestrator. A lane agent, a gate, the engine and each other session keep their behaviour.
+- A harmless command starts no process: the hook first looks for the words of `src/wait-words`, with builtins only.
+- A wait that `src/waits.awk` learns also needs a word in `src/wait-words`, else the hook never reads the command. A test compares the two.
+- It is no complete wall. It does not see a wait in another language (`python -c`), an alias, a command name that the shell builds, or a command that runs in a container (`docker exec`, `kubectl exec`).
+
+**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 4: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
+
+**An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
+
+The setting `wait-guard` turns the hook off (`/herdr-graph-engineering:settings wait-guard off`). It is on by default.
+
+**The same hook stops a second way to a pane for a step of the user.** It has no setting. It denies, in the pane of the orchestrator only:
+
+- `herdr pane split` below the chat's own pane;
+- a split at the right of it with `herdr pane run` or `send-text` in the same call;
+- `herdr pane run` or `send-text` to a shell at its prompt in the tab of the chat.
+
+It names `terminal.sh add` and `setup.sh open`. A pane for another agent, the tabs of the lanes, the side panes and the graph panel go on. A script that the call names is not opened. There `session.sh add --list needs --pane` is the wall: it refuses the item.
 
 ## Watching events from outside
 

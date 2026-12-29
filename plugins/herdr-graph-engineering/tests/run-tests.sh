@@ -554,6 +554,9 @@ export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TIC
 # tick prints its lines: the sections expect them in the same tick, so a long wait here; section-land.sh
 # sets 0 to test the job outside the tick lock
 export HERDR_GRAPH_LAND_WAIT="${HERDR_GRAPH_LAND_WAIT:-300}"
+# the same for its start jobs (engine.sh start_launch): 0 in real use; the sections expect STARTED in the same
+# tick; section-startjob*.sh set 0 to test the jobs outside the tick lock
+export HERDR_GRAPH_START_JOB_WAIT="${HERDR_GRAPH_START_JOB_WAIT:-300}"
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 mkdir -p "$TEST_STATE/agents"

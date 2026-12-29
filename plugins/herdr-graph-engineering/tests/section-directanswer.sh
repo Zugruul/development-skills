@@ -14,7 +14,7 @@ da() { local s="$1"; shift; (cd "$DA_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_
 dahook() { local pane="$1" ev="$2"; printf '%s' "$3" | HERDR_PANE_ID="$pane" da hook "$ev"; }
 daprompt() { dahook w1:p2 prompt "$(jq -cn --arg p "$1" '{prompt: $p}')"; }
 daq() { yq -o=json '.' "$DA_DIR/d.yaml" | jq -r --argjson i "$1" ".questions[] | select(.id == \$i) | $2"; }
-daask() { da lane ask --repo "$DA_REPO" --lane d "$@" | sed -n 's/^QUESTION //p'; }
+daask() { da lane ask --person access --repo "$DA_REPO" --lane d "$@" | sed -n 's/^QUESTION //p'; }
 dastate() { # status seq [agent kind]
     jq -cn --arg s "$1" --argjson q "$2" --arg k "${3:-claude}" '{agents: {
         a: {name: "agent-d", pane_id: "w1:p2", agent: $k, agent_status: $s, state_change_seq: $q},
@@ -56,7 +56,7 @@ printf 'Do the next step.\n' >"$DA_TMP/brief.md"
 da brief send --agent agent-d --file "$DA_TMP/brief.md" >/dev/null 2>&1
 daprompt $'  <pasted_content id="1a2b">\nDo the next step.\n</pasted_content id="1a2b">'
 check "a text brief.sh sent" "null" "$(daq "$q" .answer)"
-dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent prompt \"agent-d\" \"go on\" --wait"}}'
+dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent prompt \"agent-d\" \"go on\" --wait --until working"}}'
 daprompt "go on"
 check "a direct herdr agent prompt of the orchestrator" "null" "$(daq "$q" .answer)"
 dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent send-keys agent-d 1 enter"}}'

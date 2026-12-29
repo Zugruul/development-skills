@@ -5,7 +5,7 @@
 import {toLifecycle} from '../model/lifecycle.js';
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
-import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorCheckFailed, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, Block, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorCheckFailed, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -27,7 +27,7 @@ export interface Parsed {
 /** An orchestrator entry of view.json or view-repos.json, or null when it has no name. */
 function parseOrchestrator(o: Record<string, unknown>): Orchestrator | null {
   if (typeof o['name'] !== 'string' || o['name'] === '') return null;
-  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab']), ...(o['afk'] === true ? {afk: true} : {})};
+  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab']), ...(o['afk'] === true ? {afk: true} : {}), ...(typeof o['digest'] === 'number' && o['digest'] > 0 ? {digest: o['digest']} : {})};
 }
 
 /** view-repos.json text → the repository facts; null when it is not an object (an older engine has no file). */
@@ -102,6 +102,14 @@ function toAsk(a: Raw): LiveAsk {
   // gen names this one ask: without it a dismiss or a [start] names another ask than the engine's
   const gen = str(a['gen']);
   return {node: str(a['node']), agent: str(a['agent']), text: str(a['text']), ...(gen ? {gen} : {}), ...(files ? {files} : {})};
+}
+
+/** An agent that waits for the user in its own pane, or null when the entry names no agent or a kind this panel does not know. */
+function toBlock(b: Raw): Block | null {
+  const kind = b['kind'];
+  if ((kind !== 'refused' && kind !== 'permission' && kind !== 'dialog') || !str(b['node']) || !str(b['agent'])) return null;
+  return {node: str(b['node']), agent: str(b['agent']), kind, action: str(b['action']), reason: str(b['reason']), judged: b['judged'] !== false, at: str(b['at']),
+    count: typeof b['count'] === 'number' ? b['count'] : 1, gen: str(b['gen'])};
 }
 
 function toQuestion(raw: Raw): Question {
@@ -438,6 +446,7 @@ function toLane(raw: unknown): Lane | null {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
     ...((p) => (p ? {paused: p} : {}))(toPause(raw['paused'])),
     ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map(toAsk)} : {}),
+    ...(Array.isArray(raw['blocks']) ? {blocks: raw['blocks'].filter(isObject).map(toBlock).filter((b): b is Block => b !== null)} : {}),
     ...(Array.isArray(raw['ui_asks']) ? {ui_asks: raw['ui_asks'].filter(isObject).filter((a) => typeof a['id'] === 'string' && /^https?:\/\//.test(str(a['url'])))
       .map((a) => ({id: str(a['id']), title: str(a['title']), url: str(a['url']), created: typeof a['created'] === 'number' ? a['created'] : 0}))} : {}),
     lane: raw['lane'],

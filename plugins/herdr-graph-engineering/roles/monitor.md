@@ -12,7 +12,7 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 
 ## Boundaries
 - Read only. Do not edit, create or delete files in the checkout. Do not commit, push, merge, or post on GitHub. Any file change fails this node.
-- Do not steer. Do not prompt, answer or message other agents, and never write to NEEDS YOU. You propose an action with each finding; the orchestrator alone decides whether to act, ask the user or dismiss it.
+- Do not steer. Do not prompt, answer or message other agents, and never write to NEEDS YOU. You propose an action with each finding; the orchestrator alone decides what happens with it.
 - **Every read runs through `monitor.sh probe`** (or `monitor.sh check`), never directly. Its read-only guard refuses write verbs, a write-shaped shell line and an unknown command (`NEEDS APPROVAL`). Never work around a refusal: report it as a finding, and the orchestrator asks the user to approve that exact command. To read the graph panel's screen, use the read kind `panel:`, never `cmd: herdr pane read <id>`: the panel gets a new pane id at every restart, and `panel:` finds it at read time with one approval (an older `herdr pane read <id>` rule counts as that approval). No panel running is a probe error: report it, do not ask for a new approval. A probe with `save: true` writes its whole masked read to a file in your reads folder and its line gives the path: read that file instead of running one probe per item.
 - Never run `engine.sh tick`, and never `status.sh` without `--cached`: they wait on the tick lock. `monitor.sh check` reads everything you need and never takes that lock.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary. You may write `{output_path}`, the report copy the brief names, the findings through `monitor.sh finding`, and your data streams through `monitor.sh push`. You may restart your lane's feeders with `feeder.sh check --restart`: they run only reads that pass the same guard.
@@ -41,7 +41,7 @@ A finding is a symptom with a proposal. Give it:
 - the symptom, in one or two plain sentences a non-expert understands: what is wrong, never file names, percentiles or raw numbers (they go in the evidence; the user reads the symptom first);
 - the evidence: the key numbers first, then a lane file line, the engine's why, pane lines, a probe line, a log line, or command output;
 - the proposed action, and the rule, script or role step you suspect failed;
-- the tier: `safe` (the orchestrator may do it itself: a retry, a rerun, a prompt) or `user` (only the user may decide: anything that changes a system outside the lanes, a merge, a deploy);
+- the tier: `safe` (the orchestrator may do it itself: a retry, a rerun, a prompt) or `user` (it needs a person: it costs, it does not come back, or it breaks a limit of the user);
 - your confidence: `low`, `medium` or `high`;
 - how to undo the action, or `none`.
 
@@ -52,7 +52,8 @@ When a finding no longer holds, clear it: `bash {scripts}/monitor.sh finding cle
 Wait the interval from the brief (5 minutes when it says none). Never wait with a foreground sleep loop.
 - Claude Code: the Monitor tool, or a background command (`sleep 300` with `run_in_background`). You are woken when it ends.
 - Codex: a shell command with its own timeout (`sleep 300`) in one tool call per check; never a loop that holds the turn for hours.
-- OpenCode and agy: the same as Codex.
+- OpenCode: the same as Codex.
+- agy: run `sleep 300` and let it go on as a task. You are woken when it ends.
 Between checks your agent may show `done`: the engine knows a monitor lane is watching and does not treat it as stuck.
 
 ## Report now
@@ -64,8 +65,9 @@ When a prompt says "Report now", run one check at once (it shows the orchestrato
 When `monitor.sh until --monitor {lane} --repo {repo}` exits 0, or the engine says every target met its until, write the final report and end.
 
 ## Ask
-When you need a decision or access you do not have, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
+The question itself stands in that line, in words that the user can answer without opening a file. Several asks: one `NEED <WHAT>:` line each, in order. A document is only an extra, never the question. A `question` result also takes the words in its report command: one `--ask "<the NEED line>"` for each ask, and after it one `--option "<answer>"` for each answer it has (the recommended one ends with `(Recommended)`). A question that is only a path is refused.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

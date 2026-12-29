@@ -72,16 +72,25 @@ check "and the list holds the other one only" "card-a" "$(ibody "$(ireq GET /api
 check "unregister of an unknown card" "404" "$(ireq POST /api/unregister '{"id":"card-u"}')"
 
 # --- redirect ---------------------------------------------------------------
+# the heartbeat alone proves nothing: the hub must answer, or the link is an error page
+out="$(ireq GET /go/card-a)"
+check "a card with a fresh heartbeat but a dead hub does not redirect" "503" "$out"
+echo id-a >"$HA/hub-id"; mkdir -p "$STUB_SOCAT_DIR/held-4801"
 out="$(ireq GET /go/card-a)"
 check "a live card redirects to its hub" "302 Found" "$out"
 check "with its url" "Location: http://127.0.0.1:4801/decision/card-a" "$out"
 jq '.heartbeat = 1' "$UI_INDEX_STATE/entries/card-a.json" >"$_ixtmp/e" && mv "$_ixtmp/e" "$UI_INDEX_STATE/entries/card-a.json"
+check "a hub that answers needs no recent heartbeat" "302 Found" "$(ireq GET /go/card-a)"
+rmdir "$STUB_SOCAT_DIR/held-4801"
 out="$(ireq GET /go/card-a)"
-check "a card with no recent heartbeat does not redirect" "503" "$out"
-check "it offers restore" "Restore it" "$out"
+check "a card whose hub is stopped does not redirect to an error page" "503" "$out"
+check "its page brings the hub back by itself" "start();" "$out"
+check "through the restore call" "/api/restore" "$out"
+check "and names the card" '{"id":"card-a","title":"Card A"}' "$out"
 check "the list marks it down" "false" "$(ibody "$(ireq GET /api/index)" | jq -r '.entries[0].live')"
 check "an unknown card is not found" "404" "$(ireq GET /go/card-nope)"
-check "the index page is served" "ui-mode index" "$(ireq GET /)"
+check "the index page is served" "Waits for you" "$(ireq GET /)"
+check_absent "the index page has no developer words" "heartbeat" "$(ireq GET /)"
 check "/api/state says it is the index" '"index":true' "$(ireq GET /api/state)"
 
 # --- teardown of an unindexed hub -------------------------------------------
@@ -111,6 +120,20 @@ check "and says why" "the index did not answer" "$out"
 check "the hub stopped" GONE "$(ix_alive "$_ha_hub")"
 check "its card stays pending on disk" PRESENT "$( [[ -f "$HA/inbox/card-a.json" ]] && echo PRESENT || echo MISSING)"
 
+# an index that died comes back by itself, so the hub of a waiting card stays
+out="$(UI_INDEX_SEND=false UI_INDEX_AUTOSTART=1 UI_HUB_STATE="$HA" bash "$HUB" keepalive --once)"; rc=$?
+check "keepalive starts a lost index again" "RUNNING" "$(bash "$INDEX" status)"
+bash "$INDEX" stop >/dev/null
+out="$(UI_INDEX_SEND=false UI_INDEX_AUTOSTART=1 UI_HUB_STATE="$HA" bash "$HUB" keepalive --once)"
+check "but not one that was stopped by hand" "STOPPED" "$(bash "$INDEX" status)"
+
+# a pid file that names another program (after a restart of the computer) is no hub
+HS="$_ixtmp/hub-s"; ix_hub "$HS" card-s 4821; _hs_other="$(cat "$HS/pid")"
+out="$(UI_HUB_STATE="$HS" bash "$HUB" start --port auto)"
+check "start does not take another program for its hub" "SERVER socat" "$out"
+check "and leaves that program alone" ALIVE "$(ix_alive "$_hs_other")"
+UI_HUB_STATE="$HS" bash "$HUB" stop >/dev/null
+
 # --- restore after teardown keeps every answer -------------------------------
 HR="$_ixtmp/hub-r"
 echo '<h1>round one</h1>' >"$_ixtmp/r.html"
@@ -126,6 +149,13 @@ check "the index keeps a copy of the kept answer" "fix the contrast" "$(cat "$UI
 _hr_hub="$(cat "$HR/pid")"
 UI_INDEX_SEND=false UI_INDEX_TTL=0 UI_HUB_STATE="$HR" bash "$HUB" keepalive --once >/dev/null
 check "the hub is torn down" GONE "$(ix_alive "$_hr_hub")"
+# one click on a waiting card whose hub stopped: the opening page, the restart, the card
+check "one click, 1: the card's hub is stopped, so the opening page shows" "start();" "$(ireq GET /go/card-r)"
+out="$(ibody "$(ireq POST /api/restore '{"id":"card-r"}')")"
+check "one click, 2: the restart answers with the card's address" "http://127.0.0.1:$(cat "$HR/port")/decision/card-r" "$(jq -r .url <<<"$out")"
+check "one click, 3: the card still waits" pending "$(jq -r .state "$UI_INDEX_STATE/entries/card-r.json")"
+check "one click, 4: and opens" "302 Found" "$(ireq GET /go/card-r)"
+UI_HUB_STATE="$HR" bash "$HUB" stop >/dev/null
 rm -f "$HR/outbox/"card-r.fix-*.json "$HR/inbox/card-r.json" "$HR/html/card-r.html"   # the hub's own copy is lost
 out="$(ibody "$(ireq POST /api/restore '{"id":"card-r"}')")"
 check "restore brings the card back" "RESTORED card-r" "$(jq -r '.message' <<<"$out")"
@@ -141,8 +171,15 @@ final='{"id":"card-r","selection":"Use: Option B (as-is, final)"}'
 printf 'POST /api/answer HTTP/1.1\r\nContent-Length: %s\r\n\r\n%s' "${#final}" "$final" \
     | UI_HUB_STATE_DIR="$HR" bash "$HANDLER" >/dev/null
 check "the index marks the card answered" answered "$(jq -r .state "$UI_INDEX_STATE/entries/card-r.json")"
+out="$(ibody "$(ireq GET /api/index)" | jq -c '.entries[] | select(.id == "card-r")')"
+check "the list says in plain words what the user answered" 'You approved Option B.' "$(jq -r '.answer.lines[0].text' <<<"$out")"
 UI_HUB_STATE="$HR" bash "$HUB" stop >/dev/null
-rm -f "$HR/outbox/card-r.json"
+# asked again under the same id: it waits, although an older answer exists
+jq -n '{id: "card-r", title: "Card R", created: 1700000001}' >"$HR/inbox/card-r.json"
+ireq POST /api/restore '{"id":"card-r"}' >/dev/null
+check "a card asked again under its id still waits after a restart" pending "$(jq -r .state "$UI_INDEX_STATE/entries/card-r.json")"
+UI_HUB_STATE="$HR" bash "$HUB" stop >/dev/null
+rm -f "$HR/inbox/card-r.json" "$HR/outbox/card-r.json"
 out="$(UI_INDEX_STATE="$UI_INDEX_STATE" bash "$INDEX" restore --id card-r)"
 check "restore of an answered card" "card answered" "$out"
 check "gives the final answer back" "Use: Option B" "$(cat "$HR/outbox/card-r.json" 2>/dev/null)"

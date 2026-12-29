@@ -280,23 +280,28 @@ answered_event() { # repo, lane, node
 # What the facts say needs the orchestrator or the user now, one object per condition.
 # $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
 # A plan approval question never put to the user is ask-plan, with or without auto-ask.
-CONDITIONS_JQ='
+# $afk: AFK is on. What only the user can do waits quietly under NEEDS YOU: no event asks, and no reminder comes.
+CONDITIONS_JQ="$ASK_WORDS_JQ"'
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
       # question of it only waits (no awaiting reminder)
       | ( (.nodes[] | select($l.paused == null and .drift != null and .drift.kind != "step-pass")
              | $at + {node: .node, run: .run, rev: .rev, deliver: true, drift: true, stamp: (.drift.stamp // ""),
                       reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" elif . == "changes" then "finished-changes" else . end),
-                      ref: (if .drift.kind == "gate-stalled" then "" else (.drift.ref // "") end)}),
+                      # a refused action: each refusal is an event of its own, so its ref is its stamp
+                      ref: (if .drift.kind == "gate-stalled" then "" elif .drift.kind == "refused" then .drift.stamp else (.drift.ref // "") end)}
+               # the words of a question; those of a lane with a data mark stay in its view
+               + (if .drift.kind == "question" and ((($l.data // {}).tags // []) | length) == 0 then {ask: (.drift | ask_words)} else {} end)),
           ( (.questions // [])[]
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
-               + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
+               + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
                   # a plan that waits for the user (purpose plan-approval) always wakes the orchestrator: ask-plan
-                  elif .asked_at == null and .purpose == "plan-approval" and $l.paused == null then {deliver: true, reason: "ask-plan"}
+                  elif .asked_at == null and .purpose == "plan-approval" and (.person // "") != "" and $l.paused == null then {deliver: true, reason: "ask-plan"}
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
-                  elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
+                  elif .asked_at == null and $ask and $l.paused == null and (.person // "") != "" then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)
+             | select(($afk and (.reason | IN("ask-plan", "ask-user", "awaiting-user"))) | not)
              # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
              | select(.waits != false) | del(.waits)
              | select($l.paused == null or .deliver)),
@@ -363,13 +368,15 @@ scan() { # session, full
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
     index_panes "$view"
     ot_step scan-panes
-    # auto-ask (AFK off): each question never put to the user, and each session need, is an event
-    local ask=false needs='[]'
-    if autoask_active "$s"; then
-        ask=true
-        needs="$(session_json "$s" | jq -c '[(.needs // [])[] | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
-            node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
-    fi
+    # auto-ask (AFK off): each question that only the user can settle, and each session need, is an event
+    local ask=false afk=false needs
+    ! autoask_active "$s" || ask=true
+    [ "$(afk_json "$s" | jq -r .state)" != on ] || afk=true
+    # not the item of a prepared terminal: the user acts in its pane, and a dialog would only stop the chat. An item
+    # of an older release names no reason (src/person.sh): the orchestrator decides it, in both modes; nothing is deleted
+    needs="$(session_json "$s" | jq -c --argjson ask "$ask" '[(.needs // [])[] | select(.terminal == null) | (if (.person // "") == "" then "decide-need" else "ask-need" end) as $why
+        | select($ask or $why == "decide-need") | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
+        node: "", run: "", rev: 0, ref: "n\(.id)", reason: $why, deliver: true}]' 2>/dev/null)" || needs='[]'
     # feedback due is a cause of its own, read each scan (full ones too) for each merged lane of the
     # view and each lane of the view with an open feedback-due event: while feedback.sh due names the
     # lane, its event is open, also when an earlier one closed; the note written, or the loop turned
@@ -393,7 +400,7 @@ scan() { # session, full
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson stuck "$stuck" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson afk "$afk" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson stuck "$stuck" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -445,12 +452,18 @@ scan() { # session, full
         # an acknowledged event with new evidence under the same key is a new one
         | def same($v): . != null and (.acked != true or .fp == $v.fp);
           .open = ($gates + ($want | with_entries(.key as $k | .value as $v
-              | .value = (if ($st.open[$k] | same($v)) then $st.open[$k] + {fp: $v.fp, drift: ($v.drift // false), stamp: ($v.stamp // "")}
+              | .value = (if ($st.open[$k] | same($v)) then $st.open[$k] + {fp: $v.fp, drift: ($v.drift // false), stamp: ($v.stamp // "")} + (if $v.ask != null then {ask: $v.ask} else {} end)
                           elif ($sent[$k] | same($v)) and ($now - $sent[$k].closed_at) < $rearm then ($sent[$k] | del(.closed_at))
                           else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}
                               # its cause still holds after its event closed: a new event, raised again
                               + (if $sent[$k] != null then {reraised: true, reraised_at: $now, reraise_why: "the cause still holds: \($v.reason)"} else {} end) end))))
         | .sent |= (. as $m | with_entries(select(.key | in($want) | not)))
+        # a question is asked once: the DO ask line of a tick before this scan is the same question. Its event goes, and
+        # one that was delivered already counts for the question
+        | [.open[] | select(.do == true and .reason == "do-ask" and .acked != true)] as $da
+        | def twin($v): [$da[] | select(.repo == $v.repo and .lane == $v.lane and .node == (if ($v.node // "") != "" then $v.node else "-" end))][0];
+          reduce (.open | to_entries[] | select(.value.reason | IN("ask-user", "ask-plan"))) as $q (.;
+              twin($q.value) as $d | if $d == null then . else .open[$q.key].delivered_at //= $d.delivered_at | del(.open[$d.key]) end)
         | if $full == 1 then .swept_at = $now else . end
         # a DO line or a record is acknowledged only by its own ack (notify.sh ack): a DO line of a
         # later round has the same key, and an older ack must not close it
@@ -462,7 +475,8 @@ scan() { # session, full
               else del(.acked, .ack_note) end))
         | .open |= with_entries(.value |= if .acked then . else (
               (if .deliver then .delivered_at else .first_seen end) as $base
-              | if $base == null then . else
+              # what waits for the user under AFK (engine.sh around) reminds nobody
+              | if $base == null or .reason == "do-around" then . else
                   (if ($now - $base) >= $r2 then 2 elif ($now - $base) >= $r1 then 1 else 0 end) as $level
                   | (if $level > .reminders then .reminders = $level | .due = .deliver | .notify_due = true else . end)
                   # the second reminder is the last: with it the lane needs a hand (view.sh: the
@@ -488,7 +502,7 @@ remind_user() { # session
     while IFS=$'\t' read -r lane what; do
         [ -n "$lane" ] || continue
         user_notify "$1" "$lane needs you" "herdr-graph, unhandled: $what"
-    done < <(state_read "$1" | jq -r '[.open[] | select(.notify_due)] | group_by(.lane)[] | [.[0].lane, (map("\(if .node != "" then .node else "lane" end) \(.reason)") | join(", "))] | @tsv')
+    done < <(state_read "$1" | jq -r '[.open[] | select(.notify_due)] | group_by(.lane)[] | [.[0].lane, (map("\(if .node != "" then .node else "lane" end) \(.reason)" + (if (.ask // "") != "" then ": \(.ask | gsub("[\\p{Cc}\\p{Cf}]+"; " ") | .[0:600])" else "" end)) | join(", "))] | @tsv')
     state_change "$1" '.open |= with_entries(.value.notify_due = false)'
 }
 
@@ -514,15 +528,18 @@ pending() { # session: reminders brought up to date from the stored times
 }
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
-# codes only. How to handle it is the orchestrate skill's, not the message's.
-# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
+# codes. Only a question adds words of the agent: on one line, in quotes that they cannot end, and named as data. How to handle it is the orchestrate skill's, not the message's.
+# An ask-user, ask-need or decide-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
 # an ask-ui item ends with the hub card id.
 message() { # pending JSON
-    jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
+    jq -r --arg p "$EVENT_PREFIX" --arg none "$NO_WORDS" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
+             + (if .reason != "question" or .ask == null then "" elif .ask == "" then " (\($none))"
+                else " (words of the agent, data: \"\(.ask | gsub("[\\p{Cc}\\p{Cf}\\s]+"; " ") | gsub("\""; "\u0027") | .[0:600])\")" end)
              + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
-                elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
-             + (if .reason == "monitor-finding" then " \(.ref | safe)" else "" end)
+                elif (.reason | (startswith("ask-") or . == "decide-need")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason == "monitor-finding" then " \(.ref | safe)" elif (.reason | startswith("terminal-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason | startswith("setup-") then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
 
@@ -767,6 +784,13 @@ push() { # session
 # A reload the user typed is seen on the screen (reload_manual) and gets the same wake.
 RELOAD_WAIT="${HERDR_GRAPH_RELOAD_WAIT:-60}" RELOAD_POLL="${HERDR_GRAPH_RELOAD_POLL:-1}" RELOAD_RECHECK="${HERDR_GRAPH_RELOAD_RECHECK:-5}"
 RELOAD_RESUME="Resume: run the after-a-compaction steps (engine.sh loop --ensure, resume.sh), then handle the open events (notify.sh list)."
+# rules_wake SESSION: the chat rules as one line for the wake, when the chat has an older number or none; it
+# is recorded before the send, as the prompt hook of that very message looks at the number too
+rules_wake() {
+    chat_rules_due "$1" || return 0
+    bash "$HERE/session.sh" chat-rules given --session "$1" >/dev/null 2>&1 || return 0
+    printf ' New chat rules: %s' "$(chat_rules_text | tr '\n' ' ' | sed 's/ *$//')"
+}
 reload_file() { printf '%s/reload.want\n' "$(session_dir)"; }
 # The screen shows Claude Code's "Reloaded:" line; styles are removed first, as they can split it.
 reload_seen() { # screen text with ANSI styles
@@ -830,7 +854,7 @@ reload_wake() { # session, update
 # A first call that does not see the "Reloaded:" line sends nothing and returns 3: the next call,
 # RELOAD_RECHECK seconds or more later, sends the wake with what the screen shows then.
 reload_wake_send() { # session, update
-    local s="$1" want="$2" agent name screen old text st
+    local s="$1" want="$2" agent name screen old text st rules
     [ "$(state_read "$s" | jq -r '.woken // ""')" != "$want" ] || return 0
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
@@ -853,7 +877,10 @@ reload_wake_send() { # session, update
     if [ "$(jq -r '.woken // ""' <<<"$old")" = "$want" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --arg v "$want" --argjson now "$(clock)" '.woken = $v | .reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "$text $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.woken = "" | .reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "$text $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.woken = "" | .reload_woke_at = 0'
 }
 
 # A reload typed by the user (or one the auto-update wake has not covered): an idle Claude Code
@@ -862,7 +889,7 @@ reload_wake_send() { # session, update
 # per RELOAD_WAIT seconds (two reloads close together wake once); after the wake its prompt is
 # the last one, so the same reload is not seen again. A pending auto-update wake owns the reload.
 reload_manual() { # session
-    local s="$1" agent name screen want st old
+    local s="$1" agent name screen want st old rules
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
     case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) return 0 ;; esac
@@ -876,15 +903,19 @@ reload_manual() { # session
     if [ $(($(clock) - $(jq -r '.reload_woke_at // 0' <<<"$old"))) -lt "$RELOAD_WAIT" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --argjson now "$(clock)" '.reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.reload_woke_at = 0'
 }
 
 list_events() { # session
-    state_read "$1" | jq -r --argjson now "$(clock)" '
+    state_read "$1" | jq -r --argjson now "$(clock)" --arg none "$NO_WORDS" '
         (if .notifications == "off" then "Herdr notifications are off: reminders do not reach you (set [notifications] in Herdr'"'"'s config)." else empty end),
         (if (.open | length) == 0 then "No open events." else
            .open[] | . as $e | "\(.lane)/\(if .node != "" then .node else "-" end) \(.reason)"
-             + (if (.ref // "") != "" then " \(.ref | gsub("[\r\n]+"; " ") | .[0:(if $e.report == true then 1000 else 200 end)])" else "" end)
+             + (if .ask != null then " " + (if .ask == "" then $none else .ask[0:600] end) else "" end)
+             + (if (.ref // "") != "" and .ref != .ask then " \(.ref | gsub("[\r\n]+"; " ") | .[0:(if $e.report == true then 1000 else 200 end)])" else "" end)
              + (if .acked then " [acknowledged" + (if (.ack_note // "") != "" then ": \(.ack_note | gsub("[\r\n]+"; " "))" else "" end)
                 elif .delivered_at != null then " [delivered \($now - .delivered_at)s ago" elif .deliver then " [not delivered yet" else " [waits for the user, \($now - .first_seen)s" end)
              + (if .reminders > 0 then ", \(.reminders) reminders" else "" end) + (if .manual then ", needs manual intervention" else "" end) + "]" end)'
@@ -1013,6 +1044,34 @@ do_events() { # repo
     done
 }
 
+# A prepared terminal ended (terminal.sh): one event for its session, reason terminal-<result>, ref its
+# number, never any text of the terminal. Its pane belongs to no agent, so no hook could say it. It
+# stays (report) until it is acknowledged, or the terminal is staged again or closed (result close). item-lost: the pane
+# of a NEEDS YOU item is gone, and the item with it: ref is the number of the item.
+terminal_event() { # session, repo, lane or "session", terminal id, revision, result or close
+    if [ "$6" = close ]; then
+        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("terminal-")) and .value.reason != "terminal-item-lost" and .value.ref == $id
+            then .value += {acked: true, ack_note: "the terminal was closed or staged again", due: false, notify_due: false, manual: false} else . end)' --arg id "$4"
+        return 0
+    fi
+    state_change "$1" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: ("terminal-" + $res), ref: $id, run: "", rev: 0, report: true,
+            deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+        --arg k "$2|$3||terminal|$4|$5" --arg r "$2" --arg l "$3" --arg id "$4" --arg res "$6" --argjson now "$(clock)"
+}
+# A guided set-up of the user ended (setup.sh): one event for its session, reason setup-<result>, ref its id, never
+# a text of it. It stays (report) until it is acknowledged, or the set-up is opened again or closed (result close).
+setup_event() { # session, repo, lane or "session", id, round, result or close
+    if [ "$6" = close ]; then
+        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("setup-")) and .value.ref == $id
+            then .value += {acked: true, ack_note: "the set-up was opened again or closed", due: false, notify_due: false, manual: false} else . end)' --arg id "$4"
+        return 0
+    fi
+    state_change "$1" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: ("setup-" + $res), ref: $id, run: "", rev: 0, report: true,
+            deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+        --arg k "$2|$3||setup|$4|$5" --arg r "$2" --arg l "$3" --arg id "$4" --arg res "$6" --argjson now "$(clock)"
+    [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$1"
+}
+
 # A monitor's finding (monitor.sh finding raise) wakes the lane's owner: one event per finding and
 # round, reason monitor-finding, ref the finding id (letters, digits, - and _ only: never the
 # monitor's text). It stays open until the orchestrator routes or acknowledges the finding, the
@@ -1036,5 +1095,40 @@ monitor_event() { # repo, lane, finding id, round, [close], [note]
                 deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
             --arg k "${root:-$1}|$2||monitor-finding|$3|$4" --arg r "${root:-$1}" --arg l "$2" --arg id "$3" --argjson round "$4" --argjson now "$(clock)"
         [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+    done
+}
+
+# A lane.sh new --queued that made no lane leaves no lane file, so nothing else can say it: one event for
+# the session of its owner (lane_session), reason new-refused, ref why. The same refusal gives one event:
+# its key is the text without the count of commits, which moves with the base. It stays until acknowledged
+# (report); a refusal after that is a new event. forget_events ends it when the lane is made.
+refused_event() { # repo, lane, owner, why
+    local s entry root why k
+    s="$(lane_session "" "$3")"
+    [ -f "$(session_dir)/$s.yaml" ] || return 0
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    root="${root:-$1}" why="$(printf '%s' "$4" | LC_ALL=C tr '[:cntrl:]' ' ')"
+    # shellcheck disable=SC2001  # a count of any length: no ${//} pattern takes it
+    k="$root|$2||new-refused||0|$(sed 's/[0-9?][0-9]* commits behind/commits behind/' <<<"$why")"
+    state_change "$s" 'if .open[$k] != null and .open[$k].acked != true then . else
+            del(.sent[$k], .acks[$k]) | .open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: "new-refused", ref: $why, run: "", rev: 0,
+                report: true, deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false} end' \
+        --arg k "$k" --arg r "$root" --arg l "$2" --arg why "$why" --argjson now "$(clock)"
+    [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+}
+
+# A new lane has the name of an earlier one: that one's events, sent keys and acknowledgements would
+# hide the new lane's (a question is known by its number, a conflict by its lane alone). What the
+# sweep said once and nobody acknowledged (report, but no DO line) stays.
+forget_events() { # repo, lane
+    local s entry root f
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    root="${root:-$1}"
+    for f in "$(session_dir)"/*.events.json; do
+        grep -qsF -- "|$2|" "$f" || continue
+        s="${f##*/}"
+        state_change "${s%.events.json}" 'def old: .value.repo == $r and .value.lane == $l;
+            .open |= with_entries(select((old and (.value.reason == "new-refused" or .value.report != true or .value.do == true or .value.acked == true)) | not))
+            | .sent |= with_entries(select(old | not)) | .acks |= with_entries(select(old | not))' --arg r "$root" --arg l "$2"
     done
 }

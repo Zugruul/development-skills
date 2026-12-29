@@ -38,8 +38,12 @@ ot_begin
 . "$HERE/src/copies.sh"
 # started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
 copy_handover resume.sh "$@"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -79,7 +83,8 @@ fresh_or_stale() {
     if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
         rm -f "${snap%.md}.done"
         (
-            t="$(bash "$HERE/resume.sh" "$@" 2>/dev/null)"
+            # the snapshot is a file: the hook gives the chat rules itself
+            t="$(HERDR_GRAPH_RESUME_SNAPSHOT=1 bash "$HERE/resume.sh" "$@" 2>/dev/null)"
             [ -z "$t" ] || write_file "$snap" "$t"
             : >"${snap%.md}.done"
             rm -f "${snap%.md}.pid"
@@ -105,7 +110,7 @@ settings_block() { # session
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
     # each line is its own command: they run at the same time, and print in this order
     t="$(mktemp -d)" || return 0
-    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs auto-resolve-conflicts; do
+    for n in afk auto-ask wait-guard auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs auto-resolve-conflicts; do
         i=$((i + 1))
         bash "$HERE/session.sh" setting "$n" status --session "$1" </dev/null >"$t/$i" 2>/dev/null &
         pids+=("$!")
@@ -158,7 +163,8 @@ if [ -n "$hook" ]; then
             hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         mkdir -p "$(session_dir)" 2>/dev/null
-        text="NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
+        text="$(chat_rules_text)
+NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
 $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-Za-z0-9' '-').resume.md" "$deadline")"
         jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
@@ -173,6 +179,8 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
             (bash "$HERE/panel-action.sh" restore) </dev/null >/dev/null 2>&1 &
         fi
     fi
+    # a new or compacted chat gets the chat rules, whatever number it had
+    [ "$hook" != session-start ] || bash "$HERE/session.sh" chat-rules given --fresh --session "$name" >/dev/null 2>&1
     snap="$(session_dir)/$name.resume.md"
     text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"
     # the data rules of this computer: the state line, and its NEEDS YOU item while they are not set
@@ -180,6 +188,8 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
         drline="$(bash "$HERE/data-rules.sh" needs --session "${name:-graph}" 2>/dev/null | head -1)"
         case "$drline" in "DATA RULES none" | "DATA RULES protected" | "") ;; *) text="$drline${text:+
 $text}" ;; esac
+        text="$(chat_rules_text)${text:+
+$text}"
     fi
     [ "$hook" = session-start ] && [ -n "$text" ] &&
         jq -n --arg c "$text" --arg m "$(settings_block "$name")" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
@@ -286,7 +296,7 @@ done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"
 newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ="$RETRY_TEXT_JQ$LANE_TYPE_JQ"'
+LANE_JQ="$HISTORY_JQ$RETRY_TEXT_JQ$LANE_TYPE_JQ$ASK_WORDS_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -302,6 +312,10 @@ def donenext($l):
       + (if any(($l.done_extra // [])[]; .met != true and .superseded == null)
          then " (an unmet extra criterion keeps the lane open; one marked --after-merge holds the merged lane open until it is met; another one becomes a follow-up at the merge)"
          else "" end);
+# the starts that run now (view.json starting_at), each with its time: the engine does the rest
+def starts: [.nodes[] | select(.status == "starting" and (.starting_at // null) != null)
+    | ([now - (.starting_at | try fromdate catch now), 0] | max | floor) as $s
+    | "\(.node): its start runs for \(if $s < 120 then "\($s) s" else "\($s / 60 | floor) min" end)"];
 def next:
     . as $l
     | [.nodes[] | select(.status == "running" or (.status == "blocked" and .agent != "" and .live == "blocked"))] as $run
@@ -310,20 +324,27 @@ def next:
     | ([(.done_extra // []) | to_entries[] | select(.value.met != true and .value.superseded == null) | "--met \(.key + 1)"] | join(", then ")) as $met
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
     | if (.start // null) != null then "queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error) (lane.sh set --lane \($l.lane) --key after --value now tries again)" else "; the engine starts it (the user starts it now: lane.sh set --lane \($l.lane) --key after --value now)" end)
-      elif .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
-      elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
+      elif .question_live == true then "decide the agent'"'"'s question, record it (decide.sh add --lane \($l.lane) --node \($asked)), answer the agent: \(.question | one)"
+      # a start that is late (src/state.sh start_late_text): the reason of the engine, with the command
+      elif (.question | startswith("The start of this lane did not end in ")) then "\(.question | one | sub("^.* Run: "; "run: "))"
+      elif .question != "" then "\(if any(($l.questions // [])[]; .answer == null and .waits == true) then "ask the user" else "decide it" end): \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
       elif ($run | length) > 0 then
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"
           elif .drift.kind == "changes" then "\(.agent) finished: changes \(.drift.ref): read the findings, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result changes --ref \(.drift.ref)"
           elif .drift.kind == "fail" then "\(.agent) finished: fail \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status failed --result fail --ref \(.drift.ref)"
-          elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen and tell the user"
+          elif .drift.kind == "question" and (.drift | ask_words) == "" then "\(.agent) asks with no words: write the question of this agent in words (read \(.drift.ref)), then decide it, or ask the user with it"
+          elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen, then start a fresh agent (decide.sh add)"
           elif ((.drift.kind // "") | startswith("step-")) then "\(.agent) step \(.drift.ref): check it, then lane.sh step --lane \($l.lane) --node \(.node)"
+          elif .drift.kind == "refused" then "\(.agent): an action was refused: the engine tells it once to leave that out and do the rest; never try the action in another way"
+          elif .terminal != null then "\(.agent) waits for terminal \(.terminal), a step of the user: do not prompt it. The end of the terminal comes as an event"
           elif .drift.kind == "stopped" then "\(.agent) stopped without a NODE \(.node) RESULT line: read its screen, prompt it to finish or record what it did"
           elif .agent == "" then "gate \(.node) is running: read its tab for the GATE line (gate.sh records it)"
           elif .live == "" then "\(.agent) is gone: check \(.node)'"'"'s checkout for its commits and its NODE RESULT, then record \(.node) or start it again"
-          elif .live == "blocked" then "\(.agent) is blocked: read its screen, lane.sh ask, ask the user"
+          elif .live == "blocked" and .drift.source == "permission-hook" then "\(.agent) waits for a permission: only the user answers it, in its pane; tell the user, and never answer it"
+          elif .live == "blocked" then "\(.agent) is blocked: read its screen. A permission prompt: only the user answers it, in its pane; with AFK on start a fresh agent for the rest, that action left out. A question: decide it and answer the agent"
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
+      elif (starts | length) > 0 then "wait: \(starts | join("; ")); the engine sends its brief, so do not start or prompt that agent"
       elif ($failed | length) > 0 then [ $failed[] | "lane.sh retry --lane \($l.lane) --node \(.node)" ] | join("; ")
       elif (.finished | not) and ($unmet | length) > 0 and .pr_merged == null and .waiting_merge != "" then
         "wait to merge: \(.waiting_merge)"
@@ -349,13 +370,14 @@ def block:
                  + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
                  + (if .ref != "" then " \(.ref)" else "" end)] | join(" → "))",
     (if any(.nodes[]; .agent != "") then "  agents: \([.nodes[] | select(.agent != "") | "\(.agent) (\(.node)) \(if .live == "" then "gone" else .live end)"] | join("; "))" else empty end),
+    (starts[] | "  start: \(.)"),
     ((.open_goals // [])[] | "  goal: \(.node) (open): \(.text | one)"),
     (if .question != "" then "  question: \(.question | one)" else empty end),
     ((.attention // [])[] | "  attention: \(. | one)"),
     (.prs[] | "  pr: #\(.number) \(.state)\(if .isDraft then " draft" else "" end) \(.url)"),
     "  done: \([.done[] | donecheck] | join(", "))",
     ((.done_extra // [])[] | "  extra: [\(if .met == true then "x" else " " end)] \(.text | one)" + (if .after_merge == true then " (after the merge)" else "" end)),
-    ((.notes // [])[] | "  note: \(.at) \(.text | one)" + (if .node then " (\(.node))" else "" end) + (if .ref then " \(.ref)" else "" end));
+    ((.notes // [])[] | select("- note: \(.text)" | repeats_advice | not) | "  note: \(.at) \(.text | one)" + (if .node then " (\(.node))" else "" end) + (if .ref then " \(.ref)" else "" end));
 '
 running="$(jq -r '[.[] | .nodes[] | select(.status == "running" or .status == "blocked") | select(.agent != "" and .live != "") | .agent] | unique | length' <<<"$lanes")"
 
@@ -381,7 +403,9 @@ render() {
         printf 'RESUME at %s: no session file%s; record one with session.sh set --key pane --value "$HERDR_PANE_ID"\n' "$(now)" "${HERDR_PANE_ID:+ for pane $HERDR_PANE_ID}"
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
-    echo 'LANE TYPE: Route each idea with the router table; never copy a type from a summary. In a summary, write a start command with <type>, never with a real type. AFK off: always ask the user for the type.'
+    echo 'DECIDE: a question is a decision you make now. Take the recommended option, record it (decide.sh add), go on. Ask only for access, money, secret, final or limit; with AFK on that is a NEEDS YOU item too, and you work around it. LANE TYPE: the router table decides; hotfix only on the user'"'"'s words. Never copy a type from a summary; write <type> there.'
+    [ -n "${HERDR_GRAPH_RESUME_SNAPSHOT:-}" ] || chat_rules_text
+    chat_rules_line "${name:-graph}"
     [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
     last_types
     echo
@@ -451,8 +475,15 @@ render() {
         echo "STANDING DIALOGS (from $scratch/graph-dialogs)"
         sed 's/^/  /' "$scratch/graph-dialogs"
     fi
-    echo "WAITING FOR THE USER (in the panel's NEEDS YOU; session.sh del --list needs --id N once done)"
+    if [ "$(afk_json "$name" | jq -r .state)" = on ]; then
+        echo "WAITING FOR THE USER (AFK is on: ask nobody, work around each one, references/needs-person.md; session.sh del --list needs --id N once done)"
+    else
+        echo "WAITING FOR THE USER (in the panel's NEEDS YOU; session.sh del --list needs --id N once done)"
+    fi
     jq -r '(.needs // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.text)" + ([.prompts // [] | .[] | "\n    prompt: \(.)"] | join("")) end' <<<"$sess"
+    # the notes of the digest for the user: a kept folder, a suggested split, a line of an older release
+    jq -r '[(.decisions // [])[] | select(.seen != true and .class == "needs-person")] | if length == 0 then empty else "IN THE DIGEST FOR THE USER (decide.sh digest)", (.[] | "  #\(.id) (\(.person)) \(.lane): \(.what)") end' <<<"$sess"
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" list 2>/dev/null
     for s in renames:RENAMES notes:NOTES files:FILES; do
         echo "${s#*:}"
         jq -r --arg k "${s%%:*}" '(.[$k] // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) " + (if .lane then "\(.lane): " else "" end) + .text + (if .ref then " \(.ref)" else "" end) end' <<<"$sess"
@@ -462,6 +493,11 @@ render() {
 
 # the session monitor: while its setting is on, its lane exists, once per session (session-monitor.sh)
 smline="$(bash "$HERE/session-monitor.sh" ensure --session "${session:-graph}" 2>&1 | grep -v "^SESSION MONITOR off" | head -1)"
+# this chat gets the chat rules with the block: only in the pane of the session
+if [ -z "${HERDR_GRAPH_RESUME_SNAPSHOT:-}" ] && [ -f "$sfile" ] && [ -n "${HERDR_PANE_ID:-}" ] &&
+    [ "$(jq -r '.pane // ""' <<<"$sess")" = "$HERDR_PANE_ID" ] && chat_rules_due "$session"; then
+    bash "$HERE/session.sh" chat-rules given --session "$session" >/dev/null 2>&1
+fi
 text="$(render)"
 [ -z "$smline" ] || text="$(printf '%s\n%s\n' "$text" "$smline")"
 if [ -n "$out" ]; then

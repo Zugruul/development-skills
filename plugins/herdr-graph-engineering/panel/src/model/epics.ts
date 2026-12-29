@@ -128,6 +128,7 @@ export interface EpicTaskItem extends Fold {
 
 /** A pull request of the PRs column: its number as the lists name it ("#42", "shed#12"), its tone and its link. */
 export interface EpicPull {
+  readonly conflict?: true;
   readonly text: string;
   readonly number: number;
   readonly tone: PrTone;
@@ -139,6 +140,7 @@ export interface EpicPrItem {
   readonly kind: 'pr';
   readonly id: string;
   readonly task: EpicTaskItem;
+  readonly conflict?: true;
   readonly label: string;
   readonly tone: PrTone;
   readonly url: string;
@@ -214,6 +216,7 @@ const nameOf = (slug: string): string => slug.slice(slug.indexOf('/') + 1);
 
 /** A pull request as the lists name it. */
 export interface NamedPr {
+  readonly conflict?: true;
   readonly pr: PullRequest;
   readonly label: string;
   readonly tone: PrTone;
@@ -235,7 +238,7 @@ export function lanePrs(lane: Lane): NamedPr[] {
     const slug = slugs[i] ?? '';
     const named = slug !== '' && (slug !== home || prs.some((q, j) => q.number === p.number && slugs[j] !== slug));
     const twin = slugs.some((s) => s !== slug && nameOf(s) === nameOf(slug));
-    return {pr: p, label: `${named ? (twin ? slug : nameOf(slug)) : ''}${prLabel(p)}`, tone: prTone(p), url: p.url};
+    return {pr: p, label: `${named ? (twin ? slug : nameOf(slug)) : ''}${prLabel(p)}`, tone: prTone(p), url: p.url, ...(p.conflict ? {conflict: true} : {})};
   });
 }
 
@@ -259,7 +262,7 @@ export function lanePulls(lanes: readonly (Lane | null)[], short: ShortName = NO
       const id = p.url || text;
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({text, number: p.number, tone: prTone(p), url: p.url});
+      out.push({text, number: p.number, tone: prTone(p), url: p.url, ...(p.conflict ? {conflict: true} : {})});
     }
   }
   return out.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.number - a.number);
@@ -267,7 +270,7 @@ export function lanePulls(lanes: readonly (Lane | null)[], short: ShortName = NO
 
 /** The pull request lines of a task (lanePrs), as the details name them. */
 export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
-  return (task.lane ? lanePrs(task.lane) : []).map(({pr, label, tone, url}) => ({kind: 'pr', id: `p:${task.key}:${url || pr.number}`, task, label, tone, url}));
+  return (task.lane ? lanePrs(task.lane) : []).map(({pr, label, tone, url, conflict}) => ({kind: 'pr', id: `p:${task.key}:${url || pr.number}`, task, label, tone, url, ...(conflict ? {conflict} : {})}));
 }
 
 /** The task of a row: the task itself, or the one that a pull request line is under. */

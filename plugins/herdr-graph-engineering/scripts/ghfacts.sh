@@ -28,7 +28,7 @@
 #   <git-common-dir>/herdr-graph/gh-facts.json   per repository (schema 1):
 #       {schema, repo, fetched_at, ok_at, stale_since, backoff_until, error,
 #        prs: {"<number>": {number url title state isDraft mergedAt updatedAt headRefOid headRefName
-#              baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy checkState
+#              baseRefName isCrossRepository reviewDecision createdAt mergeable conflict mergedBy checkState
 #              checks: [gh pr view's statusCheckRollup shape, with startedAt completedAt of a
 #              CheckRun, createdAt of a StatusContext] checksTotal reviews: [{login type state
 #              commit submittedAt}] reviewsTotal threads: {total unresolved fetched}}},
@@ -323,18 +323,20 @@ fetch_repo() {
     # a pull request number that does not exist gives a null field and an error; the rest stands
     now="$(now)" c="$(cache_read "$r")"
     c="$(jq -c --argjson d "$(jq -c .data <<<"$body")" --argjson w "$w" --argjson b "$(jq -c .branches <<<"$q")" --arg nwo "$nwo" --arg now "$now" \
-        --arg e "$(jq -r '[(.errors // [])[].message] | join("; ")' <<<"$body")" "$NORM"'
+        --arg e "$(jq -r '[(.errors // [])[].message] | join("; ")' <<<"$body")" "$PR_CONFLICT_JQ$NORM"'
+        # the conflict mark: a known conflict stays while GitHub works out mergeable (src/prconflict.sh)
+        def kept($old): norm | .conflict = conflict_next($old);
         .schema = 1 | .repo = $nwo | .fetched_at = $now | .ok_at = $now | .stale_since = null | .backoff_until = null
         | .error = (if $e == "" then null else $e end)
         | .prs //= {} | .branches //= {} | .foreign //= {}
         | .settings = {rebaseMergeAllowed: ($d.r.rebaseMergeAllowed // null)}
-        | reduce ($d.r | to_entries[] | select(.key | startswith("p")) | .value | select(objects)) as $p (.; .prs[($p.number | tostring)] = ($p | norm))
+        | reduce ($d.r | to_entries[] | select(.key | startswith("p")) | .value | select(objects)) as $p (.; .prs[($p.number | tostring)] |= (. as $o | $p | kept($o)))
         | reduce ($d.r | to_entries[] | select(.key | startswith("b"))) as $e (.;
-            ([($e.value.nodes // [])[] | norm]) as $ns
-            | reduce $ns[] as $p (.; .prs[($p.number | tostring)] = $p)
+            ([($e.value.nodes // [])[] | select(objects)]) as $ns
+            | reduce $ns[] as $p (.; .prs[($p.number | tostring)] |= (. as $o | $p | kept($o)))
             | .branches[$b[$e.key]] = [$ns[].number])
         | reduce ($d | to_entries[] | select(.key | startswith("f")) | .value | objects | to_entries[] | .value | select(objects)) as $p (.;
-            .foreign[$p.url] = ($p | norm))
+            .foreign[$p.url] |= (. as $o | $p | kept($o)))
         # a partial answer: what it did not return keeps its old entry, and fetched_at is not its time
         | ([$d.r | to_entries[] | if (.key | startswith("p")) then .value else (.value | objects | .nodes // [])[] end | objects | .url]
            + [$d | to_entries[] | select(.key | startswith("f")) | .value | objects | .[] | objects | .url] | map(strings | ascii_downcase)) as $got

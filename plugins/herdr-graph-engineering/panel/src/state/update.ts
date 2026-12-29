@@ -10,8 +10,8 @@ import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {boardAct, laneNamed, NO_BOARD_UI, type BoardAct, type BoardUi} from '../model/ingest-board.js';
-import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
+import {answerable, findRequest, openRequests, PANE_ONLY, refKey, type AnswerRef, type RequestRef} from '../model/requests.js';
+import {closedAvailable, foldSectionOf, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, SERVERS_HEADER_ID, type ClosedButton, type ClosedMarks, type Dismiss, type FoldSection, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
@@ -32,7 +32,9 @@ import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove,
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, Server, StandupSummary} from '../model/types.js';
 import {serverRowId} from '../model/servers.js';
+import {terminalRowId} from '../model/terminals.js';
 import {serverUpdate} from './servers.js';
+import {terminalUpdate} from './terminals.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
@@ -55,11 +57,11 @@ export type PointerShape = 'pointer' | 'default';
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
   /** ref: the open request answered (model/requests.ts); cursor: the place in the draft (model/editor.ts), absent: its end. */
-  | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  | {readonly kind: 'answer'; readonly key: string; readonly ref: AnswerRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** The request of [set up epics] on the epics screen: its text box, as the answer's; an empty text is sent too. */
   | {readonly kind: 'setup'; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** Which open request a answers, when a lane has more than one. */
-  | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
+  | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly AnswerRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest' | 'lifecycle'; readonly questions?: number; readonly event?: string; readonly text?: string}
   | {readonly kind: 'help'; readonly scroll: number}
@@ -176,6 +178,8 @@ export interface PanelState {
   readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
   /** The NEEDS YOU section drawn open; false: folded to its header under the next move card. Kept in panel-ui.json. */
   readonly needsOpen: boolean;
+  /** The SERVERS section drawn open; false: folded to its header with the counts. Kept in panel-ui.json. */
+  readonly serversOpen: boolean;
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
@@ -192,12 +196,18 @@ export type Effect =
   | {readonly type: 'serverTick'; readonly server: Server; readonly item: number; readonly text: string; readonly on: boolean}
   /** [confirm deletion?] of a server: servers.sh del. */
   | {readonly type: 'serverDelete'; readonly server: Server}
+  /** [focus] of a prepared terminal: terminal.sh show opens its pane below the chat, or names the open one. */
+  | {readonly type: 'terminalShow'; readonly id: number; readonly title: string}
+  /** x or [close] of a prepared terminal: terminal.sh close; running: the user confirmed that its command stops (--yes). */
+  | {readonly type: 'terminalClose'; readonly id: number; readonly title: string; readonly running: boolean}
+  /** s or [restage] of a failed or lost one: terminal.sh restage; the command waits for Enter again. */
+  | {readonly type: 'terminalRestage'; readonly id: number; readonly title: string}
   /** y or [copy] of a server's link: to the clipboard; what: its label. */
   | {readonly type: 'copyText'; readonly text: string; readonly what: string}
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
-  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: AnswerRef; readonly title: string; readonly text: string; readonly option?: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
@@ -240,8 +250,8 @@ export type Effect =
   /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
   | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
   | {readonly type: 'saveEpicsConfig'; readonly config: EpicsConfig}
-  /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
-  | {readonly type: 'saveNeedsFold'; readonly open: boolean}
+  /** Space, Enter, ← →, - + or a click on the NEEDS YOU or the SERVERS header: keep the section's fold across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveSectionFold'; readonly section: FoldSection; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
   | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
@@ -378,6 +388,7 @@ export const INITIAL: PanelState = {
   look: TODAY,
   cardArmed: null,
   needsOpen: false,
+  serversOpen: true,
   cardMove: null,
   handed: new Map(),
 };
@@ -484,12 +495,15 @@ export function effectTarget(e: Effect): string {
     case 'saveStandupFold': return 'save-standup-fold';
     case 'saveEpicsFold': return 'save-epics-fold';
     case 'saveEpicsConfig': return 'save-epics-config';
-    case 'saveNeedsFold': return 'save-needs-fold';
+    case 'saveSectionFold': return `save-${e.section}-fold`;
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'alertFix': return e.key;
     case 'serverTick': return `${serverRowId(e.server)}${ID_SEP}tick${e.item}`;
     case 'serverDelete': return `${serverRowId(e.server)}${ID_SEP}del`;
+    case 'terminalShow': return `${terminalRowId(e)}${ID_SEP}show`;
+    case 'terminalClose': return `${terminalRowId(e)}${ID_SEP}close`;
+    case 'terminalRestage': return `${terminalRowId(e)}${ID_SEP}restage`;
     case 'copyText': return 'copy';
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
@@ -535,7 +549,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveSectionFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const hands = effect.type === 'epicsSetup' || effect.type === 'afkOff' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
@@ -631,12 +645,15 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   if (target === null) {
     for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
       const r = ctx.rows[i];
+      if (r?.kind === 'servershead') return sectionFold(state, 'servers', open, ctx);
+      // a note and a terminal are in no group that folds: never the one above them
+      if (r?.kind === 'noteshead' || r?.kind === 'terminalshead') break;
       if (r?.kind === 'header') target = r.section;
     }
   }
   if (target === null) return [state, null];
   // NEEDS YOU: - folds the section to its header; + opens it, then unfolds its lane cards as any group
-  if (target === 'needs' && state.needsOpen !== open && ctx.rows.some((r) => r.kind === 'header' && r.section === 'needs')) return needsFold(state, open);
+  if (target === 'needs' && state.needsOpen !== open && ctx.rows.some((r) => r.kind === 'header' && r.section === 'needs')) return sectionFold(state, 'needs', open, ctx);
   let flipped = state.flipped;
   for (const r of ctx.rows) {
     if (r.kind === 'lane' && r.lane.section === target && r.folded === open) flipped = withFlip(flipped, r.key);
@@ -644,10 +661,19 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
 }
 
-/** The NEEDS YOU section open or folded, the cursor on its header, and the fold saved. The next move card never folds. */
-export function needsFold(state: PanelState, open: boolean): [PanelState, Effect | null] {
-  if (state.needsOpen === open) return [state, null];
-  return [{...state, needsOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
+const FOLDS = {needs: {key: 'needsOpen', header: NEEDS_HEADER_ID}, servers: {key: 'serversOpen', header: SERVERS_HEADER_ID}} as const;
+
+/**
+ * The NEEDS YOU or the SERVERS section open or folded, the cursor on its header, and the fold saved. The next move card
+ * never folds. The detail beside the list follows the cursor, so the list gets the keys; an open detail of a server stays.
+ */
+export function sectionFold(state: PanelState, section: FoldSection, open: boolean, ctx: Context): [PanelState, Effect | null] {
+  const {key, header} = FOLDS[section];
+  if (state[key] === open) return [state, null];
+  if (section === 'servers' && state.mode === 'detail' && ctx.rows[cursorIndex(state, ctx.rows)]?.kind === 'server') return [{...state, message: 'a server is open: Esc closes the detail, then the section folds'}, null];
+  // the rows above the header stay, so its place is the same after the fold: keep it on the screen
+  const scroll = keepVisible(state.scroll, ctx.rows.findIndex((r) => r.id === header), Math.max(1, ctx.listHeight));
+  return [{...state, [key]: open, cursorId: header, scroll, mode: 'list', zoom: false, message: ''}, {type: 'saveSectionFold', section, open}];
 }
 
 /** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
@@ -663,6 +689,7 @@ function cardIndex(state: PanelState, ctx: Context, row: Row | undefined): numbe
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
+  if (row.ref?.kind === 'block') return [{...state, message: PANE_ONLY}, null];
   if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x] here: [dismiss] on its card hides it, a answers it, s starts it'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
@@ -700,12 +727,17 @@ function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelSta
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
 /** The effect of a [focus]: switch Herdr to that pane (effects.ts, the pane [go to]: herdr agent focus, else the pane's tab); it never types into it. */
 export const focusPaneOf = (pane: string): Effect => ({type: 'openUrl', url: PANE_LINK + pane});
+/** The [focus] of a NEEDS YOU title: the pane of its prepared terminal, which terminal.sh opens or finds, or the pane that it names; null: none. */
+export function focusOf(row: Extract<Row, {kind: 'title'}>): Effect | null {
+  return row.terminal !== undefined ? {type: 'terminalShow', id: row.terminal, title: row.title.replace(/^Your turn: /, '')} : row.pane ? focusPaneOf(row.pane) : null;
+}
 
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
   // [open]: a ui-design hub decision (a ui request) opens its lane's hub page
   if (row?.kind === 'title' && row.open !== undefined) return [state, {type: 'openUrl', url: row.open}];
+  if (row?.kind === 'title' && row.ref?.kind === 'block') return [{...state, message: PANE_ONLY}, null];
   if (row?.kind === 'title' && row.dismiss.kind !== 'orch' && row.ref) {
     const l = ctx.lanes.get(row.dismiss.key);
     const r = l ? findRequest(l, row.ref) : undefined;
@@ -725,6 +757,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
+    // a prepared terminal: the user acts in its pane, no orchestrator can
+    if (n.terminal !== undefined) return [state, focusOf(row)];
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
@@ -752,8 +786,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
   };
   for (const n of ctx.needs ?? []) {
-    // a panel alert is information for the user: no orchestrator addresses it
-    if (n.prompts.length || n.group || n.alert) continue;
+    // a panel alert is information for the user, and a prepared terminal waits for the user's own Enter: no orchestrator addresses them
+    if (n.prompts.length || n.group || n.alert || n.terminal !== undefined) continue;
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? n.session);
@@ -763,7 +797,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     const reqs = openRequests(l);
     for (const r of reqs) {
       // a ui-design hub decision is the user's own pick on the hub: no orchestrator addresses it
-      if (r.ref.kind === 'ui') continue;
+      // and an agent that waits in its own pane (a refused action, a permission prompt) waits for the user alone
+      if (r.ref.kind === 'ui' || r.ref.kind === 'block') continue;
       if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
       else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
       else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
@@ -803,6 +838,8 @@ export function editDraft(state: PanelState, intent: Intent): PanelState | null 
 function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelState, Effect | null] {
   // a ui-design hub decision is answered on its hub page, never in the panel: Enter and a open it
   if (ref.kind === 'ui') return [state, {type: 'openUrl', url: ref.url}];
+  // an agent that waits in its own pane: Enter goes there; the panel has no answer box for it
+  if (ref.kind === 'block') return [state, focusPaneOf(ref.agent)];
   return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: state.drafts.get(draftKey(laneKey(lane), ref)) ?? '', scroll: 0}}, null];
 }
 
@@ -1074,6 +1111,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const sv = serverUpdate(state, intent, row, ctx);
     if (sv) return sv;
   }
+  if (row?.kind === 'terminal') {
+    const tm = terminalUpdate(state, intent, row);
+    if (tm) return tm;
+  }
   if (intent.type === 'server') return [state, null];
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   // w on a panel alert's title, or on the folded NEEDS YOU header that holds it: its [why]
@@ -1183,8 +1224,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
-        // the NEEDS YOU header: Enter opens the section
-        case 'header': return row.section === 'needs' ? needsFold(state, true) : [state, null];
+        // the NEEDS YOU or the SERVERS header: Enter opens the section
+        case 'header': case 'servershead': {
+          const section = foldSectionOf(row);
+          return section ? sectionFold(state, section, true, ctx) : [state, null];
+        }
         // a note folds or unfolds: its entries show under it
         case 'note': return [{...state, flipped: withFlip(state.flipped, row.id), cursorId: row.id}, null];
         case 'question': return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
@@ -1194,6 +1238,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
           // a grouped need folds or unfolds; its lines carry their own [send]
           if (row.fold) return [{...state, flipped: withFlip(state.flipped, row.fold.key), cursorId: row.id}, null];
           const {session, id} = row.dismiss;
+          if (ctx.needs?.some((n) => n.session === session && n.id === id && n.terminal !== undefined)) return startOf(state, row, lane, ctx);
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
           return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
         }
@@ -1206,8 +1251,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
       return [{...state, message: ''}, null];
     case 'fold': {
-      // the NEEDS YOU header: ← folds the section, → unfolds it, Space toggles
-      if (row?.kind === 'header' && row.section === 'needs') return needsFold(state, intent.open ?? !state.needsOpen);
+      // the NEEDS YOU or the SERVERS header: ← folds the section, → unfolds it, Space toggles
+      const section = foldSectionOf(row);
+      if (section) return sectionFold(state, section, intent.open ?? !state[FOLDS[section].key], ctx);
       // a note: ← folds, → unfolds, Space toggles
       if (row?.kind === 'note') {
         if (intent.open === (!row.folded)) return [state, null];
@@ -1278,17 +1324,20 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'answer': {
       if (!lane) return [{...state, message: 'select a lane first'}, null];
-      const off = buttonOff({act: 'answer', lane});
+      const own = (row?.kind === 'title' || row?.kind === 'question') && row.ref?.kind === 'block' ? row.ref : undefined;
+      const off = buttonOff({act: 'answer', lane, ...(own ? {ref: own} : {})});
       if (off) return [{...state, message: off}, null];
       // a title or question row answers its own request; else the only one, or a picker of all of them
       if ((row?.kind === 'title' || row?.kind === 'question') && row.ref && rowLaneKey(row) === laneKey(lane)) return answerPopup(state, lane, row.ref);
-      const refs = openRequests(lane).map((r) => r.ref);
+      const refs = answerable(lane).map((r) => r.ref);
       if (refs.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), refs, cursor: 0}}, null];
       return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
     case 'goTo': {
       // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
-      if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      const focus = row?.kind === 'title' ? focusOf(row) : null;
+      if (focus) return [state, focus];
+      if (row?.kind === 'question' && row.ref?.kind === 'block') return [state, focusPaneOf(row.ref.agent)];
       if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
       const off = buttonOff({act: 'focus', lane});
@@ -1448,6 +1497,8 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return [{...state, cardArmed: null, message: ''}, {type: 'startItem', item, owner: lane.owner, message: startMessage(item, ctx.now ?? new Date().toISOString())}];
     }
     case 'focus':
+      if (m.request?.ref.kind === 'block') return [state, focusPaneOf(m.request.ref.agent)];
+      if (m.need?.terminal !== undefined) { const title = moveTitleRow(m); return [state, title?.kind === 'title' ? focusOf(title) : null]; }
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'no lane agent for this one'}, null];
     case 'dismiss': {
       const title = moveTitleRow(m);

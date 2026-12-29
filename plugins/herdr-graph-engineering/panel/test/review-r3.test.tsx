@@ -9,7 +9,7 @@ import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {panelLayout} from '../src/model/layout.js';
-import {askGen, openRequests, refKey, type RequestRef} from '../src/model/requests.js';
+import {askGen, openRequests, refKey, type AnswerRef, type RequestRef} from '../src/model/requests.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {itemButtons, laneBadges} from '../src/model/targets.js';
 import {actionButtons, laneHeadStart, targetAt} from '../src/model/targets-cells.js';
@@ -78,7 +78,7 @@ for (const {r, v, where} of CASES) {
     const [picked] = update({...INITIAL, cursorId: head?.id ?? null}, {type: 'answer'}, ctx);
     if (reqs.length > 1) assert.deepEqual(picked.popup?.kind === 'pick' ? picked.popup.refs.map(refKey) : null, reqs.map((x) => refKey(x.ref)));
     for (const t of titles) {
-      const ref = t.ref as RequestRef;
+      const ref = t.ref as AnswerRef;
       const mine = textOf(l, ref);
       const others = reqs.filter((x) => refKey(x.ref) !== refKey(ref)).map((x) => textOf(l, x.ref));
       // [start] of this request: its own kind, identity and text only

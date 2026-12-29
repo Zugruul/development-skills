@@ -9,7 +9,7 @@
 // failed facts say "? PR facts unknown: <error>" on every post-PR station, a bounded list says
 // what it omits, and an older view.json without these fields says "n/a: engine too old".
 
-import {duration, fit} from './derive.js';
+import {duration, fit, startText} from './derive.js';
 import {isPaused, shownLane, statusText} from './pause.js';
 import {hhmm} from './stats.js';
 import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
@@ -29,6 +29,8 @@ export interface Station {
   readonly node?: GraphNode;
   /** Its short state: ×4, 2/3, you, patch, ? … */
   readonly label: string;
+  /** "#489" in its label, when that pull request conflicts (model/pr-mark.ts). */
+  readonly conflict?: string;
   /** The kept rounds of a node, oldest first (view.json runs, at most 10). */
   readonly rounds: readonly Run[];
   /** Every round of the node in the history (runs_total). */
@@ -178,7 +180,7 @@ function postStations(lane: Lane, depth0: number): Station[] {
   const err = post.error ?? '';
   const out: Station[] = [];
   const make = (step: PostStep, status: StationStatus, label: string, target = pr?.url ?? ''): void => {
-    out.push({id: `post:${step}`, name: POST_NAME[step], kind: 'post', status, label, rounds: [], roundsTotal: 0, target, phase: POST_PHASE[step], depth: depth0 + out.length});
+    out.push({...(step === 'pr' && pr?.conflict ? {conflict: `#${pr.number}`} : {}), id: `post:${step}`, name: POST_NAME[step], kind: 'post', status, label, rounds: [], roundsTotal: 0, target, phase: POST_PHASE[step], depth: depth0 + out.length});
   };
   for (const step of POST_STEPS) {
     if (step === 'deployed') { make(step, 'slot', 'later', ''); continue; }
@@ -306,11 +308,13 @@ export function flowOf(given: Lane, now: string): FlowModel {
   }
 
   const running = order.filter((n) => n.status === 'running' || n.status === 'blocked');
+  const starts = order.filter((n) => n.status === 'starting');
   const postNow = stations.filter((s) => s.kind === 'post' && s.status === 'now');
   const nowText = lane.section === 'closed' ? 'closed'
     : lane.section === 'done' ? 'done'
     : isPaused(lane) ? order.filter((n) => n.status === 'paused').map((n) => `${n.node} ${statusText(n)}${n.progress ? ` · ${n.progress}` : ''}`).join('; ') || 'paused'
     : running.length ? running.map((n) => `${n.node}${n.agent ? ` (${n.agent}, ${n.background ? 'running (background)' : n.live || 'gone'})` : ''} ${duration(n.started_at, now) || '<1m'}${n.progress ? ` · ${n.progress}` : ''}`).join('; ')
+    : starts.length ? starts.map((n) => `${n.node} ${startText(n, now) || 'starts'}`).join('; ')
     : postNow.length ? postNow.map((s) => `${s.name} ${s.label}`).join('; ')
     : lane.section === 'queued' ? 'queued' : lane.section === 'merged' ? 'merged: the engine releases its agents' : `nothing runs · ${lane.section}`;
   const nextSt = stations.find((s) => s.status === 'next');

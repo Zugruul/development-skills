@@ -97,8 +97,9 @@ xe session afk on >/dev/null 2>&1
 xe lane new --repo "$X_REPO" --lane e-rv --pattern review --idea x --input pr=https://github.com/o/r/pull/99 >/dev/null
 xdone e-rv review
 out="$(xe engine tick --repo "$X_REPO" 2>&1)"
-check "review: a second opinion decides the approval" "DO e-rv second-opinion approve" "$out"
-check "review: nothing asks the user" "0" "$(xl e-rv '[.questions[] | select(.answer == null)] | length')"
+check "review: under AFK the post waits for the user" "DO e-rv around approve" "$out"
+check_absent "review: nobody is asked now" "DO e-rv ask" "$out"
+check_eq "review: one item under NEEDS YOU, with its reason" "final" "$(xl e-rv '[.questions[] | select(.answer == null) | .person] | join(" ")')"
 check "review: the post node does not run" "waiting" "$(xl e-rv .nodes.post.status)"
 xe session afk off >/dev/null 2>&1
 

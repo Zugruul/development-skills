@@ -65,8 +65,10 @@
 #       feeder's read, as declared), only numbers and the entry's labels pass (else PROTECTED TEXT, exit 6),
 #       and the stream is released; else every text goes through the placeholders and the stream is
 #       protected. Its class is in the stream's class.json.
-#   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted
-#   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50)
+#   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted;
+#       a locked stream has "protected (<tags>)" in place of its kind and title (--json: locked, tags)
+#   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50);
+#       a locked stream is refused (exit 6), with the words of the data pane and none of its text
 #   monitor.sh streams --monitor M --drop S          delete stream S (the monitor's own data)
 #   monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user
 #                            --confidence low|medium|high --undo U
@@ -74,11 +76,11 @@
 #       YOU question; recorded in M's status file and appended to the findings file
 #       <lane folder>/reports/M-findings.md. ALREADY while it waits for its route; raised again
 #       after a route or an ack (the action did not work): a new round, a new event
-#   monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C]
-#                            [--second-opinion FILE]
+#   monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C] [--person REASON]
+#                            [--second-opinion FILE --opinion agrees|disagrees]
 #       the orchestrator's route. user: the NEEDS YOU question in the orchestrator's words (lane.sh
-#       ask --kind finding). act: never a user-tier finding; under AFK recorded with decide.sh (--class,
-#       its tier from decide.sh); dismiss: the note. The monitor reads the route in its inbox.
+#       ask --kind finding), only with a --person reason (with AFK on it waits). act: recorded with decide.sh
+#       (--class; a finding of tier user needs it), with AFK on and off; dismiss: the note. The monitor reads the route in its inbox.
 #   monitor.sh finding ack --monitor M --id ID --did TEXT
 #       the orchestrator says what it did; the monitor tests at its next check whether it worked
 #   monitor.sh finding clear --monitor M --id ID --reason WHY
@@ -128,6 +130,8 @@ epoch_guard
 . "$HERE/src/probe.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # shellcheck source=src/stream.sh
 . "$HERE/src/stream.sh"
 # shellcheck source=src/health.sh
@@ -143,7 +147,7 @@ if [ "$cmd" = finding ]; then sub="${1:-}"; shift || true; fi
 if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
 repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
 psave=0 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
-symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
+symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" says="" person="" now_too=0
 sid="" sfrom="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
 lanes=() prs=() cmds=()
 while [ $# -gt 0 ]; do
@@ -186,6 +190,8 @@ while [ $# -gt 0 ]; do
         --did) need_value "$1" $#; did="$2"; shift 2 ;;
         --class) need_value "$1" $#; class="$2"; shift 2 ;;
         --second-opinion) need_value "$1" $#; opinion="$2"; shift 2 ;;
+        --opinion) need_value "$1" $#; says="$2"; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
         --now) now_too=1; shift ;;
         --stream) need_value "$1" $#; sid="$2"; shift 2 ;;
         --kind) need_value "$1" $#; skind="$2"; shift 2 ;;
@@ -859,7 +865,7 @@ notify_finding() { # round [close note]: the event that wakes the orchestrator, 
 }
 
 do_finding() {
-    local f round st q out qtext src afk dtier rc def='{}'
+    local f round st q out qtext src rc
     mon_file
     case "$id" in '' | *[!A-Za-z0-9_-]*) die "--id must be a short id (letters, digits, - or _)" 2 ;; esac
     f="$(finding_get)"
@@ -889,32 +895,29 @@ do_finding() {
         printf '%s %s round %s: event monitor-finding for the orchestrator %s\n' "$([ "$round" -gt 1 ] && echo RERAISED || echo RAISED)" "$id" "$round" "$(findings_file)" ;;
     route)
         [ -n "$f" ] || die "NO FINDING: $id was never raised in lane $mon" 6
-        [ -n "$note" ] || usage "monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C]"
+        [ -n "$note" ] || usage "monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C] [--person REASON]"
         st="$(jq -r .state <<<"$f")" round="$(jq -r .round <<<"$f")"
         [ "$st" != cleared ] || die "CLEARED: finding $id no longer holds (the monitor cleared it)" 6
         case "$to" in
             user)
+                person_ok "$person" || { person_refusal >&2; exit 6; }
                 src="$id"
                 [ "$round" -le 1 ] || src="$id-r$round"
                 qtext="$(finding_question "$f" "$id" "$round" "$note")"
                 local qopts=() o
                 while IFS= read -r o; do qopts+=(--option "$o"); done < <(finding_options "$f")
-                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" ${qopts[@]+"${qopts[@]}"} 2>&1)" || die "$out" 6
+                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --person "$person" --kind finding --source "$src" --title "finding $id" --text "$qtext" ${qopts[@]+"${qopts[@]}"} 2>&1)" || die "$out" 6
                 q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)" ;;
             act)
-                [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6
-                afk="$(afk_json "${HERDR_GRAPH_SESSION:-$(default_session)}" 2>/dev/null)"
-                if [ "$(jq -r '.state // "off"' <<<"${afk:-$def}")" = on ]; then
-                    [ -n "$class" ] || die "AFK: an action under AFK is recorded with decide.sh: pass --class (its decide.sh class)" 2
-                    dtier=1
-                    case "$class" in choice | replace-agent | rerun-gate | human-node) dtier=2 ;; esac
-                    out="$(bash "$HERE/decide.sh" add --repo "$repo" --tier "$dtier" --class "$class" --lane "$mon" \
+                [ "$(jq -r .tier <<<"$f")" != user ] || [ -n "$class" ] || die "USER TIER: finding $id says that it is for the user. Decide it: --to act --class CLASS; or --to user --person REASON (references/needs-person.md)" 6
+                # recorded in the same way with AFK on and off
+                    out="$(bash "$HERE/decide.sh" add --repo "$repo" --class "${class:-choice}" --lane "$mon" \
                         --what "finding $id: $(jq -r .action <<<"$f")" --why "$note" --source "monitor $mon finding $id round $round" \
-                        --reversible "$(case "$(jq -r .undo <<<"$f")" in (none | "") echo no ;; (*) echo yes ;; esac)" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
-                        ${opinion:+--second-opinion "$opinion"} 2>&1)"; rc=$?
+                        --reversible "$(jq -r 'if (.undo // "none") != "none" then "yes" elif .tier == "safe" then "partly" else "no" end' <<<"$f")" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
+                        ${opinion:+--second-opinion "$opinion" --opinion "$says"} 2>&1)"; rc=$?
                     [ "$rc" -eq 0 ] || die "NOT ROUTED: $out" "$rc"
                     q="$(sed -n 's/^DECIDED \([0-9]*\).*/\1/p' <<<"$out")"
-                fi ;;
+                ;;
             dismiss) ;;
             *) usage "monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT" ;;
         esac
@@ -925,8 +928,7 @@ do_finding() {
         notify_finding "$round" close "routed $to"
         case "$to" in
             user) printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q" ;;
-            act) if [ -n "${q:-}" ]; then printf 'ROUTED %s to act: decision %s (decide.sh)\n' "$id" "$q"
-                 else printf 'ROUTED %s to act (AFK off: the user is here; recorded in the findings file)\n' "$id"; fi ;;
+            act) printf 'ROUTED %s to act: decision %s (decide.sh)\n' "$id" "$q" ;;
             dismiss) printf 'ROUTED %s to dismiss: the monitor reads the note\n' "$id" ;;
         esac ;;
     ack)
@@ -1124,8 +1126,10 @@ do_close() {
 
 # monitor.sh streams: the lane's data streams, from the files
 do_streams() {
-    local ld sd rc why n
-    mon_file
+    local ld sd rc why n lk txt
+    mf="$(lane_path "$mon")"
+    # a lane file that cannot be read names no pattern: its streams are still listed, all locked
+    if [ -n "$sdrop" ] || [ -z "$mf" ] || yq -e 'has("lane")' "$mf" >/dev/null 2>&1; then mon_file; fi
     ld="$(stream_root "$dir")/lanes/$mon"
     if [ -n "$sdrop" ]; then
         stream_id_ok "$sdrop" || die "REFUSED: stream id '$sdrop' must match $STREAM_ID_RE" 6
@@ -1149,15 +1153,20 @@ do_streams() {
         sd="$ld/s/$sshow"
         [ -d "$sd" ] || die "NO STREAM: $sshow in lane $mon" 6
         case "$stail" in '' | *[!0-9]*) die "--tail must be a number of records" 2 ;; esac
+        # the text first, then the lock: a push writes the lock before its text
         n="$(cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
-        printf '== meta ==\n%s\n== state ==\n%s\n== records (last %s of %s) ==\n' \
+        txt="$(printf '== meta ==\n%s\n== state ==\n%s\n== records (last %s of %s) ==\n' \
             "$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)" "$(head -c "$STREAM_LINE_MAX" "$sd/state.json" 2>/dev/null)" \
             "$(( stail < n ? stail : n ))" "$n"
-        cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | tail -n "$stail"
+            cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | tail -n "$stail")"
+        lk="$(stream_lock_of "$sd" "$(stream_name_lanes "$dir" "$mon")")"
+        [ "$(jq -r .locked <<<"$lk")" = false ] ||
+            die "REFUSED: stream $sshow of lane $mon: $(jq -r "$STREAM_LOCK_WORDS_JQ" <<<"$lk") · r reveals it for 5 minutes (in the data pane); its text is not printed here" 6
+        printf '%s\n' "$txt"
         return 0
     fi
     if [ ! -d "$ld" ]; then [ "$sjson" -eq 1 ] && printf '[]\n'; return 0; fi
-    stream_show_list "$ld" "$sjson"
+    stream_show_list "$ld" "$sjson" "$(stream_name_lanes "$dir" "$mon")"
 }
 
 case "$cmd" in

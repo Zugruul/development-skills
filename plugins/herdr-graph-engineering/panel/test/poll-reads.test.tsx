@@ -66,7 +66,7 @@ test('a poll of the whole panel makes no synchronous file call, also when every 
       put(join(lanes, 'view-standup.error'), 'why\n');
       put(join(root, 'gh', 'status.json'), '{}');
       put(join(root, 'panel-ui.json'), '{}');
-      put(join(root, 'sessions', 'a.yaml'), JSON.stringify({needs: [{id: 1, text: 'pick one'}]}));
+      put(join(root, 'sessions', 'a.yaml'), JSON.stringify({needs: [{id: 1, person: 'access', text: 'pick one'}]}));
       for (let i = 0; i < 100 && (source.current().lanes.length < 2 || source.current().needs.length < 1); i++) await sleep(20);
     });
     off();
@@ -255,7 +255,7 @@ test('panel-ui.json, status.json and a session file that cannot be read keep the
   const dismissed = (extra: object = {}): string => JSON.stringify({dismissed_alerts: {'gh-facts': SINCE}, ...extra});
   put(ui, dismissed());
   put(gh, stale(SINCE));
-  put(join(sessions, 'a.yaml'), JSON.stringify({needs: [{id: 1, text: 'one'}]}));
+  put(join(sessions, 'a.yaml'), JSON.stringify({needs: [{id: 1, person: 'access', text: 'one'}]}));
   const source = new LiveSource({laneDirs: [], sessionDir: sessions, ghStatusPath: gh, uiStatePath: ui, sessionToJson: async (t) => t, pollMs: 20, debounceMs: 5, watch: false, clockMs: 60_000});
   const until = async (ok: () => boolean, why: string): Promise<void> => { for (let i = 0; i < 250; i++) { if (ok()) return; await sleep(20); } assert.fail(why); };
   const alerts = (): number => source.current().needs.filter((n) => n.alert).length;
@@ -277,7 +277,7 @@ test('panel-ui.json, status.json and a session file that cannot be read keep the
     assert.equal(alerts(), 0, 'the last status stays');
     await until(() => alerts() === 1, 'the new status is read on a later poll');
     const b = join(sessions, 'a.yaml');
-    assert.ok(await fails(b, () => put(b, JSON.stringify({needs: [{id: 1, text: 'one'}, {id: 2, text: 'two'}]}))) >= 2);
+    assert.ok(await fails(b, () => put(b, JSON.stringify({needs: [{id: 1, person: 'access', text: 'one'}, {id: 2, person: 'access', text: 'two'}]}))) >= 2);
     assert.equal(asks(), 1, 'the last needs stay');
     await until(() => asks() === 2, 'the new needs are read on a later poll');
     rmSync(ui);

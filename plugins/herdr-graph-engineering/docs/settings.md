@@ -11,18 +11,19 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | `orchestrate` | The one chat. It routes ideas into lanes and runs the graph of each lane. It checks evidence and retries within limits. It relays questions. It checks and records the draft pull request that the lane's implementer opens |
 | `display` | A read-only picture of every lane. The lists are `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`). Each lane shows its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout. It sets a cap only when you ask for one. Guidance only, no state |
-| `afk` | `on`, `off` or `status`. While AFK is on, the orchestrator decides the safe things itself and records each decision. It shows the list when you return. Only this command sets AFK |
+| `afk` | `on`, `off` or `status`. While AFK is on, nobody is here: no dialog opens, and what only you can do waits under NEEDS YOU. It shows the digest when you return. Only this command sets AFK |
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
 | `auto-done` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator disposes of the agent of a finished, ready lane without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
 | `auto-open-plans` | `on` or `off`, for the session, one repository or one lane. While it is on, a lane's finished plan opens in the browser once per revision when its NEEDS YOU item is recorded. Never while AFK is on. Off by default |
 | `auto-open-files` | `on` or `off`, for the session, one repository or one lane. While it is on, the files a question is about open right before the orchestrator asks it, at most 4. Never while AFK is on. On by default |
+| `settings wait-guard off` | `on` (default), `off` or `status`, for the session (`session.sh setting wait-guard`). While it is on, a hook stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground. See [Chat rules and the wait hook](engine.md#chat-rules-and-the-wait-hook) |
 | `force-close-lane` | Force-closes one lane from any state, also working, paused, with open questions or with running agents. It runs only on your explicit word, after one confirm question. It disposes of the lane's agents (also working ones), closes its tabs, withdraws its open questions, records your words and moves the lane to CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay. A checkout with changes stays (`KEPT`). See `references/closing.md`, "Force close" |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once and types `/reload-plugins` into each idle Claude Code orchestrator, then wakes it. Off by default |
 | `auto-compact` | `on [percentage]`, `off` or `status`. It compacts the orchestrator's chat by itself at a share of its context. 40% is recommended; the orchestrator asks once at its start. It writes only the local settings of the folder that the orchestrator starts in, after a backup. Lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane. While it is on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`). The local gate stays the gate. A check that GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci`, `gate` and `gate-policy` for a repository. The plugin ignores any other key in that file |
 | `preferred-agents` | Directives, `status` or `clear`, for the session, one repository or one lane; the narrowest scope that holds one wins. It limits which agent kinds run which scenario: a default list and overrides per role group (`impl`, `review`, `plan`, `investigate`, `monitor`), `second-opinion`, a role or `<lane type> lanes`. Examples: `claude only`, `claude except review`, `claude; review: codex`, `claude; second-opinion: any other`, `claude; impl: agy`. Default: every installed kind. A kind is `claude`, `codex`, `opencode`, `agy` or another one that Herdr supports; `agy` runs only when you name it here, in a role file of your own or with `--kind`; `any` and `any other` do not mean it, and a review takes it only when no other kind is allowed ([agy](agy.md)). Every pick obeys it (`kind.sh`); when it leaves a review only the implementer's kind, a fresh agent of that kind runs it and the lane notes `kind diversity off` ([Agents](agents.md#preferred-agents)) |
-| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`), `custom --text "..."`, `status` or `clear`. The scope is the session, one repository, one lane type (`--pattern`) or one lane; the narrowest scope wins. The policy sets what must pass locally before a lane's agent pushes and reports done. It also sets what must hold on GitHub before the lane is landable. Each lane type has a default. `status` and the SETTINGS block show one row per lane type, with the source of its value. A set policy maps onto `ignore-ci` and `ci-local`; their explicit values win ([`references/gate-policy.md`](../references/gate-policy.md)) |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-browser`, `ci-only`, `none`), `custom --text "..."`, `status` or `clear`. The scope is the session, one repository, one lane type (`--pattern`) or one lane; the narrowest scope wins. The policy sets what must pass locally before a lane's agent pushes and reports done. It also sets what must hold on GitHub before the lane is landable. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. `lane.sh new --gate-policy <value>` sets it for a new lane. `status` and the SETTINGS block show one row per lane type, with the source of its value. `ci-browser` runs no browser tests on this computer, and the lane lands only when CI passed. Each brief and follow-up of a lane with a set policy has a section "Tests here and on GitHub". A set policy maps onto `ignore-ci` and `ci-local`; their explicit values win ([`references/gate-policy.md`](../references/gate-policy.md)) |
 | `artifact-proofs` | `on [--text "..."]`, `off`, `status` or `clear`, for the session, one repository, one lane type (`--pattern`) or one lane; the narrowest scope wins. Off by default. See [Artifact proofs](#artifact-proofs) |
 | `auto-resolve-conflicts` | `on [--method merge|rebase] [--text "..."]`, `off`, `status` or `clear`, for the session, one repository, one lane type (`--pattern`) or one lane; the narrowest scope wins. Off by default; the method defaults to `merge`. See [Auto-resolve conflicts](#auto-resolve-conflicts) |
 | `settings gates off` | `on` (default), `off`, `status` or `clear`, for the session, one repository or one lane (`session.sh setting gates`). While it is off, the engine does not start a ready gate node. It records the node as skipped by the setting ("gates off"). `merge.sh` counts that skip as passed and writes `(gates off)` in its MERGED line and its record. Every other merge check stays |
@@ -35,32 +36,41 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 Command: `/herdr-graph-engineering:afk on|off|status`.
 
-- AFK is off until that command turns it on. The orchestrator never asks to turn it on.
-- Default scope: tiers 1 and 2, all lanes, queued ideas (still only under a standing worktree approval), no worktree removal, until you return.
-- `on cleanup` adds worktree removal.
+AFK on means: work on your own, nobody is here. AFK off means: a person is here for the few things that need one. The way of work is the same in both. The orchestrator decides each question, records the decision with its undo, and moves each lane to its end. It never queues a decision for you.
 
-| Tier | What the orchestrator may do |
+Only five things need a person ([the one list](../references/needs-person.md)):
+
+| Reason | What it is |
 |---|---|
-| Tier 1, alone | Start a ready node. Retry within limits. Record a checked result. Answer an agent only from your quoted words. Prompt a stopped agent once. Close finished tabs. Push the lane branch. Check and record the implementer's draft pull request. Choose the type of a new lane with the router table and record it with its reason (never `hotfix` without your words). Start a queued idea: queue it as a lane, or start a queued `user` lane (the engine starts the other queued lanes by their start condition). Resolve simple, non-destructive situations: withdraw stale questions and advice items, answer the retry clock's advice, give a standing answer to a startup dialog, send a merge-main follow-up for a conflict, record a missed or late result, queue a follow-up lane for the findings left at the engine's review round limit (never a retry past it), dismiss a duplicate monitor finding |
-| Tier 2, only if a fresh read-only agent agrees (any kind; another kind only when `preferred-agents` says so) | Make a choice that can be undone: split work into lanes, pick between plan options, a choice in the lane checkout that a commit can undo. Replace a failed agent. Rerun or stop a gate. These do not wait |
-| Tier 3, always waits | Approve, mark ready or merge (except auto-merge). Force-push. Post. Delete or remove (except the checked removal). `human` nodes. Secrets, logins, spending. Installs. Licences or terms. Settings. Permission prompts. Decisions that cannot be undone. New repositories or gate commands. Going past a limit. Adopting |
+| `access` | A password, a login, a code, an accept in a client or on GitHub, a hand on a device |
+| `money` | To spend, or to start something that costs |
+| `secret` | To give out a key, a token or protected data |
+| `final` | To delete work with no copy, to force-push, or to send a message in your name to a person outside |
+| `limit` | To break a limit that you set in your own words |
 
-Rules while AFK is on:
+| | AFK off | AFK on |
+|---|---|---|
+| One of the five | One item under NEEDS YOU, asked at once | The same item under NEEDS YOU. It waits, and nobody asks you. The other lanes go on |
+| Everything else | Decided and recorded | Decided and recorded |
 
-1. The orchestrator records each decision **before** it acts on it (`decide.sh`). `decide.sh` refuses tier 3. It refuses a tier 2 decision without its second-opinion file. It refuses an answer without its source.
-2. While something waits, the orchestrator opens no dialog. The other lanes go on.
-3. The orchestrator never opens a question dialog, also not "still away?". An open dialog blocks every lane until you answer. The one exception: when you click `[start]`, an answer or close in the graph panel, you are there for that item. The orchestrator opens one dialog with previews for it, records your answer, and AFK stays on.
-4. Only what the orchestrator cannot resolve waits under NEEDS YOU, with a Herdr notification: destructive actions, approvals you reserved, spending, installs and secrets, and real choices that no recorded word settles.
-5. When you send a message, the orchestrator does what you ask. It may first show "Decided while you were away", with what can and cannot be undone. It names the command that ends AFK.
-6. AFK ends only with `/herdr-graph-engineering:afk off`, or at its `until` time.
-7. AFK cannot answer the orchestrator's own permission prompts.
-8. These are written rules. No hook blocks a command.
+- AFK is off until that command turns it on. The orchestrator never asks to turn it on. `until=<UTC time>` ends it by itself.
+- After `on`, one line names the repositories where auto-merge is off. Their finished lanes stop at "ready to merge".
+- While AFK is on, no question dialog opens, also not "still away?". The one exception is a click in the graph panel: you are there for that item.
+- You can answer an item in the panel at any time, also while AFK is on. One exception: a request for protected data is allowed or denied only while AFK is off.
+- After `off`, each item that is still open is asked once.
+- The AFK card of the panel shows the number of notes for you in the digest, for example `AFK ON · 3`. A note is a folder that stays, or a split that a report suggests.
+- When you are back, the digest shows two parts: "Decided", with the undo of each one, and "Needs you", with these notes. A line of an older version stays there until you have seen it.
+- A decision that is hard to undo gets a second agent first. When that agent disagrees, the orchestrator takes the safer option.
+- `session.sh add --list standing --text "<your words>" --limit <class>` reserves a kind of decision for you. `plan-approval` reserves the approval of plans.
+- A merge follows [auto-merge](#auto-merge). Your own words to merge a lane count with AFK on too.
+- The checks of a merge, the data rules and the permission prompts of your client stay as they are. AFK answers no permission prompt.
+- `--tiers`, `--lanes`, `--no-queued` and `--cleanup` of older versions do nothing. They print a note.
 
-**AFK worktree removal.** The `afk` rules allow it only when all nine conditions below hold. `cleanup.sh run --afk --lane L` checks them in this order. When all hold, it runs `engine.sh close` with the AFK permission and records it in the lane history. When one does not hold, it prints `AFK WAIT <lane>: <n>. <condition>` and exits 6. Then nothing is removed, and the lane waits for you.
+**Worktree removal without a question.** The setting `auto-close` turns it on. AFK has no switch of its own for it. `cleanup.sh run --afk --lane L` checks nine conditions in this order. When all hold, it runs `engine.sh close` and records it. When one does not hold, it prints `AFK WAIT <lane>: <n>. <condition>` and exits 6. Then the folder stays.
 
 The nine conditions:
 
-1. AFK is on with `cleanup`, for this lane.
+1. Auto-close is on for this lane.
 2. The lane is done, with every extra criterion.
 3. The lane has a recorded pull request, and `gh` says it is merged from the lane's branch.
 4. The checkout has no changed or untracked file and no commit beyond its head.
@@ -70,7 +80,7 @@ The nine conditions:
 8. The folder is a linked worktree, not a main checkout or an adopted one.
 9. `herdr worktree remove` runs without `--force`.
 
-AFK never removes the worktree of a review or report lane. It never removes the worktree of a merged-early, blocked, kept or dismissed lane. The orchestrator records each removal as partly reversible.
+It never removes the worktree of a review or report lane, or of a merged-early, blocked, kept or dismissed lane. The orchestrator records each removal as partly reversible.
 
 ## Auto-open plans
 
@@ -118,7 +128,7 @@ How `merge.sh` merges:
 - It **marks a draft ready first**, because GitHub merges no draft.
 - It merges only that commit (`--match-head-commit`).
 - It never uses `--admin` or `--auto`. It never deletes a branch.
-- It records the merge for you, as an AFK decision.
+- It records the merge for you, like any decision.
 
 `merge.sh sweep` does this for every open lane with a pull request and auto-merge on. For each other lane, it says what the lane waits for (`WAIT <lane> <reason>; next: <action>`). A lane that waits only on its merge shows as "waiting to merge: <reason>".
 

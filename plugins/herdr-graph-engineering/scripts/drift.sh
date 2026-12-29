@@ -25,7 +25,8 @@
 #      DRIFT <lane>/<node> <what>: <detail> | <suggested command>
 #    what: question, finished pass|changes|fail|blocked|skipped (verify before recording; never record pass on the
 #    agent's word; a claim that does not hold: lane.sh reject), step-fail, step-question,
-#    agent-failed (the agent's own error), blocked, gone, stopped (idle without a RESULT line);
+#    agent-failed (the agent's own error), blocked, gone, stopped (idle without a RESULT line),
+#    refused (it stopped after the client's check refused an action: the user goes on with it, nobody prompts it);
 #    for a gate node, from
 #    its heartbeat (src/gatefile.sh): gate-unrecorded (EXIT printed, never recorded: gate.sh
 #    --collect), gate-lost (its process is gone without an EXIT line), gate-stalled (no output
@@ -148,6 +149,7 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
                 found="$(screen_claim "$node" "$(screen_of "$name")")" source=screen
             fi
         fi
+        found="$(claim_words "$found" "$(read_json "$d/$lane.yaml" 2>/dev/null)")"
         entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg rf "$rf" --arg at "$(now)" \
             '. + {($n): ($f + {status: $s, seq: $q, run: $run, rf: $rf, source: $src, seen_at: $at})}' <<<"$entries")"
     done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // ""), (.lane // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
@@ -348,14 +350,16 @@ fi
 [ "$quiet" -eq 0 ] || exit 0
 
 # shellcheck disable=SC2016  # $l, $n, $q and $c are jq variables
-out="$(jq -r '
+out="$(jq -r --arg none "$NO_WORDS" "$ASK_WORDS_JQ"'
     def src: if (.source // "") != "" then "  # source: \(.source)" + (if (.rejected // 0) > 0 then ", after \(.rejected) rejected" else "" end) else "" end;
     def q: if test("^[A-Za-z0-9_./:@%+=,-]+$") then . else @sh end;
     .[] | select(.section != "closed") | . as $l | ("--repo \(.root | q) --lane \(.lane)") as $at
     | (.nodes[] | select(.drift != null) | . as $n | .drift as $d | "--node \($n.node)" as $at2
        | "DRIFT \($l.lane)/\($n.node) "
-         + if $d.kind == "question" then
-               "question: \($n.agent) asks: \($d.ask // $d.ref) | lane.sh ask \($at) \($at2) --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
+         + if $d.kind == "question" and ($d | ask_words) == "" then
+               "question: \($n.agent) asks with no words | \($none): read \($d.ref | q), then decide it (decide.sh add --lane \($l.lane) --node \($n.node)) and answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \"<the question in words>\" --file \($d.ref | q)"
+           elif $d.kind == "question" then
+               "question: \($n.agent) asks: \($d | ask_words) | decide it now: decide.sh add --lane \($l.lane) --node \($n.node), then answer the agent (brief.sh send); only access, money, secret, final or limit: lane.sh ask \($at) \($at2) --person REASON --text \("\($n.node) (\($n.agent)) asks: \($d | ask_words)" | q)"
                + ([($d.files // [])[] | " --file " + ((if (.label // "") != "" then "\(.label) | " else "" end) + .path | q)] | join(""))
            elif $d.kind == "pass" then
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"
@@ -367,11 +371,15 @@ out="$(jq -r '
                "finished blocked \($d.ref): read its reason (a client without a browser can run again with another kind), then | lane.sh node \($at) \($at2) --status skipped --by blocked --text REASON --ref \($d.ref | q)"
            elif $d.kind == "result-skipped" then
                "finished skipped \($d.ref): read its reason, then | lane.sh node \($at) \($at2) --status skipped --by agent --text REASON --ref \($d.ref | q)"
+           elif $d.kind == "refused" then
+               "refused: \($n.agent) stopped after an action was refused (\($d.ref)) | the engine tells it once to leave that action out and do the rest; never try the action in another way"
+           elif $d.kind == "blocked" and ($d.source // "") == "permission-hook" then
+               "blocked: \($n.agent) waits for approval (\($d.ref)) | tell the user: only the user answers it, in its pane (herdr agent focus \($n.agent))"
            elif $d.kind == "blocked" then
                "blocked: \($n.agent) " + (if ($d.ref // "") != "" then "waits for approval (\($d.ref))" else "waits on its screen" end)
-               + " | herdr agent read \($n.agent) --source visible --lines 80, then lane.sh ask \($at) \($at2) --text QUESTION"
+               + " | herdr agent read \($n.agent) --source visible --lines 80; a permission prompt: only the user answers it, in its pane; with AFK on start a fresh agent for the rest, that action left out; a question: decide it and answer the agent"
            elif $d.kind == "agent-failed" then
-               "agent-failed: \($n.agent): \($d.ref) | herdr agent read \($n.agent) --source visible --lines 80, then tell the user"
+               "agent-failed: \($n.agent): \($d.ref) | herdr agent read \($n.agent) --source visible --lines 80, then start a fresh agent (decide.sh add --class replace-agent)"
            elif ($d.kind | startswith("step-")) then
                "\($d.kind): \($n.agent): \($d.ref) | verify it, then lane.sh step \($at) \($at2) --name \($d.name) --result \(if $d.result == "pass" then "pass" else "fail" end)"
                + (if $d.stepref != "" then " --ref \($d.stepref | q)" else "" end)

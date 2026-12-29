@@ -81,6 +81,9 @@ mkdir -p "$LR_ST"
 LR_END=$((SECONDS + 60))
 while [ ! -s "$LR_ST/herdr-graph/loop.pid" ] && [ "$SECONDS" -lt "$LR_END" ]; do sleep 0.1; done
 gone_pid="$(cat "$LR_ST/herdr-graph/loop.pid" 2>/dev/null)"
+# its mark in the scratch folder comes after its pid file: a folder removed and made again before that would look
+# whole to the loop
+while [ ! -e "$LR_RUN/.engine-loop.$gone_pid" ] && [ "$SECONDS" -lt "$LR_END" ]; do sleep 0.1; done
 check "the test run's loop runs" "alive" "$(kill -0 "${gone_pid:-0}" 2>/dev/null && echo alive || echo gone)"
 rm -rf "${LR_RUN:?}"
 # a tick of the loop that runs at that moment writes its state folder again (mkdir -p): the folder

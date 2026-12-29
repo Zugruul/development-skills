@@ -61,6 +61,8 @@ export interface GraphNode {
   readonly human: string | null;
   readonly gate: GateView | null;
   readonly progress: string;
+  /** Since when the node's agent start runs (view.json, a job of the engine); null when none runs. */
+  readonly starting_at?: string | null;
   /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
@@ -119,7 +121,7 @@ export interface PostEvent {
 
 /** The steps after the PR (view.json flow.post): each from the facts cache or the lane file, bounded with totals. */
 export interface FlowPost {
-  readonly pr: {readonly number: number; readonly url: string; readonly draft: boolean; readonly state: string; readonly opened_at: string | null; readonly merged_at: string | null} | null;
+  readonly pr: {readonly number: number; readonly url: string; readonly draft: boolean; readonly state: string; readonly opened_at: string | null; readonly merged_at: string | null; readonly conflict?: boolean} | null;
   /** The facts read failed (.facts.pr.error). */
   readonly error: string | null;
   readonly events: readonly PostEvent[];
@@ -312,6 +314,8 @@ export interface PullRequest {
   readonly isDraft: boolean;
   readonly reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
   readonly mergedAt: string | null;
+  /** It is open and conflicts with its base (view.json): a red * after its number (model/pr-mark.ts). */
+  readonly conflict?: boolean;
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
@@ -344,6 +348,23 @@ export interface Question {
   readonly options?: readonly string[];
   /** The files it is about (lane.sh ask --file), with their open buttons (model/file-refs.ts). */
   readonly files?: readonly FileRef[];
+}
+
+/** An agent that waits for the user in its own pane (view.json blocks): the panel only goes there; it sends and answers nothing. */
+export interface Block {
+  readonly node: string;
+  readonly agent: string;
+  /** refused: the client's own check stopped an action; permission: a permission prompt is open; dialog: another dialog is open. */
+  readonly kind: 'refused' | 'permission' | 'dialog';
+  /** The action in plain words ('' for a dialog) and what the check said: text of an agent and of a check, never a command. */
+  readonly action: string;
+  readonly reason: string;
+  /** false: the check gave no verdict. */
+  readonly judged: boolean;
+  readonly at: string;
+  /** The refused actions of the turn. */
+  readonly count: number;
+  readonly gen: string;
 }
 
 /** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
@@ -404,6 +425,8 @@ export interface Standup {
 /** view-standup.json (src/standup.sh su_summary): the standup summary of every lane of a repository. */
 export type StandupStatus = 'in_progress' | 'in_review' | 'blocked' | 'needs_you';
 export interface StandupPr {
+  /** It is open and conflicts with its base. */
+  readonly conflict?: true;
   readonly n: number;
   readonly url: string;
 }
@@ -498,6 +521,8 @@ export interface Orchestrator {
   readonly tab: string;
   /** Its session's AFK is on (src/afk.sh afk_json): the AFK card shows (model/afk.ts). Missing in an older view: off. */
   readonly afk?: boolean;
+  /** Its unseen digest lines for the user (decide.sh, class needs-person; never a NEEDS YOU item): the number on the AFK card. Missing in an older view: 0. */
+  readonly digest?: number;
 }
 
 /** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */
@@ -550,6 +575,8 @@ export interface Lane {
   readonly state_since: string | null;
   /** Each live ask of an agent (view.json asks[]); missing in an older view. */
   readonly asks?: readonly LiveAsk[];
+  /** Each agent that waits for the user in its own pane (view.json blocks[]); missing in an older view. */
+  readonly blocks?: readonly Block[];
   /** Each ui-design hub decision an agent of the lane waits on (view.json ui_asks[]): its card id and title,
    * its hub page and when it was asked; missing in an older view. */
   readonly ui_asks?: readonly UiAsk[];
@@ -692,7 +719,7 @@ export interface LaneCosts {
     readonly withOrchestrator: {readonly tokens: Tokens; readonly cost: number}};
 }
 
-/** One decide.sh record: tier 1 or 2 is an AFK decision; merge, lane-close, auto-record, agent-dispose are the engine's own. */
+/** One decide.sh record: tier orchestrator (older: 1 or 2) is a decision of the orchestrator; merge, lane-close, auto-record, agent-dispose are the engine's own. */
 export interface Decision {
   readonly id: number | null;
   readonly at: string;
@@ -741,8 +768,10 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
-  /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
+  /** The pane of a step of the user that terminal.sh or setup.sh opened (session.sh refuses each other one): [focus] switches Herdr to it. */
   readonly pane?: string;
+  /** The prepared terminal it is about (terminal.sh): the user acts in its pane below the chat, so Enter, s and f show that pane, and no orchestrator is asked. */
+  readonly terminal?: number;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
@@ -782,12 +811,35 @@ export interface ServerLink {
   readonly check: boolean;
 }
 
+/** A port of a server that is not a web page: nothing opens it, a copy gives host:port; check: this one gives the state. */
+export interface ServerPortEntry {
+  readonly label: string;
+  readonly host: string;
+  readonly port: number;
+  readonly proto: 'udp' | 'tcp';
+  readonly check: boolean;
+}
+
 /** A line of a server's test list. cannot: why it cannot be tested here, else null; tick: the version it was tested on, and when. */
 export interface ServerItem {
   readonly id: number;
   readonly text: string;
   readonly cannot: string | null;
   readonly tick: {readonly version: string; readonly at: string} | null;
+}
+
+export type TerminalState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'lost';
+/** A prepared terminal of terminals.json (scripts/terminal.sh, the only writer): one command in its pane below the chat that only the user starts. pane: '' when it has no usable one. */
+export interface Terminal {
+  readonly id: number;
+  readonly title: string;
+  readonly lane: string;
+  readonly pane: string;
+  /** A side pane beside the agent of its lane (terminal.sh side): never restaged. */
+  readonly side?: boolean;
+  readonly state: TerminalState;
+  /** The exit code of the command, once it ended. */
+  readonly exit: number | null;
 }
 
 /** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. type, id, project, repo, worktree and version are as stored, not safe to draw: a command names the server with them (model/servers.ts serverName, serverProject and serverVersion draw them). */
@@ -802,12 +854,18 @@ export interface Server {
   /** Its end time (ISO), or empty. */
   readonly until: string;
   readonly links: readonly ServerLink[];
+  /** Absent: it has none. */
+  readonly ports?: readonly ServerPortEntry[];
+  /** When it was started again (ISO): a result for an earlier start does not count. */
+  readonly started?: string;
   readonly items: readonly ServerItem[];
 }
 
-/** One check result of servers-state.json: of an address (url), by its port or by HTTP. denied: the host waits for servers.sh allow. */
+/** One check result of servers-state.json: of an address (url), by its port, by HTTP, or by the listening sockets of this computer (socket: url is udp://HOST:PORT or tcp://HOST:PORT). denied: the host waits for servers.sh allow. */
 export interface ServerResult {
-  readonly how: 'port' | 'http';
+  readonly how: 'port' | 'http' | 'socket';
+  /** The start of the server that it is for (Server.started). */
+  readonly started?: string;
   readonly url: string;
   readonly state: 'up' | 'down' | 'unknown';
   readonly why: string;
@@ -901,6 +959,8 @@ export interface ViewSnapshot {
   readonly needs: readonly OrchestratorNeed[];
   /** The user's notes of every session file (`ideas`): the NOTES group, after CLOSED. */
   readonly notes?: readonly UserNote[];
+  /** The prepared terminals: the TERMINALS group, before SERVERS; missing: the source gives none. */
+  readonly terminals?: readonly Terminal[];
   /** The servers and their check results: the SERVERS group, before NOTES; missing: the source gives none. */
   readonly servers?: ServersRead;
   /** When the engine wrote the newest view.json (ISO time). */

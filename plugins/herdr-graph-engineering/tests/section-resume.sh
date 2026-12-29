@@ -102,7 +102,7 @@ for l in task-b task-c task-d task-f task-g task-h task-i; do
 done
 r lane new --repo "$R_REPO2" --lane task-e --pattern solo --idea "idea e" --gate "make check" --branch feat/task-e --owner graph >/dev/null
 r lane node --repo "$R_REPO" --lane task-b --node impl --status running --agent codex-task-b-impl >/dev/null
-r lane ask --repo "$R_REPO" --lane task-b --node impl --text "Which environment, staging or production?" >/dev/null
+r lane ask --person access --repo "$R_REPO" --lane task-b --node impl --text "Which environment, staging or production?" >/dev/null
 r lane node --repo "$R_REPO" --lane task-c --node impl --status running --agent opencode-task-c-impl >/dev/null
 for l in task-f task-g task-h task-i; do
     r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass --ref abc123 >/dev/null
@@ -185,12 +185,12 @@ done
 saved_state="$(cat "$R_TMP/state.json")"
 rst "$(jq -c '.agents += {
     j: {name: "claude-task-j-impl", agent_status: "idle", state_change_seq: 4, pane_id: "w5:p2", screen: "NODE impl RESULT: pass f00d123"},
-    k: {name: "claude-task-k-impl", agent_status: "idle", state_change_seq: 2, pane_id: "w6:p2", screen: "NODE impl RESULT: question /tmp/k-questions.md"}}' <<<"$saved_state")"
+    k: {name: "claude-task-k-impl", agent_status: "idle", state_change_seq: 2, pane_id: "w6:p2", screen: "⏺ NEED DECISION: keep or drop the old flag?\n\nNODE impl RESULT: question /tmp/k-questions.md"}}' <<<"$saved_state")"
 out="$(r resume --repo "$R_REPO" 2>&1)"
 check "resume reads the finished agents first" "agent read claude-task-j-impl" "$(cat "$R_TMP/calls.log")"
 check "a finished agent is shown as such" "attention: impl finished: pass f00d123 (claude-task-j-impl); check and record" "$(lane_block task-j)"
 check "a finished agent: check, then record" "next: claude-task-j-impl finished: pass f00d123: check it, then lane.sh node --lane task-j --node impl --status done --result pass --ref f00d123" "$(lane_block task-j)"
-check "an agent's question not yet recorded: record it, then ask" "next: record the agent's question (lane.sh ask --lane task-k --node impl), then ask the user: impl (claude-task-k-impl) asks: /tmp/k-questions.md" "$(lane_block task-k)"
+check "an agent's question: decide it now" "next: decide the agent's question, record it (decide.sh add --lane task-k --node impl), answer the agent: impl (claude-task-k-impl) asks: NEED DECISION: keep or drop the old flag?" "$(lane_block task-k)"
 rst "$saved_state"
 for l in task-j task-k; do lane_close_fixture r "$R_REPO" "$l" >/dev/null; done
 

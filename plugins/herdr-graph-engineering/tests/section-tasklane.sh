@@ -61,7 +61,7 @@ cat >"$T_REP" <<'EOF'
 Changed: cert.pem. Undo: restore cert.pem.bak.
 
 ## Action items
-- [user] other | Rotate the old key in the password manager | only the user has access | -
+- [user:access] other | Rotate the old key in the password manager | only the user has access | -
 EOF
 tx session autoclose on >/dev/null
 tx lane new --repo "$T_REPO" --lane cert --pattern task --idea "renew the expired TLS certificate" --input "target=$T_WORK" --owner graph >/dev/null

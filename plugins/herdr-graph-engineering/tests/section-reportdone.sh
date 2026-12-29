@@ -24,12 +24,9 @@ check_absent "a failed report is not done" "done" "$(rdl fl .state)"
 check "the lane waits at the failed node" "node investigate not passed" "$(rd engine why --repo "$RD_REPO" --lane fl)"
 echo "== reportdone: a failed agent node has a route =="
 check "an agent's fail is recorded as a failed node" "failed" "$(rdl fl '.nodes.investigate.status')"
-rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
-check "the same tick asks the user (no retry edge)" "failed" "$(rdl fl '[.questions[] | select(.answer == null) | .kind] | join(",")')"
-check "the question names the node" "investigate failed" "$(rdl fl '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
-check "the lane needs the user" "investigate failed" "$(rdl fl .question)"
-rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
-check "a second tick asks no second time" "1" "$(rdl fl '[.questions[] | select(.kind == "failed")] | length')"
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "the same tick says what to decide (no retry edge)" "DO fl decide investigate" "$out"
+check "and asks nobody" "0" "$(rdl fl '[(.questions // [])[] | select(.answer == null)] | length')"
 check "the status shows the fail mark" "investigate ✗" "$(rd status --text --repo "$RD_REPO" 2>&1)"
 rd lane new --repo "$RD_REPO" --lane sr --pattern solo --idea x --gate true --branch feat/sr >/dev/null
 rdn sr impl --status "done" --result pass
@@ -55,7 +52,7 @@ check "the first fail retries (max 1)" "DID sm retry impl" "$(rd engine tick --r
 rdn sm impl --status "done" --result pass
 rdh sm tests --status failed --result fail --exit 1
 out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
-check "at the retry limit the engine records the question of the user" "retry-limit tests" "$(rdl sm '(.questions // [])[0] | .kind + " " + .node')"
+check "at the retry limit the orchestrator decides" "DO sm decide tests: the retry limit is reached" "$out"
 check_absent "and the engine does not retry" "DID sm retry" "$out"
 check "the implementer is not reset" "1" "$(rdl sm '.nodes.impl.retries')"
 
@@ -68,7 +65,7 @@ rdn ro review --status "done" --result fail
 check "the review failed" "failed" "$(rdl ro '.nodes.review.status')"
 out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
 check_absent "a fail on an on: changes edge is not routed to the retry" "DO ro retry review" "$out"
-check "the user is asked instead" "review failed" "$(rdl ro '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
+check "the orchestrator decides instead" "DO ro decide review" "$out"
 out="$(rd lane retry --repo "$RD_REPO" --lane ro --node review 2>&1)"; rc=$?
 check_rc "lane.sh retry refuses it" 7 "$rc"
 check "and names the edge's result" "on: changes" "$out"
@@ -83,10 +80,10 @@ echo "== reportdone: an existing lane file with an agent node done (fail) is mig
 rd lane new --repo "$RD_REPO" --lane of --pattern investigate --idea x >/dev/null
 # the form the engine of PR #651 stored: an agent node done with result fail
 yq -i '.nodes.investigate.status = "done" | .nodes.investigate.result = "fail" | .nodes.investigate.ref = "report.md"' "$RD_DIR/of.yaml"
-rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
 check "the tick migrates it to a failed node" "failed" "$(rdl of '.nodes.investigate.status')"
 check "and keeps its result" "fail" "$(rdl of '.nodes.investigate.result')"
-check "the same tick asks the user (no retry edge)" "investigate failed" "$(rdl of .question)"
+check "the same tick says what to decide (no retry edge)" "DO of decide investigate" "$out"
 check "the status shows the fail mark" "investigate ✗" "$(rd status --text --repo "$RD_REPO" 2>&1 | grep " of ")"
 check "lane.sh retry takes it up (no NOT FAILED)" "NO RETRY: node investigate" "$(rd lane retry --repo "$RD_REPO" --lane of --node investigate 2>&1)"
 

@@ -6,7 +6,7 @@
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
 import {FOCUS_MARK} from '../model/row-model.js';
-import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadPrs, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadLine, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {laneSignature} from '../model/derive.js';
 import {monitorLine} from '../model/monitor-cells.js';
 import {segAt, standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
@@ -19,8 +19,10 @@ import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
-import {serverConfirmCols, type ServerDrawn} from '../model/servers-cells.js';
+import {serverConfirmCols, serverRowLine, type ServerDrawn} from '../model/servers-cells.js';
 import {serverDelete} from './servers.js';
+import {terminalClose, terminalRestage} from './terminals.js';
+import {terminalLine} from '../model/terminals-cells.js';
 import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
 import type {TabData} from '../model/data-tab.js';
@@ -29,7 +31,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -97,7 +99,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // any other click cancels it, and then acts
   if (state.noteArmed) {
     const keeps = intent.type === 'hover' || noteButtonAt(state, intent.line, intent.col, c) === state.noteArmed;
-    if (!keeps) return update({...state, noteArmed: null, message: ''}, intent, c);
+    if (!keeps) {
+      const off = {...state, noteArmed: null, message: ''};
+      // the button can hide a port of its row: a click where that port shows again only cancels
+      if (portAt(off, intent.line, intent.col, c) && !portAt(state, intent.line, intent.col, c)) return [off, null];
+      return update(off, intent, c);
+    }
   }
   // the card's armed [x]: a click on its [confirm?] (the same move) dismisses; the mouse moving keeps it;
   // any other click disarms it and then acts, as a key does (state/update.ts)
@@ -202,6 +209,8 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);
+  // SERVERS: a click on its header folds or unfolds the section, as on NEEDS YOU's
+  if (target?.kind === 'servershead') return () => sectionFold(state, 'servers', !state.serversOpen, ctx);
   // a section header's [collapse] [expand] fold or unfold every lane card of that section; NEEDS YOU's [address all] sends every item
   if (target?.kind === 'header') {
     const all = addressAllButton(target, listWidth);
@@ -209,7 +218,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
     if (b) return () => foldGroup(state, target.section, b.open, ctx);
     // NEEDS YOU: a click on the header (▸ or ▾, its words) folds or unfolds the section
-    return target.section === 'needs' ? () => needsFold(state, !state.needsOpen) : null;
+    return target.section === 'needs' ? () => sectionFold(state, 'needs', !state.needsOpen, ctx) : null;
   }
   if (!target || !isSelectable(target)) return null;
   return () => rowClick(state, target, idx, line, col, ctx);
@@ -341,12 +350,20 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   if (target.kind === 'lane' && !(target.lane.section === 'monitoring' && target.lane.monitor) && !(target.lane.section === 'ingestion' && target.lane.ingest)) {
     const changed = state.seen ? state.seen.get(target.key) !== laneSignature(target.lane) : false;
     const start = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes)?.text;
-    const link = laneHeadPrs(target.lane, listWidth, changed, start || undefined).prs.find((p) => col >= p.from && col < p.to);
-    if (link) return update(next, {type: 'open', url: link.url}, ctx);
+    const url = segAt(laneHeadLine(target.lane, {folded: target.folded, width: listWidth, changed, start: start || undefined}), col)?.open;
+    if (url) return update(next, {type: 'open', url}, ctx);
   }
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
   if (target.kind === 'server' && noteButtonAt(state, line, col, ctx) === target.id) return serverDelete(state, target);
+  // the [close] and [restage] of a terminal act at once; [close] of a running one asks [confirm close?]
+  if (target.kind === 'terminal') {
+    const b = terminalLine(target, true, listWidth, state.noteArmed === target.id).buttons.find((x) => col >= x.from && col < x.to);
+    if (b) return b.act === 'close' ? terminalClose({...next, noteArmed: state.noteArmed}, target) : terminalRestage(next, target);
+  }
+  // a port of a local server is a link: one plain click opens it, also on an unselected row
+  const port = target.kind === 'server' ? portAt(state, line, col, ctx) : null;
+  if (port) return [next, {type: 'openUrl', url: port, web: true}];
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
@@ -356,7 +373,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
     // [focus], left of [start]: switch to the item's pane
-    if (target.pane && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focusPaneOf(target.pane)];
+    const focus = focusOf(target);
+    if (focus && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focus];
   }
   if (target.kind === 'lane') {
     const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
@@ -374,6 +392,11 @@ function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
+  // a terminal: its [confirm close?]
+  if (target?.kind === 'terminal') {
+    const b = state.noteArmed === target.id ? terminalLine(target, true, listWidth, true).buttons.find((x) => x.act === 'close') : undefined;
+    return b && col >= b.from && col < b.to ? target.id : null;
+  }
   // a server's row has its button only while it asks
   if (target?.kind === 'server') {
     const cols = serverConfirmCols(listWidth);
@@ -382,6 +405,15 @@ function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context
   if (target?.kind !== 'note' || target.id !== state.cursorId) return null;
   const b = noteButton(state.noteArmed === target.id, listWidth);
   return col >= b.from && col < b.to ? target.id : null;
+}
+
+/** The link of the port of a local server at a line and column of the control screen's list, or null. */
+function portAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  const r = line - listTop;
+  if (state.popup || state.screen !== 'control' || r < 0 || r >= listRows || col >= listWidth || (d && line >= d.top && col >= d.left)) return null;
+  const row = ctx.rows[listScroll(state, ctx) + r];
+  return row?.kind === 'server' ? segAt(serverRowLine(row, false, listWidth, state.noteArmed === row.id).line, col)?.open ?? null : null;
 }
 
 /** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */
@@ -403,7 +435,8 @@ function linkAt(state: PanelState, line: number, col: number, ctx: Context): str
   const onDetail = d !== null && line >= d.top && col >= d.left;
   // the number of a pull request on the epics screen
   if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(line, col, ctx)?.open ?? null;
-  if (!onDetail) return null;
+  // a port of a server in the list
+  if (!onDetail) return portAt(state, line, col, ctx);
   if (ctx.server) return serverSeg(state, line, col, ctx)?.open ?? null;
   const target = detailTarget(state, line, col, ctx);
   return target?.intent.type === 'open' ? target.intent.url : null;

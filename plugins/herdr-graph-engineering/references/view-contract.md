@@ -30,13 +30,14 @@ This file is the contract between the engine and a front end. A front end is a p
 | `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
 | `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
 | `<lane dir>/view-epics.json` | The counts per epic ([The epics](#view-epicsjson-and-the-epics)) | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when it changed | `viewEpics` |
+| `<lane dir>/streams/lanes/<lane>/s/<stream>/class.json` | The data rules class of a stream of a marked lane | `monitor.sh push` (`src/stream.sh`) | none |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
 
 The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
 
-A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, the data mark in a cleared lane's file (`closed/cleared/<lane>.yaml`, `<lane>.2.yaml`, ...: the lines of the top-level keys `created` and `data`), and a report file that a node names. `panel/README.md` names them.
 
 ## view.json
 
@@ -56,6 +57,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
+| `blocks` | the engine built the entry with this field (an older view has none): the agents that wait for the user in their own pane |
 | `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
@@ -63,8 +65,13 @@ A front end also reads files that are not in this contract: the session files (`
 
 Rules of a lane entry:
 
-- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
+- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user: a question with a `person` reason, a live ask that starts `NEED ACCESS:`, `CALL`, `MONEY`, `SECRET`, `FINAL`, `LIMIT` or `DATA`, an open permission prompt), or `paused`. `base_section` is the section without `needs`. A lane whose start did not end in 3 minutes has the section `needs`: `question` holds the reason and the command that repairs it, `question_live` is false, and `questions` has no entry for it. A DONE lane with an open question of the kind `merge` (an old one: none is made now) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
+- `blocks` lists the agents that wait for the user in their own pane (`$defs/block`). An open or paused lane is under NEEDS YOU while it has one that is no `refused` (the engine tells that agent to leave the action out). A merged or done lane stays in its section and shows the item there. The kinds:
+  - `refused`: the client's own check refused an action, and the agent then ended its turn with no result, step or question. `action` is the last refused action of that turn, and `count` is how many there were. It is not always the cause of the stop, so a front end says "last refused action". `judged` is false when the check gave no answer. The item ends when the agent works again or the node ends.
+  - `permission`: a permission prompt is open. `action` names what the agent wants to do.
+  - `dialog`: Herdr says that the agent is blocked, and no hook says on what. A dialog of a node with an open question has no item, because the question is the item.
+- A front end shows `[focus]` for an item of `blocks` and nothing else: no `[start]`, no `[send]`, no answer box, and "address all" leaves it out. `action` and `reason` are text of an agent and of a check: never a command to run and never a button. Only the user answers a permission prompt.
 - `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
 - The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
@@ -74,18 +81,21 @@ Rules of a lane entry:
 - `stuck_after` is the stuck limit in seconds. A front end shows a problem that the orchestrator or an agent handles only in the list. It becomes a card once no agent works and the last sign of work is older than this limit (`panel/src/model/lane-next.ts` `unhandled`).
 - `dismissed_cards` lists what the dismissed cards of the lane are about (`ui-asks.sh dismiss-card --repo --lane --card <id>`). The front end makes the id: the kind, and the failed step with its run, or the pull request with its head and its failed checks (`panel/src/model/lane-next.ts` `cardId`). It holds no time that passes. The front end hides the card while its id is in the list. The engine only keeps the id: the section, the merge and the events of the lane do not change.
 - `questions[].files` and `asks[].files` (`$defs/fileRef`) are the files that a question or a live ask is about: `path`, `kind` (`file`, `folder`, or `blocked` for a file that never opens) and an optional `label`. The field is absent when there are none. A front end shows open buttons for them and opens them with `open-files.sh open` (`file-refs.md` has the buttons and the limits). A session need has the same field in its session file.
-- `asks[].text` is the agent's own question (its `NEED` line) when it gave one, not only its report path.
+- `questions[].person` says why only the user can settle a question ([`needs-person.md`](needs-person.md)). It is an empty text for a question that the orchestrator decides, with AFK on and off: that one has `waits` false and never makes the section `needs`. A session need has the same field in its session file. A front end does not show a need without it, except the item of a prepared terminal: the orchestrator gets the event `decide-need` for it.
+- `asks[].text` is the agent's own question in words, never only the path of a report. Several asks are numbered: `(1) ...? (2) ...?`. An ask with no words is not in `asks` and not in `question`: a line of `attention` says that the orchestrator writes it.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
-- `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
+- `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10. Both leave out the repeated advice notes of an older release (`src/state.sh`, `repeats_advice`).
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
-- `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off.
+- `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off. `digest` is the number of its unseen digest lines for the user (`decide.sh`, class `needs-person`: a kept folder, a suggested split, a line of an older release); the card shows it. What the user must do is a NEEDS YOU item, with AFK on and off, and is not in this number.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
+- `nodes[].starting_at` is the time since when the start of the node's agent runs, as a job of the engine (`engine.sh start-job`). It is `null` when no start runs, also when a stopped start still has to go on. `progress` then says `its start runs; waits for its brief`, without a time; a front end makes the time from `starting_at`. An older view has no `starting_at`.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
 - `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every current entry but a `title` entry, which only names the item in `view-standup.json`, oldest first; older and shared entries move to the archive, see "The standup archive"; each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
 - `data_requests` lists the lane's data requests ([`data-rules.md`](data-rules.md), "Data requests"): `id`, `node`, `source` and `state` only, never what, why or fetched data. A node with an open request (`asked`, `allowed`, `starting`, `fetching`, `written`) shows `waits for data <id>` in `next_step.waits_for`. The data-request question itself is in `questions` (kind `data-request`) and so under NEEDS YOU.
 - `finish` says who moves an open `merged` or `done` lane on (`src/afk.sh` `finish_owner`, the rule of the engine's merged and done steps): `{"by": "engine", "why": ...}` when the engine does it by itself (`close-on-merge (default)`, `auto-done (lane)`, `auto-close (session)`, `after-merge work`, and `after-merge entry open` for a merged lane that waits for `lane.sh done-extra --met`), else `{"by": "user", "why": ...}` (`auto-done off`, `paused`, `report lane`, `lane file unreadable`). It is `null` for every other lane. The settings say only who may finish the lane: a stop the lane file shows (agent entries not confirmed, review findings not forwarded, a close that stopped or its open close question) makes it the user's, with `why` such as `auto-done (lane), but agent entries not confirmed`; so does an open after-merge entry of a done lane (`auto-close (lane), but after-merge entry open`), and a lane still `merged` or `done` `FINISH_GRACE` seconds (600; `HERDR_GRAPH_FINISH_GRACE` sets it) after `state_since` (`..., but waits since 12m: the engine did not finish it`), a stop the view build cannot see (a busy agent, feedback due). The Ink panel's next move card leaves out a lane with `by: "engine"`; the `d` key still jumps to it.
 - `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
+- `prs[].conflict` and `flow.post.pr.conflict` are true when the pull request is open and GitHub said last that it conflicts with its base (`src/prconflict.sh`; `ghfacts.sh` records it). GitHub answers `UNKNOWN` for some time after each push to the base: a recorded conflict stays while the head commit is the same, and goes at the next answer or with a new head. A merged or closed pull request, and a state that was never read, is false. `prs[].mergeable` is the raw word of GitHub. A front end draws the mark from `conflict` and makes no rule of its own; the panel shows a red `*` after the number.
 
 **A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention` and `prs`. A front end shows the error.
 
@@ -110,7 +120,7 @@ Rules of a lane entry:
 `view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes. When the build fails (a jq error, for example), the engine keeps the last good file, prints one line `standup summary failed: <reason>` and writes the reason, one line, to `view-standup.error` beside it; a good build removes that file. A front end with no summary shows `standup summary failed: <reason>` while `view-standup.error` is there, and says the summary needs a newer engine only when neither file is.
 
 - `since` is the local day of the oldest `started` entry, at most 14 days back (`STANDUP_SUMMARY_DAYS`, a constant). `today` is the local day of the write. Days are local days, by the UTC offset of the engine.
-- `still_going` holds every item that is not done, newest start first. `days` holds one block per day with a finished change, newest first. A front end only lays them out, and makes the `Today`, `Yesterday` and weekday labels from `day` and `today`.
+- `still_going` holds every item that is not done, newest start first. `days` holds one block per day with a finished change, newest first. A front end only lays them out, and makes the `Today`, `Yesterday` and weekday labels from `day` and `today`. `pr.conflict` is true, else absent, for the pull request of an open lane that conflicts (see `prs[].conflict`).
 - An item is one ticket, else one own pull request, else one lane. Its `name` is the newest `title` entry (`lane.sh standup title`), else the title of its first own pull request without its `type(scope):` prefix, else the first sentence of the idea. `name_from` says which one; a front end does not show it.
 - An item is done when every lane of it is finished (state `merged`, `done` or `closed`, or a file in `closed/`) and, with own pull requests, each one is merged or closed and at least one is merged. Each merged own pull request is one line in the day of its `done` entry, else its `mergedAt`, else the finish time. An excluded `done` entry hides its line. An item whose own pull requests all closed unmerged is left out.
 - `lanes` lists the item's lanes: open first, then CLOSED, then cleared, each newest first. `where` is the folder only.
@@ -147,11 +157,34 @@ A front end calls `servers.sh` for each change: `item tick`, `item untick` and `
 
 The rules of what a front end shows:
 
-- **The state** comes from one link: the one with `check: true`, else the first. Its result is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`.
+- **The state** comes from one link or one port: the one with `check: true`, else the first link, else the first port. The result of a link is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`. The result of a port has `how` `socket` and the `url` `<proto>://<host>:<port>`.
 - **ended**: `until` is not empty and is in the past. This comes before each other state.
-- **unknown**: no link; no result; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **unknown**: no link and no port; no result; a result whose `started` is absent or earlier than that of the server; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **The ports** of a server of type `local` are those of its links on this computer or on a private address, each one time, in the order of the links. The port of a link with no written port is 80 or 443. A press on a port opens the first link with it. Another type has no ports of links.
+- **The port of a server that is not a web page** (`ports`) shows after those, with its protocol: `:4000 udp`. A `tcp` one that a link shows too is left out. A front end never opens it: a copy gives `host:port`.
 - **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
 - A front end checks again that a link is an http or https URL before it opens it.
+
+## terminals.json
+
+The prepared terminals: the TERMINALS section of the panel ([rules](prepared-terminals.md)). One file for the computer, beside `servers.json`. `scripts/terminal.sh` is the only writer. A missing file means no terminal. Schema: `terminalsFile`.
+
+A front end calls `terminal.sh show`, `restage` or `close` with `--id N --panel`, and nothing else. Exit code 6 is a refusal with its reason. **It never types into the pane of a terminal**: only the user starts the step, there.
+
+The rules of what a front end shows:
+
+- **Where it shows.** A terminal has a NEEDS YOU item as long as it waits or its pane is open: the entry of the session list with the same number in its field `terminal`. Its title says the state. A `waiting` one shows only there. The same with AFK on. Each other state shows under TERMINALS too.
+- **The removal of the item** (`session.sh del`) closes the terminal and its pane when the program ended. While it runs or waits there for the user, exit code 6 is a refusal with its reason, and the item stays.
+- **The NEEDS YOU item** has no `[start]`. Its `[focus]` is `terminal.sh show`. `OPENED <pane>`: the pane opened below the chat and has the focus. `FOCUS <pane>`: it is open already, and the front end moves the focus there. The item is not sent to an orchestrator, also not with "address all". It is never held back by a working lane.
+- **Close**: a `running` one needs a confirmation of the user, then `--yes`. The script refuses a close without `--yes` when the command started after the screen was drawn.
+- **Restage** is only for `failed` and `lost`, never for `declined`.
+- **The final state stays** until the entry is closed. An entry can have an empty `pane`: AFK is on, or another one is open first (`queued`).
+- **A step of a guided set-up** (`setup` is not empty) is shown and run in the pane of that set-up. It has no NEEDS YOU item and no event. No front end lists it, and `show`, `restage` and `close` refuse it.
+- **A side pane** (`side` is true) is a long program beside the agent of its lane. It starts by itself, so it has no NEEDS YOU item, no event and no **restage**. It shows under TERMINALS in each state, with the same **close**. It leaves the list when its pane closes. When its program is a server, that server is an entry of `servers.json` too, and ends with the program.
+- **A node that waits for one** has its number in the field `terminal` of the view. Its agent did not stop.
+- With no terminal, the section is hidden.
+
+The Ink panel has all of this. The GUI front end does not exist yet: it adds the same section when it is made.
 
 ## view-epics.json and the epics
 
@@ -206,12 +239,14 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 
 | File | Holds | Records |
 | --- | --- | --- |
+| `class.json` | One object | `{class, tags, lane}`: `protected` or `released`, and the creation time (`created`) of the lane that wrote it; a class from an older version has no `lane` ([data-rules.md](data-rules.md), "The data pane"). Only in a marked lane. The writer makes it before the other files, so a reader can find it alone |
 | `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
 | `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
 | `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` |
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.
+- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there. A `released` class holds only while the lane that it names is the last one of its name. What cannot be read counts as marked. A locked stream shows only its lock line. [data-rules.md](data-rules.md), "The data pane", says whose mark holds when lanes share a name.
 - A line that a stopped writer cut is not JSON. A reader skips it.
 - `counts.json` (display counters), `.lock/` and `.closed` are in the lane's stream folder too. They are not records.
 

@@ -17,13 +17,12 @@
 # draft or step mode (command, wait, user; a run: agent step is an agent node)>. A step with a check
 # satisfies the nodes that need it only once lane.sh checked recorded that check for its run.
 # or NOTHING READY (<why>), or ALL NODES DONE.
-# While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
-# whose question is open, also gets "AFK <node>: decide now, do not wait: <how>".
+# Each human node that is ready, or whose question is open, also gets "DECIDE <node>: ..." (the orchestrator
+# decides it now), or "PERSON <node> <reason>: ..." when only the user can (src/person.sh node_person).
 # A post step (src/state.sh post_of: a poster that needs a reviewer) comes before everything else
 # once its review's round is done with pass or changes, the changes included: READY <node> agent
 # poster, or SKIP <node> (a plan review does not post | no open pull request); the other nodes the
-# round made ready follow (a skip hides nothing: the browser check). AFK does not
-# hold it (src/afk.sh post_afk): the lane's own round on its own pull request posts as with AFK off.
+# round made ready follow (a skip hides nothing: the browser check).
 # While a post step's round is not posted (src/state.sh post_holds), nothing after that review starts
 # (post_blocked: a gate, a human node, a pr node, any custom node), and a failed node whose retry would
 # reset that review is not failed yet (retry_held): NOTHING READY (posting first: <p> posts the round
@@ -37,6 +36,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 
 repo="$(pwd)" lane=""
 while [ $# -gt 0 ]; do
@@ -53,13 +54,13 @@ file="$(lane_file "$repo" "$lane")"
 
 lj="$(read_json "$file")" || die "could not read $file"
 sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
-tiers="$(human_tiers "$sess" "$repo" "$lane")"
+lim="$(person_limits "$sess" "$repo" "$lane")"
 # the lane branch head now, for a post step's review head
 bhead=""
 br="$(jq -r '.branch // ""' <<<"$lj")"
 [ -z "$br" ] || bhead="$(git -C "$repo" rev-parse --verify -q "refs/heads/$br" 2>/dev/null)" || bhead=""
 
-jq -r --argjson tiers "$tiers" --arg bhead "$bhead" "$STATE_JQ$LSTATUS_JQ$HUMAN_JQ"'
+jq -r --argjson lim "$lim" --arg bhead "$bhead" "$STATE_JQ$LSTATUS_JQ$HUMAN_JQ$PERSON_JQ"'
     . as $l
     | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)
         | map(select(. as $k | $l | retry_held($k) == null))) as $failed
@@ -114,14 +115,15 @@ jq -r --argjson tiers "$tiers" --arg bhead "$bhead" "$STATE_JQ$LSTATUS_JQ$HUMAN_
           then "NOTHING READY (after the merge: \([$l.graph | to_entries[] | select(.value.after_merge == true and $l.nodes[.key].status == "waiting") | .key] | join(", ")))"
           else "NOTHING READY (no waiting node has its needs met)" end), $noinput[]
       end,
-    # the human nodes the orchestrator decides itself, ready or already asked
+    # each human node that is ready or already asked: a decision, or held for a person (references/needs-person.md)
     (select(($l | lstatus) == "open")
      | $l.graph | to_entries[] | select(.value.human) | .key as $n
      | select((($l.nodes[$n].status == "waiting" and ($l.question // "") == "" and ($failed | length) == 0
                   and all((.value.needs // [])[]; . as $x | $l.nodes[$x].status == "done" or ($l | gates_off($x)))
                   and ((.value.when // null) as $w | $w == null or all((.value.needs // [])[]; . as $x | (if $l | gates_off($x) then "pass" else $l.nodes[$x].result end) == $w)))
                or any(($l.questions // [])[]; .answer == null and .node == $n))
-             and (afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $tiers) and (($l | post_blocked($n)) | not))
-     | "AFK \($n): decide now, do not wait: "
-       + (if posting($l.graph; $n) then "do not post (decide.sh add --tier 1 --class no-post), record it done with result fail, route each finding to a fix lane"
-          else "second opinion (decide.sh add --tier 2 --class human-node --second-opinion FILE); if it disagrees or the yes cannot be undone: lane.sh ask --kind human --source afk-waits" end))' <<<"$lj"
+             and (($l | post_blocked($n)) | not))
+     | ($l | node_person($n; $lim)) as $p
+     | if $p == "" then "DECIDE \($n): take the recommended option, record it (decide.sh add --class human-node), go on"
+       elif $p == "final" then "PERSON \($n) final: do not post (decide.sh add --class no-post), or the user says yes"
+       else "PERSON \($n) \($p): only the user decides it" end)' <<<"$lj"

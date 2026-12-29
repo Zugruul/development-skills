@@ -18,7 +18,10 @@
 # check reported). 2 usage, 124 TIMEOUT with the last state.
 # The engine loop fills the cache about once a minute. When it does not run, the line says so, and a
 # wait ends at once (exit 4) unless the facts already give the answer.
-# The state is the real one: ignore-ci and the gate policy do not change it (merge.sh applies those).
+# The state is the real one: ignore-ci and a gate policy that does not wait for CI never make a failed
+# check count less here (merge.sh applies those). With the gate policy ci-browser on the lane of the
+# pull request, and ignore-ci not on, CI must really have passed, as for merge.sh: a job that GitHub
+# never started over billing is failed, and no check or only skipped checks is running, not none or passed.
 # bash 3.2 (macOS), Linux and WSL.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,6 +31,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/gh.sh"
 # shellcheck source=src/ci.sh
 . "$HERE/src/ci.sh"
+# shellcheck source=src/queue.sh
+. "$HERE/src/queue.sh" # PR_JQ
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 # the checks as GitHub has them: no setting makes one count less here
@@ -82,6 +87,20 @@ was_missed() {
     jq -e --arg u "$pr" 'any((.missed // [])[]; ascii_downcase == ($u | ascii_downcase))' >/dev/null 2>&1 <<<"$1"
 }
 
+# the open lane whose own pull request this is, no review lane, and the session of its owner; or nothing
+lane="" session=""
+for f in "${cache%/*}"/*.yaml; do
+    [ -f "$f" ] || continue
+    IFS=$'\t' read -r lane owner < <(read_json "$f" 2>/dev/null | jq -r --arg u "$pr" "objects | select((.state // \"\") != \"closed\" and .pattern != \"review\")
+        | select(($PR_JQ) | ascii_downcase | . == (\$u | ascii_downcase) or startswith((\$u | ascii_downcase) + \"/\")) | [.lane // \"\", .owner // \"\"] | @tsv" 2>/dev/null)
+    [ -z "$lane" ] || { session="$(lane_session "" "$owner")"; break; }
+done
+
+# policy_lane: the lane whose gate policy counts now: none with ignore-ci on, which wins over the policy
+policy_lane() {
+    case "$(setting_state ignore-ci "$session" "$repo" "$lane" 2>/dev/null)" in "on"*) ;; *) printf '%s' "$lane" ;; esac
+}
+
 # look: one read of the cache; sets STATE, LINE, and END=1 when more waiting cannot change the answer
 look() {
     local c pj h want="$head" age stale loop="" pushed st
@@ -108,7 +127,7 @@ look() {
         if [ -n "$pushed" ] && [ "$pushed" != "$h" ] && git -C "$repo" cat-file -e "$h^{commit}" 2>/dev/null &&
             ! git -C "$repo" merge-base --is-ancestor "$pushed" "$h" 2>/dev/null; then want="$pushed"; fi
     elif [ "${h#"$want"}" != "$h" ]; then want="$h"; fi
-    ci_verdict "$pj" "" "$repo" "" "$want"
+    ci_verdict "$pj" "$session" "$repo" "$(policy_lane)" "$want"
     st="$(jq -r '.state // ""' <<<"$pj")"
     if [ "$st" != OPEN ]; then
         END=1 LINE="CI unknown $pr @${h:0:7}: the pull request is $st, its facts are read no more; last known: $CI_TEXT"; return

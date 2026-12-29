@@ -88,13 +88,13 @@ test('session files: the reader gets the text, never the path; over 1 MiB keeps 
   try {
     mkdirSync(sessions);
     const file = join(sessions, 'orch.yaml');
-    const text = JSON.stringify({needs: [{id: 3, text: 'pick one'}]});
+    const text = JSON.stringify({needs: [{id: 3, person: 'access', text: 'pick one'}]});
     put(file, text);
     const seen: string[] = [];
     const source = new LiveSource(options(root, {laneDirs: [], sessionToJson: async (t) => { seen.push(t); return t; }}));
     await until(source, (s) => s.needs.length === 1, 1000, 'the need is read');
     assert.deepEqual(seen, [text], 'the reader got the file text');
-    put(file, JSON.stringify({needs: [{id: 3, text: 'x'.repeat(2 * 1024 ** 2)}]}));
+    put(file, JSON.stringify({needs: [{id: 3, person: 'access', text: 'x'.repeat(2 * 1024 ** 2)}]}));
     await until(source, (s) => (s.problems ?? []).some((p) => p.includes('orch.yaml')), 1000, 'a 2 MiB session file is named');
     assert.match((source.current().problems ?? []).join('\n'), /session file over 1 MiB \(last needs kept\): .*orch\.yaml/);
     assert.equal(source.current().needs[0]?.text, 'pick one', 'the last needs stay');
@@ -111,7 +111,7 @@ test('a session file replaced by a FIFO is refused at the handle check without b
   try {
     mkdirSync(sessions);
     const file = join(sessions, 'orch.yaml');
-    put(file, JSON.stringify({needs: [{id: 1, text: 'keep me'}]}));
+    put(file, JSON.stringify({needs: [{id: 1, person: 'access', text: 'keep me'}]}));
     const source = new LiveSource(options(root, {laneDirs: []}));
     await until(source, (s) => s.needs.length === 1, 1000, 'the need is read');
     unlinkSync(file);

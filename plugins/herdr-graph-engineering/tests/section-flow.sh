@@ -100,7 +100,7 @@ EOF
 echo '[{"user": {"login": "bot", "type": "Bot"}, "state": "APPROVED", "commit_id": "abc", "submitted_at": "2026-06-15T09:00:00Z"}]' >"$W_TMP/gh/reviews-7.json"
 wlane pp solo '.pr = "https://github.com/o/f/pull/7" | .definition = {pr: "merged", base: ""} | .nodes |= map_values(.status = "done" | .result = "pass")'
 wtick
-check_eq "the pull request with its opened time" '{"number":7,"url":"https://github.com/o/f/pull/7","draft":true,"state":"OPEN","opened_at":"2026-06-15T08:00:00Z","merged_at":null}' "$(wview pp .flow.post.pr)"
+check_eq "the pull request with its opened time" '{"number":7,"url":"https://github.com/o/f/pull/7","draft":true,"state":"OPEN","opened_at":"2026-06-15T08:00:00Z","merged_at":null,"conflict":false}' "$(wview pp .flow.post.pr)"
 check_eq "a completed check run has both times" '{"name":"lint","state":"COMPLETED","conclusion":"SUCCESS","url":"https://ci/1","started_at":"2026-06-15T08:01:00Z","completed_at":"2026-06-15T08:01:41Z","created_at":null}' "$(wview pp '.flow.post.checks[0]')"
 check_eq "a running check has no end yet" '"2026-06-15T08:02:00Z" null' "$(wview pp '.flow.post.checks[1] | .started_at, .completed_at' | tr '\n' ' ' | sed 's/ $//')"
 check_eq "a status context has created_at only" 'deploy/preview null "2026-06-15T08:03:00Z"' "$(wview pp '.flow.post.checks[2] | "\(.name) \(.started_at) \(.created_at | tojson)"' | jq -r .)"

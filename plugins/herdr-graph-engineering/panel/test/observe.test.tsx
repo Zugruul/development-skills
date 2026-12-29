@@ -84,7 +84,7 @@ test('metrics: each block names its source; coverage shows; an older view says e
   assert.ok(t.some((l) => /^ {2}impl +last 40m 00s .*1 run/.test(l)), t.join('\n'));
   assert.ok(t.some((l) => /^ {2}tests +212 ok, 3 fail · runs 45m 00s/.test(l)), 'the gate counts and time');
   assert.ok(t.some((l) => /^ {2}tests +↺0 · →impl on fail: 1/.test(l)), 'a taken retry edge');
-  assert.ok(t.some((l) => /^ {2}by AFK +1/.test(l)), 'the AFK decision');
+  assert.ok(t.some((l) => /^ {2}by orchestrator +1/.test(l)), 'its decision');
   assert.ok(t.some((l) => /3 spans/.test(l)), 'the state spans coverage');
   const old: Lane = {...lane('rate-limit'), nodes: lane('rate-limit').nodes.map(({runs: _r, runs_total: _t, loops: _l, ...n}) => n), answer_stats: undefined, flow: undefined, decisions: undefined};
   const o = obs(old, 'metrics');
@@ -105,7 +105,7 @@ test('audit: history and decide.sh records, newest first, who acted, the coverag
   const first = t.findIndex((x) => /tests: 3 failing/.test(x));
   const oldest = t.findIndex((x) => /queued -> working/.test(x));
   assert.ok(first > 0 && oldest > first, 'newest first');
-  assert.ok(t.some((x) => /AFK +decided retry at tests: retry impl/.test(x)), 'a tier 1 record is AFK');
+  assert.ok(t.some((x) => /orch +decided retry at tests: retry impl/.test(x)), 'a record of the orchestrator');
   assert.ok(t.some((x) => /user +answer by user: keep the limiter/.test(x)), 'the user answered');
   assert.ok(t.some((x) => /engine +state working -> reviewing/.test(x)), 'a state move is the engine');
   const st = obs(l, 'audit', {auditFilter: 'state'});
@@ -124,7 +124,8 @@ test('audit: the record prefix decides the kind and who acted, never the words a
   // answers: the author from "answer by user|afk" only; words like merge, user, AFK in the answer change nothing
   assert.deepEqual(at('answer by user: merge this now'), ['asks', 'user']);
   assert.deepEqual(at('answer by user: let AFK decide the rest'), ['asks', 'user']);
-  assert.deepEqual(at('answer by afk: the user said merge'), ['asks', 'AFK']);
+  assert.deepEqual(at('answer by afk: the user said merge'), ['asks', 'orch']);
+  assert.deepEqual(at('answer by orchestrator: port 1'), ['asks', 'orch']);
   assert.deepEqual(at('answer: AFK decision by the orchestrator: option 1'), ['asks', ''], 'an older answer has no author');
   // questions and withdrawals
   assert.deepEqual(at('question from impl: merge or wait for the user?'), ['asks', '']);

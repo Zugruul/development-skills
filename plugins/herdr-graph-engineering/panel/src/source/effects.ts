@@ -12,14 +12,16 @@ import {focusTarget} from '../model/targets.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
-import {serverName, webUrl} from '../model/servers.js';
+import {copyable, serverName, webUrl} from '../model/servers.js';
+import type {FoldSection} from '../model/row-model.js';
 import type {Lane, Server} from '../model/types.js';
-import type {RequestRef} from '../model/requests.js';
+import type {AnswerRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeServersOpen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
+import {SECTION_TITLE} from '../model/derive.js';
 import {weekdayText} from '../model/standup-summary.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
@@ -30,6 +32,8 @@ export interface Outcome {
   readonly text?: string;
 }
 
+/** The name of a section that folds as a whole, in a message. */
+const FOLD_NAME: Readonly<Record<FoldSection, string>> = {needs: SECTION_TITLE.needs, servers: 'SERVERS'};
 const ok = (message: string): Outcome => ({ok: true, message});
 const bad = (message: string): Outcome => ({ok: false, message});
 /** The first non-empty line of a command's output. */
@@ -96,10 +100,13 @@ function mockLine(effect: Effect): string {
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'saveEpicsFold': return `mock: epics folds ${effect.folds.length} (not saved in --mock)`;
       case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
-      case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
+      case 'saveSectionFold': return `mock: ${FOLD_NAME[effect.section]} ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
       case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
+      case 'terminalShow': return `mock: terminal.sh show --id ${effect.id} --panel`;
+      case 'terminalClose': return `mock: terminal.sh close --id ${effect.id} --panel${effect.running ? ' --yes' : ''}`;
+      case 'terminalRestage': return `mock: terminal.sh restage --id ${effect.id} --panel`;
       case 'copyText': return `mock: copy ${effect.text}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
@@ -126,7 +133,7 @@ function noOwner(item: StartItem): string {
  * - "Answer for lane L, legacy item": an older view's question line, no id and no agent: lane.sh note.
  * Only a recorded question is ever recorded with lane.sh answer. The panel never writes the lane file.
  */
-export function answerPrompt(lane: Lane, ref: RequestRef, title: string, text: string): string {
+export function answerPrompt(lane: Lane, ref: AnswerRef, title: string, text: string): string {
   const at = `--repo ${shellWord(lane.root)} --lane ${shellWord(lane.lane)}`;
   if (ref.kind === 'line') {
     return `Answer for lane ${lane.lane}, legacy item (no question id, no agent: "${lane.question}"): ${text}. It is no recorded question: find the asking agent (lane.sh item ${at}), send it the answer, then lane.sh note ${at} --text "<the answer>". Never lane.sh answer.`;
@@ -280,6 +287,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
    * (a later one: exit 9, PLUGIN TOO OLD, no call) and runs herdr on the one endpoint hx picks.
    */
   const herdr = (args: readonly string[]): Promise<RunResult> => script('hx.sh', args);
+  /** Focus the agent in a pane, else the tab of the pane. */
+  const goToPane = async (pane: string): Promise<Outcome> => {
+    if ((await herdr(['agent', 'focus', pane])).code === 0) return ok(`focused ${pane}`);
+    const got = await herdr(['pane', 'get', pane]);
+    const tab = got.code === 0 ? /"tab_id"\s*:\s*"([^"]+)"/.exec(got.out)?.[1] : undefined;
+    if (!tab) return bad(`could not go to ${pane}: no such pane${fenced(got.code, got.out)}`);
+    const {code, out} = await herdr(['tab', 'focus', tab]);
+    return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
+  };
 
   /** Before anything opens on the user's screen: '' or why not (open-guard.ts). One per panel: it holds the limit. */
   const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
@@ -335,15 +351,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // a plan view: one stat; a missing file says so and starts no opener
           if (effect.missing !== undefined && !existsSync(effect.url)) return bad(effect.missing);
           // a pane's [go to]: focus the agent in it, else the pane's tab
-          if (effect.url.startsWith(PANE_LINK)) {
-            const pane = effect.url.slice(PANE_LINK.length);
-            if ((await herdr(['agent', 'focus', pane])).code === 0) return ok(`focused ${pane}`);
-            const got = await herdr(['pane', 'get', pane]);
-            const tab = got.code === 0 ? /"tab_id"\s*:\s*"([^"]+)"/.exec(got.out)?.[1] : undefined;
-            if (!tab) return bad(`could not go to ${pane}: no such pane${fenced(got.code, got.out)}`);
-            const {code, out} = await herdr(['tab', 'focus', tab]);
-            return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
-          }
+          if (effect.url.startsWith(PANE_LINK)) return goToPane(effect.url.slice(PANE_LINK.length));
           // a server's link: checked again here, and as an opener may get it
           const web = effect.web ? webUrl(effect.url) : null;
           if (effect.web && web === null) return bad(`could not open ${shownPath(effect.url)}: not a web link`);
@@ -538,9 +546,25 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('servers.sh', ['del', ...serverArgs(effect.server)]);
           return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(cleanText(out))}`);
         }
+        // OPENED: the new pane has the focus already; FOCUS: the pane that is open gets it
+        case 'terminalShow': {
+          const {code, out} = await script('terminal.sh', ['show', '--id', String(effect.id), '--panel']);
+          const pane = /^FOCUS ([A-Za-z0-9][A-Za-z0-9:_-]*)/m.exec(out)?.[1];
+          if (code === 0 && pane) return goToPane(pane);
+          return code === 0 ? ok(`opened "${effect.title}" below the chat`) : bad(lastLine(cleanText(out)) || `could not show "${effect.title}" (exit ${code})`);
+        }
+        // terminal.sh is the only writer; it refuses a close without --yes when the command started since the screen was drawn
+        case 'terminalClose': {
+          const {code, out} = await script('terminal.sh', ['close', '--id', String(effect.id), '--panel', ...(effect.running ? ['--yes'] : [])]);
+          return code === 0 ? ok(`closed terminal "${effect.title}"`) : bad(`could not close terminal "${effect.title}" (exit ${code})${tail(cleanText(out))}`);
+        }
+        case 'terminalRestage': {
+          const {code, out} = await script('terminal.sh', ['restage', '--id', String(effect.id), '--panel']);
+          return code === 0 ? ok(`"${effect.title}" waits for you again`) : bad(`could not stage "${effect.title}" again (exit ${code})${tail(cleanText(out))}`);
+        }
         case 'copyText': {
-          const text = webUrl(effect.text);
-          if (text === null) return bad('not copied: not a web link');
+          const text = copyable(effect.text);
+          if (text === null) return bad('not copied: not a web link and not host:port');
           if (await toClipboard(text, opt.clipboards ?? CLIPBOARDS, env)) return ok(`copied ${effect.what}: ${text}`);
           // OSC 52 asks the terminal; it gives no answer, so the link shows too
           (opt.terminal ?? ((s: string) => { process.stdout.write(s); }))(`\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07`);
@@ -669,17 +693,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             return bad(`epics settings (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
-        case 'saveNeedsFold': {
-          // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: plugin too old for the state folder; update the plugin)');
+        case 'saveSectionFold': {
+          // the fold of NEEDS YOU or SERVERS, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad(`${FOLD_NAME[effect.section]} fold (not saved: plugin too old for the state folder; update the plugin)`);
           try {
-            writeNeedsOpen(uiStatePath(env), effect.open);
+            (effect.section === 'needs' ? writeNeedsOpen : writeServersOpen)(uiStatePath(env), effect.open);
             saveFailed = false;
             return ok('');
           } catch (err) {
             if (saveFailed) return ok('');
             saveFailed = true;
-            return bad(`NEEDS YOU fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+            return bad(`${FOLD_NAME[effect.section]} fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'saveStandupFold': {

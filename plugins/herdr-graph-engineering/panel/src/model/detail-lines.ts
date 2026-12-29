@@ -9,7 +9,8 @@ import {prLine} from './epics-cells.js';
 import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
 import {fileSegs} from './file-cells.js';
 import {pauseFacts, isPaused, resultText, shownLane, statusText} from './pause.js';
-import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {fitSegs, MARK_SEG, seg, type Line, type Seg} from './lines.js';
+import {flagNumbers, withMarks} from './pr-mark.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {EpicsShow, GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
@@ -213,10 +214,10 @@ export function graphHead(lane: Lane, width: number, now = '', board: BoardOpts 
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
   if (requests.length) {
-    out.push([seg(`${requests.length > 1 ? `Questions (${requests.length})` : 'Question'}${hasLiveRequest(lane) ? ' (live, a: answer)' : ''}`, 'red', true)]);
+    out.push([seg(`${requests.every((r) => r.ref.kind === 'block') ? 'Waits for you' : requests.length > 1 ? `Questions (${requests.length})` : 'Question'}${hasLiveRequest(lane) ? ' (live, a: answer)' : ''}`, 'red', true)]);
     for (const r of requests) {
       // each request in full, with its identity: a live ask names its node and agent
-      const [first = '', ...rest] = (r.ref.kind === 'live' ? requestLine(r) : r.text).split('\n');
+      const [first = '', ...rest] = (r.ref.kind === 'live' ? requestLine(r) : r.ref.kind === 'block' ? `${r.title}\n${r.text}` : r.text).split('\n');
       const lead = requests.length > 1 ? '? ' : '';
       out.push(...fitSegs([seg(`${lead}${first}`, 'red')], width, lead.length));
       for (const line of rest) out.push(...(line.trim() ? fitSegs([seg(`${' '.repeat(lead.length)}${line}`, 'grey')], width, lead.length) : [[]]));
@@ -423,7 +424,8 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
       out.push(...fitSegs([seg(s.label.padEnd(8), 'grey'), {...seg(s.path, 'blue'), ...(s.open ? {open: s.open} : {})}], width, 8));
     }
   }
-  for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
+  for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)])
+    .map((l, i) => (p.conflict && !i ? withMarks(flagNumbers(l, [`#${p.number}`]), width, MARK_SEG) : l)));
   for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
   out.push(...reviewLines(lane, width));
   out.push([], [seg('idea', 'grey')], ...fitSegs([seg(`  ${lane.idea}`)], width, 2));

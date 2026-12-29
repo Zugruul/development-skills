@@ -14,6 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -46,7 +48,10 @@ set_key() { bash "$HERE/session.sh" set --session "$session" --key "$1" --value 
 set_key pane "$HERDR_PANE_ID"
 set_key orchestrator "$name"
 [ -z "$scratch" ] || set_key scratch "$scratch"
+# the chat rules: this chat gets them now
+bash "$HERE/session.sh" chat-rules given --session "$session" >/dev/null 2>&1
 printf 'STARTED %s (agent %s, pane %s)\n' "$session" "$name" "$HERDR_PANE_ID"
+chat_rules_text
 afk_line "$session"
 # the data rules of this computer: before setup, no ingest lane and no outside read runs (data-rules.sh)
 bash "$HERE/data-rules.sh" needs --session "$session" 2>/dev/null | head -1

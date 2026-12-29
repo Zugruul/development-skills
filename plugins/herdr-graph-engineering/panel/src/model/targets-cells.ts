@@ -16,6 +16,7 @@ import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type Panel
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import {isTextPopup, type Extent, type Popup} from '../state/update.js';
 import type {Line, Seg} from './lines.js';
+import {CONFLICT_MARK, flagNumbers, withMarks} from './pr-mark.js';
 import {START_MARK, type Row} from './row-model.js';
 import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
@@ -62,6 +63,21 @@ export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outco
   return out;
 }
 
+
+/** A piece of the action bar as drawn: of a button, a space between two, or the red * after a number. */
+export interface BarSeg {
+  readonly text: string;
+  readonly button?: Button;
+  readonly conflict?: true;
+  readonly star?: true;
+  readonly color?: 'red';
+}
+
+/** The buttons of the action bar (actionButtons) as one line of at most `width` columns, with the conflict mark of the pull request. */
+export function actionBarLine(buttons: readonly Button[], width: number): readonly BarSeg[] {
+  const segs = buttons.flatMap((button, i): BarSeg[] => [...(i ? [{text: ' '}] : []), ...flagNumbers<BarSeg>([{text: button.text, button}], button.conflict ? [button.conflict] : [])]);
+  return withMarks<BarSeg>(segs, width, {text: CONFLICT_MARK, star: true, color: 'red'});
+}
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {
@@ -159,9 +175,10 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
     let x = d.left;
-    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width)) {
-      if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
-      x += b.text.length + 1;
+    for (const s of actionBarLine(actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width), d.width)) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) return s.button ? {line, from: x, to, intent: s.button.intent} : null;
+      x = to;
     }
     return null;
   }

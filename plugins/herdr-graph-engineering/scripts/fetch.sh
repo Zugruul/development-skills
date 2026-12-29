@@ -64,7 +64,7 @@ reqw() { bash "$HERE/lane.sh" data-request --repo "$repo" --lane "$lane" --reque
 session_of() { lane_session "" "$(lj | jq -r '.owner // ""')"; }
 need() { # title text: one NEEDS YOU item, once
     session_json "$(session_of)" | jq -e --arg t "$1" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
-    bash "$HERE/session.sh" add --session "$(session_of)" --list needs --title "$1" --lane "$lane" --repo "$repo" --text "$2" >/dev/null 2>&1 || true
+    bash "$HERE/session.sh" add --session "$(session_of)" --list needs --person secret --title "$1" --lane "$lane" --repo "$repo" --text "$2" >/dev/null 2>&1 || true
 }
 # fail_fetch ID WHY: the request failed (the lane is told, the user gets one item), its agent stopped
 fail_fetch() {

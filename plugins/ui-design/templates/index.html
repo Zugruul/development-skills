@@ -1,58 +1,225 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>ui-mode index</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Your designs</title>
+<!-- index.html: the list of every design of every project. What waits for the user is large
+     and first; what is answered is one short line for each design. The list updates in
+     place: a card that did not change keeps its element, its focus and its open state. -->
 <style>
-:root{color-scheme:light dark;--border:#8886;--muted:#6b6b6b;--live:#1a7f37;--down:#b42318}
-@media (prefers-color-scheme: dark){:root{--muted:#a3a3a3;--live:#4ac26b;--down:#ff8182}}
-body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;padding:.5rem 1rem 2rem;max-width:1100px}
-h1{font-size:1.1rem;margin:.6rem 0}
-.sub{color:var(--muted);font-size:.85rem}
-table{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.9rem}
-th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);vertical-align:top}
-th{font-weight:600}
-.live{color:var(--live);font-weight:600}.down{color:var(--down);font-weight:600}
-button{font:inherit;padding:.25rem .7rem;min-height:28px;cursor:pointer}
-a{color:inherit}
-.empty{color:var(--muted);text-align:center;padding:3rem 0}
+:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#1b1e28;--card:#fff;--muted:#5a5f6e;--line:#d5d8e0;--edge:#878d9c;--accent:#3b5bdb;--on:#fff;--soft:#eceffc}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14161d;--fg:#e8eaf2;--card:#1d2029;--muted:#a6acbb;--line:#343947;--edge:#7b8294;--accent:#a5b4ff;--on:#14161d;--soft:#262b3d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#14161d;--fg:#e8eaf2;--card:#1d2029;--muted:#a6acbb;--line:#343947;--edge:#7b8294;--accent:#a5b4ff;--on:#14161d;--soft:#262b3d}
+:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1.25rem 7rem}
+h1{font-size:1.5rem;line-height:1.25;letter-spacing:-.01em;margin:0}
+h2{font-size:1rem;margin:3rem 0 .75rem;color:var(--muted);font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+.top{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center;justify-content:space-between;margin-bottom:1.25rem}
+#q{font:inherit;color:inherit;background:var(--card);border:1px solid var(--edge);border-radius:.6rem;min-height:2.75rem;padding:.4rem .8rem;width:min(16rem,100%)}
+.wait{position:relative;background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1.4rem 1.5rem;margin-bottom:1rem}
+.wait h2{color:inherit;font-size:1.25rem;line-height:1.35;font-weight:600;margin:.2rem 0 1.1rem;text-wrap:pretty}
+.meta{color:var(--muted);font-size:.875rem;margin:0}
+.wait .meta{margin-inline-end:2.5rem}
+.open{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1.75rem;border-radius:.6rem;background:var(--accent);color:var(--on);font-weight:600;text-decoration:none}
+.open:hover{filter:brightness(1.08)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.fresh{animation:in .5s ease-out}
+@keyframes in{from{background:var(--soft)}}
+@media (prefers-reduced-motion:reduce){.fresh{animation:none}}
+.none{color:var(--muted);border:1px dashed var(--edge);border-radius:1rem;padding:2rem 1.5rem;text-align:center}
+.none b{display:block;color:var(--fg);font-size:1.1rem}
+#done{background:var(--card);border:1px solid var(--line);border-radius:1rem}
+#done>li+li{border-top:1px solid var(--line)}
+.group>summary{list-style:none;cursor:pointer;padding:.8rem 1.25rem;border-radius:1rem;display:grid;grid-template-columns:1fr auto;gap:0 1rem}
+.group>summary::-webkit-details-marker{display:none}
+.group>summary:hover .name{text-decoration:underline;text-underline-offset:.2em}
+.name{font-weight:600}
+.said{grid-column:1/-1;min-width:0;color:var(--muted);font-size:.875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.group[open]>summary .said{display:none}
+.round{position:relative;padding:.6rem 3.5rem .8rem 1.25rem;margin:0}
+.round p{margin:0}
+.round ul{margin:.15rem 0 .35rem}
+.round a{color:var(--accent);font-weight:600;text-underline-offset:.2em;display:inline-block;min-height:1.5rem}
+.menu{position:absolute;top:1rem;inset-inline-end:1rem}
+.round .menu{top:.25rem;inset-inline-end:.75rem}
+.menu>summary{list-style:none;cursor:pointer;width:2.5rem;height:2.5rem;border-radius:.6rem;display:grid;place-items:center;color:var(--muted)}
+.menu>summary::-webkit-details-marker{display:none}
+.menu>summary:hover,.menu[open]>summary{background:var(--soft);color:var(--fg)}
+.menu>div{position:absolute;z-index:5;inset-inline-end:0;top:2.75rem;width:16rem;max-width:80vw;padding:.4rem;background:var(--card);border:1px solid var(--edge);border-radius:.75rem;box-shadow:0 8px 24px #0003}
+.menu button{display:block;width:100%;text-align:start;min-height:2.5rem;padding:.4rem .75rem;border-radius:.45rem}
+.menu button:hover{background:var(--soft)}
+.menu div p{margin:.3rem .75rem;padding-top:.5rem;border-top:1px solid var(--line);color:var(--muted);font-size:.8125rem}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+#more{margin-top:.75rem;color:var(--accent);font-weight:600;min-height:2.5rem;padding:.4rem .75rem;border-radius:.6rem}
+#toast{position:fixed;z-index:10;bottom:1.25rem;left:50%;transform:translateX(-50%);display:flex;gap:1rem;align-items:center;width:max-content;max-width:calc(100% - 2rem);padding:.5rem 1.25rem;border-radius:.75rem;background:var(--fg);color:var(--bg);min-height:3.25rem;box-shadow:0 8px 24px #0004}
+#toast button{font-weight:700;min-height:2.25rem;padding:.25rem .6rem;border-radius:.5rem;text-decoration:underline;text-underline-offset:.2em}
+#toast button:focus-visible{outline-color:currentColor;outline-offset:-3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:30rem){main{padding:1.5rem 1rem 7rem}.wait{padding:1.15rem}.open{width:100%;justify-content:center}}
 </style></head><body>
 <main>
-<h1>ui-mode index</h1>
-<p class="sub">Every active ui-mode card of every repository and lane. Open one to answer it on its hub. A card whose hub is down keeps its page and answers: restore it.</p>
-<p id="msg" class="sub" role="status"></p>
-<div id="list"><p class="empty">Loading…</p></div>
+<div class="top"><h1>Waits for you</h1>
+<input id="q" type="search" placeholder="Find a design" aria-label="Find a design" hidden></div>
+<p id="lost" class="meta" role="status"></p>
+<ul id="wait" aria-label="Waits for you"></ul>
+<div id="none" class="none" hidden></div>
+<section id="past" hidden><h2>Answered</h2><ul id="done"></ul><button type="button" id="more" hidden></button></section>
 </main>
+<div id="toast" hidden><span id="toast-text"></span><button type="button" id="undo">Undo</button></div>
+<p id="say" class="sr" role="status"></p>
 <script>
+const $ = id => document.getElementById(id), SHORT = 6, MANY = 8;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const when = t => t ? new Date(t * 1000).toLocaleString() : '';
-async function post(path, id){
-  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id})});
-  const j = await r.json().catch(() => ({}));
-  document.getElementById('msg').textContent = r.ok ? (j.message || 'Done: ' + id) : (j.error || 'Failed: ' + id);
-  tick();
+try { const v = JSON.parse(decodeURIComponent((document.cookie.match(/(?:^|; )ui_design_view=([^;]*)/) || [])[1])); if (v.theme) document.documentElement.dataset.theme = v.theme; } catch {}
+let entries = null, all = false, known = null;
+const removed = new Map();   // id -> false while the user can undo, true once the list was told
+
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+function ago(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 60) return 'just now';
+  if (s < 3600) return plural(Math.floor(s / 60), 'minute') + ' ago';
+  if (s < 86400) return plural(Math.floor(s / 3600), 'hour') + ' ago';
+  if (s < 86400 * 14) return plural(Math.floor(s / 86400), 'day') + ' ago';
+  return new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 }
-async function tick(){
-  let st; try { st = await (await fetch('/api/index')).json(); } catch { return; }
-  const pending = st.entries.filter(e => e.state === 'pending').length;
-  document.title = (pending ? '(' + pending + ') ' : '') + 'ui-mode index';
-  const box = document.getElementById('list');
-  if (!st.entries.length) { box.innerHTML = '<p class="empty">No ui-mode card is indexed.</p>'; return; }
-  box.innerHTML = '<table><thead><tr><th scope="col">Title</th><th scope="col">Design</th><th scope="col">Lane</th>'
-    + '<th scope="col">Repository</th><th scope="col">State</th><th scope="col">Hub</th><th scope="col">Started</th><th scope="col">Actions</th></tr></thead><tbody>'
-    + st.entries.slice().reverse().map(e => '<tr data-id="' + esc(e.id) + '">'
-      + '<td><a href="/go/' + encodeURIComponent(e.id) + '">' + esc(e.title) + '</a></td>'
-      + '<td>' + esc(e.id) + '</td><td>' + esc(e.lane) + '</td><td>' + esc(String(e.repo || '').split('/').pop()) + '</td>'
-      + '<td>' + esc(e.state) + '</td>'
-      + '<td class="' + (e.live ? 'live">live' : 'down">down') + '</td>'
-      + '<td>' + esc(when(e.started)) + '</td>'
-      + '<td>' + (e.live ? '' : '<button type="button" data-act="restore">Restore</button> ')
-      + '<button type="button" data-act="remove">Remove</button></td></tr>').join('')
-    + '</tbody></table>';
+const time = t => t ? `<time data-t="${+t}" datetime="${new Date(t * 1000).toISOString()}">${ago(t)}</time>` : '';
+const project = e => String(e.repo || '').split('/').filter(Boolean).pop() || '';
+// "checkout: is this the design?" -> "Is this the design?": the name is for the agent
+function question(e) {
+  let t = String(e.title || e.design);
+  for (const p of [e.id, e.design, e.lane]) if (p && t.toLowerCase().startsWith(p.toLowerCase() + ':')) { t = t.slice(p.length + 1).trim(); break; }
+  return t ? t[0].toUpperCase() + t.slice(1) : e.design;
 }
-document.addEventListener('click', ev => {
-  const b = ev.target.closest('button[data-act]'); if (!b) return;
-  const id = b.closest('tr').dataset.id;
-  if (b.dataset.act === 'restore') post('/api/restore', id);
-  else if (confirm('Remove ' + id + ' from the index? Its hub then tears it down.')) post('/api/unregister', id);
+const dots = (...parts) => parts.filter(Boolean).join(' · ');
+const go = e => '/go/' + encodeURIComponent(e.id);
+const menu = e => `<details class="menu"><summary aria-label="More for: ${esc(question(e))}${e.round > 1 ? ', round ' + e.round : ''}"><span aria-hidden="true">•••</span></summary><div data-id="${esc(e.id)}">`
+  + '<button type="button" data-act="copy">Copy the link</button><button type="button" data-act="restart">Start this page again</button>'
+  + `<button type="button" data-act="remove">Remove from the list</button><p>Name for the agent: ${esc(e.id)}</p></div></details>`;
+const lines = e => (e.answer ? e.answer.lines.map(l => l.text) : []);
+
+function waitCard(e) {
+  return `<div class="wait"><p class="meta">${dots(esc(project(e)), e.round > 1 ? 'Round ' + e.round : '', time(e.started))}</p>`
+    + `<h2 id="h-${esc(e.id)}">${esc(question(e))}</h2><a class="open" data-f="open" href="${go(e)}" aria-describedby="h-${esc(e.id)}">Open</a>${menu(e)}</div>`;
+}
+function groupCard(g) {
+  const last = g.rounds[0], said = lines(last).join(' ');
+  return `<details class="group"><summary data-f="group"><span class="name">${esc(question(last))}</span><span class="meta">${time(last.at)}</span>`
+    + `<span class="said">${esc(said)}</span></summary>`
+    + g.rounds.map(e => `<div class="round"><p class="meta">${dots(esc(project(e)), g.rounds.length > 1 || e.round > 1 ? 'Round ' + e.round : '', time(e.at))}</p>`
+      + `<ul>${lines(e).map(t => `<li>${esc(t)}</li>`).join('')}</ul><a data-f="open-${esc(e.id)}" href="${go(e)}" aria-label="Look at it again: ${esc(question(e))}, round ${e.round}">Look at it again</a>${menu(e)}</div>`).join('')
+    + '</details>';
+}
+// sync -- make the list show these items; an item whose html did not change keeps its element
+function sync(ul, items) {
+  const have = new Map([...ul.children].map(li => [li.dataset.key, li]));
+  const keep = new Set(items.map(i => i.key));
+  for (const [k, li] of have) if (!keep.has(k)) { li.remove(); have.delete(k); }
+  let at = ul.firstElementChild;
+  for (const { key, html } of items) {
+    let li = have.get(key);
+    const sig = html.replace(/(<time[^>]*>)[^<]*/g, '$1');
+    if (!li) { li = document.createElement('li'); li.dataset.key = key; if (known) li.className = 'fresh'; }
+    if (li.sig !== sig) {
+      const f = li.contains(document.activeElement) && document.activeElement.closest('[data-f]')?.dataset.f;
+      const wasOpen = !!li.querySelector('.group[open]');
+      li.innerHTML = html; li.sig = sig;
+      if (wasOpen) li.querySelector('.group').open = true;
+      if (f) li.querySelector(`[data-f="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
+    }
+    if (li === at) at = at.nextElementSibling; else ul.insertBefore(li, at);
+  }
+}
+function render() {
+  if (!entries) return;
+  const q = $('q').value.trim().toLowerCase();
+  const shown = entries.filter(e => !removed.has(e.id));
+  const hit = e => !q || [question(e), project(e), e.id, ...lines(e)].join(' ').toLowerCase().includes(q);
+  // the one that waits longest is first, so a new card comes last and moves nothing above it
+  const wait = shown.filter(e => e.state === 'pending');
+  const groups = new Map();
+  for (const e of shown) if (e.state !== 'pending') {
+    const k = (e.repo || '') + ' ' + e.design;
+    if (!groups.has(k)) groups.set(k, { key: k, rounds: [] });
+    groups.get(k).rounds.push({ ...e, at: (e.answer && e.answer.at) || e.started });
+  }
+  const done = [...groups.values()];
+  done.forEach(g => g.rounds.sort((a, b) => b.round - a.round || b.at - a.at));
+  done.sort((a, b) => b.rounds[0].at - a.rounds[0].at);
+  $('q').hidden = wait.length + done.length <= MANY && !q;
+  const w = wait.filter(hit), d = done.filter(g => g.rounds.some(hit)), few = all || q ? d : d.slice(0, SHORT);
+  sync($('wait'), w.map(e => ({ key: e.id, html: waitCard(e) })));
+  sync($('done'), few.map(g => ({ key: g.key, html: groupCard(g) })));
+  $('past').hidden = !d.length;
+  $('more').hidden = few.length === d.length;
+  $('more').textContent = 'Show all ' + d.length;
+  $('none').hidden = w.length > 0;
+  const none = q ? '<b>Nothing with these words waits.</b>' : done.length ? '<b>Nothing waits for you.</b>New designs come here by themselves.'
+    : '<b>No designs yet.</b>When an agent wants your opinion on a design, it comes here by itself.';
+  if ($('none').innerHTML !== none) $('none').innerHTML = none;
+  document.title = (wait.length ? '(' + wait.length + ') ' : '') + 'Your designs';
+  document.querySelectorAll('time[data-t]').forEach(t => { const s = ago(+t.dataset.t); if (t.textContent !== s) t.textContent = s; });
+  const ids = new Set(wait.map(e => e.id));
+  if (known) { const n = [...ids].filter(i => !known.has(i)).length; if (n) $('say').textContent = plural(n, 'new design') + (n === 1 ? ' waits' : ' wait') + ' for you.'; }
+  known = ids;
+}
+async function tick() {
+  let got;
+  try { got = (await (await fetch('/api/index')).json()).entries; }
+  catch { $('lost').textContent = 'This list has no connection now. It tries again by itself.'; return; }
+  if ($('lost').textContent) $('lost').textContent = '';
+  entries = got; render();
+}
+const post = (path, id) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+
+let toastTimer = null, toastId = null;
+function toast(text, id) {
+  clearTimeout(toastTimer); if (toastId) drop(toastId); toastId = id || null;
+  $('toast-text').textContent = text; $('undo').hidden = !id; $('toast').hidden = false; $('say').textContent = text;
+  toastTimer = setTimeout(hideToast, 12000);
+}
+function hideToast() {   // it stays while the pointer or the keyboard is on it
+  if ($('toast').matches(':hover, :focus-within')) { toastTimer = setTimeout(hideToast, 2000); return; }
+  $('toast').hidden = true; if (toastId) drop(toastId); toastId = null;
+}
+// the user can undo until here
+function drop(id) {
+  if (removed.get(id) !== false) return;
+  removed.set(id, true);
+  navigator.sendBeacon('/api/unregister', JSON.stringify({ id }));
+}
+addEventListener('pagehide', () => { for (const id of removed.keys()) drop(id); });
+$('undo').addEventListener('click', () => {
+  const id = toastId; toastId = null; removed.delete(id); clearTimeout(toastTimer); $('toast').hidden = true;
+  render(); $('say').textContent = 'It is back in the list.';
+  document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.closest('li').querySelector('[data-f]').focus();
 });
+document.addEventListener('click', async ev => {
+  const m = ev.target.closest('.menu');
+  document.querySelectorAll('.menu[open]').forEach(d => { if (d !== m) d.open = false; });
+  const open = ev.target.closest('a.open');
+  if (open && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) { open.textContent = 'Opening…'; return; }
+  const b = ev.target.closest('button[data-act]'); if (!b) return;
+  const id = b.parentElement.dataset.id; m.open = false; m.querySelector('summary').focus();
+  if (b.dataset.act === 'remove') {
+    toast('Removed from the list.', id); removed.set(id, false); render(); $('undo').focus({ focusVisible: true });
+  } else if (b.dataset.act === 'copy') {
+    try { await navigator.clipboard.writeText(new URL('/go/' + encodeURIComponent(id), location.href).href); toast('The link is copied.'); }
+    catch { toast('The browser did not let us copy the link.'); }
+  } else {
+    toast('Starting the page…');
+    const r = await post('/api/restore', id).catch(() => null);
+    toast(r && r.ok ? 'The page runs again.' : 'The page did not start. Tell the agent.');
+  }
+});
+document.addEventListener('keydown', ev => {
+  const m = ev.key === 'Escape' && document.querySelector('.menu[open]');
+  if (m) { m.open = false; m.querySelector('summary').focus(); }
+});
+addEventListener('pageshow', e => { if (e.persisted) { document.querySelectorAll('a.open').forEach(a => { a.textContent = 'Open'; }); tick(); } });
+$('q').addEventListener('input', render);
+$('more').addEventListener('click', () => { all = true; const n = $('done').children.length; render(); $('done').children[n]?.querySelector('summary').focus(); });
 tick(); setInterval(tick, 3000);
 </script>
 </body></html>

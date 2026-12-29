@@ -53,4 +53,4 @@ A writer that needs a checkout of another repository, or a second checkout, asks
 
 ## Cost and attention
 
-Every running agent costs tokens and, sooner or later, asks the user something. Many agents at once means many questions at once, and the user becomes the bottleneck. Batch questions where possible, tell the user how many lanes are waiting on them, and when the questions pile up, suggest a cap rather than imposing one.
+Every running agent costs tokens. When their number makes the computer slow, start the next lane later; a cap is the user's.

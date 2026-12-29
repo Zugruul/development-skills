@@ -70,7 +70,7 @@ spr mv 7
 out="$(sd engine tick --repo "$S_REPO" 2>&1)"
 check_absent "the lane is not landable" "landable" "$(sl mv .state)"
 check "the engine reruns the old passes" "DID mv rerun gate tests" "$out"
-check_absent "no approve-merge item" "auto-merge is off" "$(jq -c 'tostring' "$S_DIR/view.json" 2>/dev/null)"
+check_absent "no ready-to-merge line of it" "ready-to-merge mv" "$(sd decide list 2>&1)"
 lane_close_fixture sd "$S_REPO" mv >/dev/null 2>&1
 
 for w in "$S_TMP"/wt-*; do git -C "$S_REPO" worktree remove --force "$w" 2>/dev/null; done

@@ -39,6 +39,7 @@ import {holdSnapshots, type Held} from '../source/hold.js';
 import {createScreenState} from '../state/screen-state.js';
 import {useTextKeys} from './useTextKeys.js';
 import type {Intent} from '../state/intent.js';
+import {conflictShown} from '../state/conflict-shown.js';
 import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {update, type ServerPart} from '../state/hit.js';
@@ -323,6 +324,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   useEffect(() => eventsReader.want(eventsWanted), [eventsReader, eventsWanted]);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
+  // one look for each new view or state, not for each draw
+  const conflict = useMemo(() => conflictShown(state, ctx, snap), [state, ctx, snap]);
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   // A commit that leaves the screen as it is draws no Ink frame (ui/frame-gate.ts): a clock tick
@@ -348,7 +351,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {own && !ctx.placed ? own
         : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} epics={view.snap.epics?.data ?? null} server={ctx.server ?? null} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink) || (!layout.detail && rows[cursor]?.kind === 'server' && state.screen === 'control' ? SERVER_LIST_HINT : '')} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
-        writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length}
+        writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length} conflict={conflict}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
         alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} epicsConfig={state.epicsConfig} typing={typing} />}
@@ -448,7 +451,7 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
   const drawKey = lookKey();
   const startsOff = useMemo(() => startsOffOf(rows, lanes, state.handed), [rows, lanes, state.handed]);
-  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
+  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} hoverLink={state.hoverLink} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
   const detail = d && server ? <ServerView drawn={server} width={d.width} height={d.height} scroll={open ? state.detailScroll : 0} rows={server.rows} hoverLink={state.hoverLink} />
     : d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}

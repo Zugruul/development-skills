@@ -69,7 +69,7 @@ check "a reset goal does not hide the failure" "last t Gate passes: git status f
 unset HERDR_GRAPH_IN_TICK
 
 hnew hq
-ol ask --lane hq --node approve --kind human --text "OK to go?" >/dev/null
+ol ask --person access --lane hq --node approve --kind human --text "OK to go?" >/dev/null
 check "a human node whose goal is the open question has no line" "null" "$(sg hq)"
 ol answer --lane hq --text yes >/dev/null
 check "answered, not yet recorded" "current approve true" "$(sg hq | jq -r '"\(.state) \(.node) \(.answered)"')"

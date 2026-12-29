@@ -171,7 +171,7 @@ owq lane own --repo "$W_REPO" --lane fc --kind agent --id claude-fc-impl --pane 
 owq lane own --repo "$W_REPO" --lane fc --kind tab --id t-fc --workspace w-fc >/dev/null
 owq lane own --repo "$W_REPO" --lane fc --kind tab --intent >/dev/null
 owq lane own --repo "$W_REPO" --lane fc --kind worktree --id x --workspace w-fc --path "$W_TMP/wt-fc" >/dev/null
-ow lane ask --repo "$W_REPO" --lane fc --text "which colour?" >/dev/null
+ow lane ask --person access --repo "$W_REPO" --lane fc --text "which colour?" >/dev/null
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-fc" -b feat/fc
 echo x >"$W_TMP/wt-fc/new.txt"
 fcst() { wst "$(jq -cn --arg p "$W_TMP/wt-fc" '{agents: {a: {name: "claude-fc-impl", pane_id: "w-fc:p2", tab_id: "w-fc:t2", agent_status: "working"}},

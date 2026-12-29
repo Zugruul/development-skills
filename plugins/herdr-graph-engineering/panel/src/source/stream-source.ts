@@ -14,7 +14,7 @@ import {existsSync, readdirSync, statSync, watch as fsWatch, type FSWatcher} fro
 import {join} from 'node:path';
 import {readBoundedSync, stampOf} from './bounded-read.js';
 import {StreamReader} from './stream-reader.js';
-import type {StreamCounts, StreamHistory} from '../model/stream-history.js';
+import type {LaneMark, StreamCounts, StreamHistory} from '../model/stream-history.js';
 
 export const STREAM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const STREAMS_MAX = 32;
@@ -32,6 +32,8 @@ export interface StreamSourceOptions {
   readonly pollMs: number;
   /** Replaces fs.watch (a test makes it fail). */
   readonly watchFn?: WatchFn;
+  /** The data mark of the lane (lane-marks.ts), or null. */
+  readonly marked?: () => LaneMark | null;
   /** Replaces SLOW_POLL_MS (a test sets 0). */
   readonly slowPollMs?: number;
 }
@@ -48,6 +50,8 @@ export interface LaneData {
   readonly dropped: number;
   readonly updated: number | null;
   readonly counts?: Readonly<Record<string, StreamCounts>>;
+  /** The lane's data mark; null or absent: no mark. Its streams with no class show locked. */
+  readonly marked?: LaneMark | null;
 }
 
 /** Real folders of s/ named by the stream id rule, at most 32 (sorted by name). */
@@ -113,7 +117,7 @@ export class StreamSource {
     let updated: number | null = null;
     for (const s of streams) if (s.updated !== null) updated = Math.max(updated ?? 0, s.updated);
     const dropped = Object.values(this.counts).reduce((n, c) => n + (c.dropped ?? 0), 0);
-    return {lane: this.lane, closed: this.closed, gone: this.folderGone, streams, dropped, updated, counts: this.counts};
+    return {lane: this.lane, closed: this.closed, gone: this.folderGone, streams, dropped, updated, counts: this.counts, marked: this.opt.marked?.() ?? null};
   }
 
   private watch(key: string, path: string, listener: (name: string | null) => void): void {

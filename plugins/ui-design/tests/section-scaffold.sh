@@ -11,15 +11,15 @@ UO="$PLUGIN/scripts/ui-options.sh"
 _sctmp="$(mktemp -d)"
 r="$_sctmp/repo"; git_repo "$r"; mkdir -p "$r/sub/dir"
 tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
-check "template: declares a numeric version (4: axe runs one at a time)" "4" "$tplv"
+check "template: declares a numeric version (7: a note takes images)" "7" "$tplv"
 # the options page uses the full window width: no max-width or auto side margin
 # on body, a small gutter, and a fixed data-canvas mock centred at its size
 _body="$(grep -E '^  body \{' "$PLUGIN/templates/ui-options.html")"
 check "template: body has no side margin" "margin: 0;" "$_body"
 check_absent "template: body has no max-width" "max-width" "$_body"
 check_absent "template: body has no auto side margin" "auto" "$_body"
-check "template: body keeps a small side gutter" "padding: 1.5rem .75rem 3rem;" "$_body"
-check "template: a fixed-canvas mock is centred" '.preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: center; }' "$(cat "$PLUGIN/templates/ui-options.html")"
+check "template: body keeps a small side gutter, and the bar starts at the top" "padding: 0 .75rem 3rem;" "$_body"
+check "template: a fixed-canvas mock is centred" '.preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: safe center; }' "$(cat "$PLUGIN/templates/ui-options.html")"
 uo() { (cd "$1" && shift && env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID bash "$UO" "$@" 2>&1); }
 meta() { awk 'BEGIN { RS = "\001" } { if (match($0, /id="design-meta">[^<]*</)) print substr($0, RSTART + 17, RLENGTH - 18) }' "$1"; }
 
@@ -127,6 +127,11 @@ cp "$old" "$_sctmp/before"
 out="$(uo "$r" upgrade "$old")"; rc=$?
 check_rc "upgrade of a current page (by path) exits 0" 0 "$rc"
 check "and says it is current" "already" "$out"
+# a page of template 5 has no Select all in its red report: upgrade brings it
+sed -e 's/^const UI_OPTIONS_TEMPLATE_VERSION = .*/const UI_OPTIONS_TEMPLATE_VERSION = 5;/' -e "/all.id = 'a11y-all'/d" "$_sctmp/before" >"$_sctmp/v5.html"
+check_absent "a page of template 5: no Select all" "all.id = 'a11y-all'" "$(cat "$_sctmp/v5.html")"
+uo "$r" upgrade "$_sctmp/v5.html" >/dev/null
+check "upgrade of a page of template 5 brings Select all" "all.id = 'a11y-all'" "$(cat "$_sctmp/v5.html")"
 
 unset -f uo meta
 rm -rf "${_sctmp:?}"

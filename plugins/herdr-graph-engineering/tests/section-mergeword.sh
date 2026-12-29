@@ -16,13 +16,13 @@ mwlane inc 9 release
 : >"$MW_TMP/gh.log"
 out="$(mwtick)"
 check "it is done by itself" "done" "$(mwl inc .state)"
-check "the tick says what it waits for" "WAIT inc PR #9 is open and waits for your merge" "$out"
-check "one merge question, no close question" "1 0" "$(mwq inc merge) $(mwq inc close)"
-check "the question offers the merge" "Merge it,Keep it open" "$(mwl inc '.questions[] | select(.kind == "merge") | .options | join(",")')"
-check "it stands under NEEDS YOU, not DONE" "needs" "$(mwv inc .section)"
+check "the tick says what it waits for" "WAIT inc PR #9 is ready to merge" "$out"
+check "no merge question, no close question" "0 0" "$(mwq inc merge) $(mwq inc close)"
+check_eq "one line of the digest says it" 1 "$(mw decide list --json | jq '[.[] | select(.class == "ready-to-merge" and .lane == "inc")] | length')"
+check "it stands under DONE: it waits for nobody" "done" "$(mwv inc .section)"
 check "its next step is the merge" "your merge" "$(mwv inc .next_step.waits_for)"
 mwtick >/dev/null
-check "another tick asks no second question" "1" "$(mwl inc '[.questions[] | select(.kind == "merge")] | length')"
+check_eq "another tick adds no second line" 1 "$(mw decide list --json | jq '[.[] | select(.class == "ready-to-merge" and .lane == "inc")] | length')"
 check "auto-close leaves its worktree" "owned" "$(mwl inc '.owned[0].status')"
 check "and its folder" "yes" "$([ -d "$MW_TMP/wt-inc" ] && echo yes)"
 check_absent "an engine tick never merges it, also with auto-merge on" "pr merge" "$(cat "$MW_TMP/gh.log")"
@@ -31,7 +31,7 @@ check "it stays done" "done" "$(mwl inc .state)"
 echo "== mergeword: every refusal names the command =="
 check "merge.sh check" 'merge.sh run --lane inc --words "<the user' "$(mw merge check --repo "$MW_REPO" --lane inc 2>&1)"
 printf -- '- pr: merged\n' >"$MW_TMP/def.yaml"
-check "done.sh reapply" 'merge.sh run --lane inc --words "<the user' "$(mw "done" reapply --repo "$MW_REPO" --lane inc --file "$MW_TMP/def.yaml" 2>&1)"
+check "done.sh reapply without the user's words" "NO WORDS" "$(mw "done" reapply --repo "$MW_REPO" --lane inc --file "$MW_TMP/def.yaml" 2>&1)"
 printf 'pr: merged\n' >"$MW_TMP/map.yaml"
 check "a definition that is a map: the right form in the message" "such as: - pr: merged" "$(mw lane new --repo "$MW_REPO" --lane map --pattern solo --idea x --gate true --definition "$MW_TMP/map.yaml" 2>&1)"
 
@@ -39,18 +39,18 @@ echo "== mergeword: a new run of a node opens the lane again =="
 mwn node --repo "$MW_REPO" --lane inc --node impl --status running
 mwtick >/dev/null
 check "its state follows its nodes" "working" "$(mwl inc .state)"
-check "the merge question is over" "0" "$(mwq inc merge)"
+check "no merge question" "0" "$(mwq inc merge)"
 mwn node --repo "$MW_REPO" --lane inc --node impl --status "done" --result pass
 mwtick >/dev/null
 check "done again once the run passed" "done" "$(mwl inc .state)"
 
-echo "== mergeword: never the word of the engine, a lane agent or AFK =="
+echo "== mergeword: never the word of the engine or a lane agent, with AFK on too =="
+mw session afk on >/dev/null 2>&1
 check "in a tick" "REFUSED" "$(cd "$MW_REPO" && HERDR_GRAPH_LANE_AGENT='' HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/merge.sh" run --repo "$MW_REPO" --lane inc --words "Yes, merge it" 2>&1)"
 check "a lane agent" "REFUSED" "$(MW_AGENT=1 mwword inc)"
-mw session afk on >/dev/null 2>&1
-check "under AFK" "REFUSED: never under AFK" "$(mwword inc)"
 mw session afk off >/dev/null 2>&1
 check "nothing changed" "done draft none" "$(mwl inc '.state + " " + .definition.pr + " " + (.merge_word.text // "none")')"
+check "no words" "words" "$(mw merge run --repo "$MW_REPO" --lane inc --words "" 2>&1)"
 
 echo "== mergeword: the user's word, with a conflict, into a base that is not the primary branch =="
 mw session automerge off >/dev/null 2>&1

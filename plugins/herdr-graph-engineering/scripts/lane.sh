@@ -13,13 +13,20 @@
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--branch-new | --reuse-branch]   a branch B that exists (locally or as the push remote's tracking
 #               ref) and is not its base (--base, else the remote's primary branch) is refused (BRANCH EXISTS, 6)
-#               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B
+#               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B.
+#               B of an earlier CLOSED lane whose pull request is merged or closed, with no open lane and no open
+#               pull request on it (lane files and facts cache, no gh): the next free name is taken by itself (BRANCH NEW)
+#               The records of an earlier lane of the name L move to <lane dir>/earlier/L/ (earlier_aside)
+#               A refused --queued lane is one event new-refused for the session of --owner (notify.sh new-refused)
 #               [--why REASON] [--words WORDS]   why this lane type, and the user's words that name it (one line each,
 #               kept as .type_why and .type_words). Prints a line TYPE <lane> <type>: <reason> (words: "..."). Pattern
 #               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
 #               --words, any type without --why (NO REASON), a --gate that the pattern has no gate node for (GATE UNUSED)
+#               [--gate-policy VALUE]   the lane's own gate policy (references/gate-policy.md), set before the lane exists, so
+#               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-browser, ci-only, none) or the user's text (words
+#               with a space between them). The same as session.sh setting gate-policy ... --lane L, in the session of --owner
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
-#               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
+#               [--not-production WORDS]   with a url input: the user's words that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
 #               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
 #               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
@@ -119,12 +126,12 @@
 #                                                 Refused (6) on a merged or done lane. An ask-plan event wakes the orchestrator.
 #   lane.sh plan --lane L --withdraw              withdraw the open plan item: PLAN <lane> withdrawn <count>
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
-#   lane.sh answer --lane L [--id N] [--by user|afk] --text A
+#   lane.sh answer --lane L [--id N] [--by user|orchestrator] --text A
 #                                                 record the user's answer to one question (--id may be left out
 #                                                 while only one is open). It acknowledges the node's question event
 #                                                 (notify.sh ack). A node blocked by it returns to running
 #                                                 while its agent is live (or liveness is unknown), else to waiting.
-#                                                 --by: who answered, user (default) or afk (the AFK path), as answered_by
+#                                                 --by: who answered, user (default) or orchestrator (it decided), as answered_by
 #   lane.sh tab-answer --lane L --node N [--until TIME] [--text A] [--live]
 #                                                 the user answered the agent of N in its own tab (hook.sh; the engine for a
 #                                                 client with no hooks): each open question of that agent asked until TIME
@@ -148,8 +155,9 @@
 #                                                 text the goal stays and a new --ref becomes its brief
 #   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
-#                                                 --met N marks the Nth one met; on a done lane a new one is a
-#                                                 follow-up at the merge (it never reopens the lane).
+#                                                 --met N marks the Nth one met; on a done lane a new one
+#                                                 opens the lane again, working until it is met
+#                                                 (not one with --after-merge).
 #                                                 --after-merge: work planned after the merge: until it is met,
 #                                                 the merged lane stays MERGED with its agents (src/done.sh
 #                                                 finish_hold); only the user's word ends it before
@@ -199,9 +207,13 @@
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
-#   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
+#   lane.sh claim --lane L --node N [--pid P] [--take-from PID]     a waiting node becomes starting (engine.sh start), else
 #                                                 STARTED (6); a starting node whose claim pid is gone (or
 #                                                 0) is taken over ("claim of gone process P taken over");
+#                                                 --take-from PID: the lane ends, so the live start PID loses its
+#                                                 claim to --pid; while that process lives, NOT STARTED (6)
+#                                                 for every other claim of the lane;
+#                                                 --wait-reason T alone: a waiting node keeps T as its .wait;
 #                                                 --release [--error T]: back to waiting;
 #                                                 --release --wait-reason T: back to waiting, T kept as the
 #                                                 node's .wait (one history line per new reason)
@@ -262,7 +274,7 @@
 #                                                 and queued --after that name it. Refused while a node is starting.
 #                                                 Agents, tabs, worktree and branch keep their exact names (the lane
 #                                                 owns them by id).
-#   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND]   (the same STATE: only its reason, from the engine)
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND [--pid P]]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
 #                                                 table has no such move, for closed without --closed (a file in
@@ -271,6 +283,10 @@
 #                                                 --if-after COND (a queued lane's start, engine.sh): under the lane
 #                                                 lock, refused (CHANGED, exit 6) when the lane's start condition is no
 #                                                 longer COND or its state moved, so a start never follows an old read
+#                                                 --pid P: the start is claimed for process P (.queue.claim) in the
+#                                                 same write. Until set --key workspace ends it, own, set --key
+#                                                 workspace and claim of any other caller are refused (STARTS
+#                                                 ALREADY, 6) and record nothing
 #   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh, also on a waiting node the engine has not started (it
@@ -300,7 +316,7 @@
 #                                                 .data_requests by its id (<lane>-dr<n>), with history line T.
 #                                                 Ids, names, states and checked request text only, never fetched data.
 #                                                 A question of kind data-request is answered only through
-#                                                 data-rules.sh allow|deny (never --by afk); its withdraw closes the request
+#                                                 data-rules.sh allow|deny (never --by orchestrator); its withdraw closes the request
 #   lane.sh settle --lane L                      engine.sh, on a verified merge: nodes not done (but those marked
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
@@ -415,6 +431,8 @@ ot_begin
 . "$HERE/src/defn.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/person.sh
+. "$HERE/src/person.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/epics.sh
@@ -450,8 +468,9 @@ pr_add="" pr_remove=""
 # branch_check REPO BRANCH BASE: a lane branch that exists already (locally, or as the push remote's
 # tracking ref) and does not equal its base would start the lane on an old tree. Prints nothing when
 # BRANCH is new or equals the base; else "<where>\t<n behind>\t<base>\t<next free name>". BASE empty:
-# the remote's copy of the primary checkout's branch. Local refs only: no network call.
-branch_check() {
+# the remote's copy of the primary checkout's branch. Local refs only: no network call. TAKEN: branch
+# names (one a line) that are not free either.
+branch_check() { # repo, branch, base, [taken]
     local r="$1" b="$2" bref="$3" rm where="" c bc tip="" ok=1 n free i=2 ref
     rm="$(git -C "$r" config --get remote.pushDefault 2>/dev/null)"
     [ -n "$rm" ] || rm=origin
@@ -471,9 +490,70 @@ branch_check() {
     n="?"
     [ -z "$bc" ] || n="$(git -C "$r" rev-list --count "$tip..$bc" 2>/dev/null)" || n="?"
     while git -C "$r" rev-parse -q --verify "refs/heads/$b-$i" >/dev/null ||
-        { [ -n "$rm" ] && git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$b-$i" >/dev/null; }; do i=$((i + 1)); done
+        { [ -n "$rm" ] && git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$b-$i" >/dev/null; } ||
+        grep -qxF -- "$b-$i" <<<"${4:-}"; do i=$((i + 1)); done
     free="$b-$i"
     printf '%s\t%s\t%s\t%s\n' "$where" "$n" "${bref:-HEAD}" "$free"
+}
+# open_branches: the branch of every open lane of $dir, one a line; 1 when a lane file cannot be read
+open_branches() {
+    local f j
+    for f in "$dir"/*.yaml; do
+        [ -f "$f" ] || continue
+        j="$(read_json "$f" 2>/dev/null)" && jq -r '.branch // ""' <<<"$j" || return 1
+    done
+}
+# branch_ended BRANCH OPEN-BRANCHES: 0 when BRANCH is the one of an earlier CLOSED lane and its work ended: the
+# pull request of each closed lane on it is merged or closed, and no open lane (OPEN-BRANCHES) and no open pull
+# request uses it. Only what the lane files and the facts cache hold: a fact that is not known is a no
+branch_ended() {
+    local b="$1" f j hit=0 gf="$dir/gh-facts.json"
+    ! grep -qxF -- "$b" <<<"$2" || return 1
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || return 1
+        [ "$(jq -r '.branch // ""' <<<"$j")" = "$b" ] || continue
+        jq -e '(.facts.pr // {}) as $p | ($p.error // "") == "" and (($p.state // "") | IN("MERGED", "CLOSED"))
+            and all((.facts.own_prs // [])[]; .state != "OPEN")' >/dev/null 2>&1 <<<"$j" || return 1
+        hit=1
+    done < <(find "$dir/closed" -maxdepth 2 -name '*.yaml' -type f -exec grep -lF -- "$b" {} + 2>/dev/null)
+    [ "$hit" -eq 1 ] || return 1
+    [ ! -e "$gf" ] || jq -e --arg b "$b" 'all((.prs // {})[]; .headRefName != $b or .state != "OPEN" or .isCrossRepository == true)' "$gf" >/dev/null 2>&1
+}
+# earlier_aside: under the lane lock, before a new lane is written: what an earlier lane of its name left under
+# that name goes to <lane dir>/earlier/<lane>/ (the same path below it; .N when it is there), so the new lane reads
+# none of it. The files that the old lane names by path stay (reports, gate logs): their readers take only
+# those of the lane's own time (newest_since, src/gatefile.sh). A monitor's default probes file stays: it is input
+earlier_aside() {
+    local p t n uf
+    for p in "merge/$lane.json" "costs/$lane.json" "autoresolve/$lane.json" "lifecycle/$lane.json" "snapshots/$lane.tsv" \
+        "$lane-status.json" "reports/$lane-snapshot.md" "reports/$lane-findings.md" \
+        "$dir/claims/$lane"/*.json "$dir/late/$lane"/*.json "$dir/gates/$lane"/*.json; do
+        p="${p#"$dir/"}"
+        [ -f "$dir/$p" ] || continue
+        t="$dir/earlier/$lane/$p" n=2
+        while [ -e "$t" ]; do t="$dir/earlier/$lane/$p.$n" n=$((n + 1)); done
+        { mkdir -p "${t%/*}" && mv "$dir/$p" "$t"; } || return 1
+    done
+    # the cards of the old lane that the user dismissed (src/uiasks.sh)
+    uf="$(state_root)/ui-dismissed.tsv" t="$(repo_entry "$repo")"
+    t="${t#*$'\t'}"$'\t'"$lane"$'\tcard\t'
+    if grep -qF -- "$t" "$uf" 2>/dev/null; then
+        T="$t" awk 'index($0, ENVIRON["T"]) != 1' "$uf" >"$uf.$$" && mv "$uf.$$" "$uf"
+    fi
+    return 0
+}
+# new_refused: at the exit of a lane.sh new --queued that made no lane, one event for the owner's session: the
+# call often runs in the background, where nobody reads its output. die and usage keep what they said
+REFUSED="" WHY_REFUSED=""
+die() { WHY_REFUSED="$1"; printf '%s\n' "$1" >&2; exit "${2:-1}"; }
+usage() { WHY_REFUSED="usage: $1"; printf 'usage: %s\n' "$1" >&2; exit 2; }
+new_refused() {
+    [ -n "$REFUSED" ] || return 0
+    REFUSED=""
+    local why="${WHY_REFUSED%%$'\n'*}"
+    ! looks_secret "$why" || why="${why%%:*}"
+    bash "$HERE/notify.sh" new-refused --repo "$repo" --lane "${lane:-unnamed}" --owner "$owner" --note "${why:-lane.sh new ended with no lane}" >/dev/null 2>&1 || true
 }
 # switch_running ".NODE" or "" (the lane's model), MODEL: the live agents of those nodes get the model now
 # (model-switch.sh), only agents the lane owns. A node with its own model.<node> keeps it over the lane's
@@ -494,14 +574,14 @@ switch_running() {
 }
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
-repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-typewords="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
-pwithdraw=0 planwait=0 live_ask=0
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" cfrom="" cident="" old_id="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+typewords="" person="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
+pwithdraw=0 qheld=false qopened=false planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -523,9 +603,11 @@ while [ $# -gt 0 ]; do
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --gate-unchecked) gate_unchecked=1; shift ;;
+        --gate-policy) need_value "$1" $#; gpol="$2"; shift 2 ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
+        --take-from) need_value "$1" $#; cfrom="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
         --run-id) need_value "$1" $#; nrun="$2"; shift 2 ;;
         --step) need_value "$1" $#; sstep="$2"; shift 2 ;;
@@ -580,11 +662,14 @@ while [ $# -gt 0 ]; do
         --url) need_value "$1" $#; urls="$(jq -cn --argjson u "$urls" --arg v "$2" '$u + [$v]')"; shift 2 ;;
         --option) need_value "$1" $#; noptions=$((noptions + 1))
             options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
+        --person) need_value "$1" $#; person="$2"; shift 2 ;;
         --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --file) need_value "$1" $#; gfile="$2"; qfiles+=("$2"); shift 2 ;;
         --undo) undo=1; shift ;;
         --withdraw) pwithdraw=1; shift ;;
+        --held) qheld=true; shift ;;
+        --opened) qopened=true; shift ;;
         --live) live_ask=1; shift ;;
         --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
@@ -621,8 +706,11 @@ while [ $# -gt 0 ]; do
         *) usage "$USAGE" ;;
     esac
 done
+if [ "$cmd" = new ] && [ "$queued" -eq 1 ]; then REFUSED=1; trap new_refused EXIT; fi
 require_tools jq yq git
-repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+[ -z "$gpol" ] || [ "$cmd" = new ] || die "--gate-policy is only for lane.sh new; for a lane that exists: session.sh setting gate-policy <value> --repo DIR --lane L" 2
+rdir="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $rdir" 2
+repo="$rdir"
 # a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
 # lane.sh new makes the home once and gives the lane the folder as its target input
 if [ "$(repo_or_home "$repo")" != "$repo" ]; then
@@ -657,7 +745,7 @@ request_tick() {
     bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh >/dev/null 2>&1 || true
 }
 # runs at the exit of a write command, whatever its exit code (src/common.sh calls it too)
-exit_hook() { request_tick; }
+exit_hook() { new_refused; request_tick; }
 
 # attach(TEXT): each pull request URL in TEXT added to .attached_prs once (lower case compared), in
 # order; no key for a text without one (lane.sh pr --add, a node's --ref)
@@ -812,9 +900,16 @@ update() { # jq program, history text, extra jq args...
     unlock
 }
 
+# start_guard: under the lane lock: 6 while the engine starts the queued lane (.queue.claim, src/startwhen.sh
+# start_claimed): another caller that saw the new workspace records nothing
+start_guard() {
+    ! start_claimed "$(read_json "$file")" || { unlock; die "STARTS ALREADY: the engine starts lane $lane now (process $START_CLAIM); nothing was recorded. Its worktree, its workspace and its first agent come by themselves" 6; }
+}
+
 update_locked() { # the same, for a caller that holds the lock already
     local prog="$1" msg="$2" out
     shift 2
+    [ -z "${START_GUARD:-}" ] || start_guard
     out="$(read_json "$file" | jq -c --arg now "$(now)" --arg msg "$msg" "$@" "$prog | .history += [\"\(\$now) \(\$msg)\"]")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
 }
@@ -1027,6 +1122,18 @@ new)
     if [ "$pattern" = hotfix ] && [ -z "$typewords" ]; then
         die "HOTFIX WITHOUT WORDS: a hotfix lane has no gate and no review, so only the user picks it: pass --words \"<the user's words>\" (AFK does not replace them). Without them the normal type is solo: --pattern solo --why \"<reason>\"" 6
     fi
+    # the lane's own gate policy: one word is a preset, more words are the user's text
+    gpreset="" gptext=""
+    if [ -n "$gpol" ]; then
+        gpol="$(squeeze "$gpol")"
+        case "$gpol" in
+            *' '*) gpreset=custom gptext="$gpol" ;;
+            custom) die "--gate-policy takes the text itself: --gate-policy \"<what must pass locally and on GitHub>\"" 2 ;;
+            *) gpreset="$gpol" ;;
+        esac
+        gp_check_value "$gpreset" "$gptext"
+        if looks_secret "$gptext"; then die "SECRET: --gate-policy looks like it holds a token, key or password; it is never stored" 2; fi
+    fi
     # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
     [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
     [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
@@ -1040,11 +1147,16 @@ new)
         [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
     fi
     # an existing branch that is not the base is never taken by chance: refused, or with --branch-new
-    # the next free name; --reuse-branch takes it on purpose
+    # the next free name; --reuse-branch takes it on purpose. The branch of an earlier closed lane whose
+    # work ended (branch_ended): the next free name too, never one that an open lane has
     if [ -n "$branch" ] && [ "$reuse_branch" -eq 0 ]; then
         bchk="$(branch_check "$repo" "$branch" "$base")"
         if [ -n "$bchk" ]; then
             IFS=$'\t' read -r bwhere bbehind bbase bfree <<<"$bchk"
+            if [ "$branch_new" -eq 0 ] && opened="$(open_branches)" && branch_ended "$branch" "$opened"; then
+                branch_new=1
+                IFS=$'\t' read -r _ _ _ bfree <<<"$(branch_check "$repo" "$branch" "$base" "$opened")"
+            fi
             [ "$branch_new" -eq 1 ] || die "BRANCH EXISTS: $branch ($bwhere, $bbehind commits behind $bbase); pass another --branch, for example $bfree (--branch-new takes it; --reuse-branch keeps $branch)" 6
             printf 'BRANCH NEW: %s exists (%s, %s commits behind %s); the lane takes %s\n' "$branch" "$bwhere" "$bbehind" "$bbase" "$bfree" >&2
             branch="$bfree"
@@ -1083,7 +1195,7 @@ new)
     if [ -n "$url_in" ] && [ "$url_in" != none ]; then
         [[ "$url_in" =~ ^https?://[^[:space:]/]+ ]] || die "BAD URL: --input url=$url_in is not an http(s) URL" 2
         ! why_forbidden="$(url_forbidden "$url_in" "$repo")" || die "FORBIDDEN URL: $url_in: $why_forbidden (never a production site)" 6
-        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": ask at lane approval that $url_in is no production site" 2
+        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": only a message of the user can say that $url_in is no production site; with none, start the lane with no url" 2
     fi
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
@@ -1091,12 +1203,18 @@ new)
         cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
         # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
         # repository's gate when there is one (src/gatepolicy.sh); else the question as before
-        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        gpnew="$(gp_new_preset "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" "$gpreset")"
+        [ "$cil" != off ] || [ -z "$rgate" ] || [ "$gpnew" != strict ] || cil="on (gate-policy)"
         case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""
                [ -z "$rgate" ] || rec=" (recommended: the repository's gate: $rgate)"
+               [ -n "$rgate" ] || ! gp_focused_default "$gpnew" "$pattern" ||
+                   rec=" (the default for $pattern: the tests of the changed parts plus the lint of the changed files)"
+               # ci-browser: never a repository gate that looks as if it runs browser tests
+               [ "$gpnew" != ci-browser ] || { [ -n "$rgate" ] && ! gp_browser_run "$rgate"; } ||
+                   rec=" (gate policy ci-browser: the lint, the types and the unit tests of the changed parts, no browser tests)"
                die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
         esac
     fi
@@ -1144,12 +1262,26 @@ new)
     inputs="$(jq -c --arg e "$epic_in" 'if has("epic") then (if $e == "" then del(.epic) else .epic = $e end) else . end' <<<"$inputs")"
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
+    # nothing of an earlier lane of this name counts for this one: its records, its events
+    earlier_aside || { unlock; die "NO LANE MADE: the records of the earlier lane $lane could not move to $dir/earlier/$lane" 1; }
+    ! grep -qF -- "|$lane|" "$(session_dir)"/*.events.json 2>/dev/null ||
+        bash "$HERE/notify.sh" new-lane --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
     # a lane that starts now keeps a copy of its prepared brief: a removed or changed file cannot
     # change what its first agent gets
     pbrief=""
     if [ -n "$brief" ] && [ "$queued" -ne 1 ]; then
         pbrief="$dir/briefs/$lane.md"
         if ! { mkdir -p "$dir/briefs" && cp "$brief" "$pbrief"; }; then unlock; die "could not keep the brief in $dir/briefs" 1; fi
+    fi
+    # its own gate policy first: a lane that a tick can see always has it. Stored in the session that the
+    # engine reads for this lane (its owner's)
+    gpsess="$(lane_session "" "$owner")"
+    if [ -n "$gpreset" ]; then
+        gpargs=(setting gate-policy "$gpreset" --repo "$repo" --lane "$lane" --session "$gpsess")
+        [ -z "$gptext" ] || gpargs+=(--text "$gptext")
+        if ! gpout="$(bash "$HERE/session.sh" ${gpargs[@]+"${gpargs[@]}"} 2>&1)"; then
+            unlock; die "NO LANE MADE: the gate policy of $lane was not stored: $gpout" 1
+        fi
     fi
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
@@ -1184,18 +1316,32 @@ new)
                   + (if $qpath != "" then {path: $qpath} else {} end))
               | .history += ["\($now) lane queued: starts when \($after)"]
           else . end
-        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || exit 1 # write_yaml said why; no epic gets this lane
+        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || {
+        [ -z "$gpreset" ] || bash "$HERE/session.sh" setting gate-policy clear --repo "$repo" --lane "$lane" --session "$gpsess" >/dev/null 2>&1
+        exit 1 # write_yaml said why; no epic gets this lane
+    }
+    REFUSED=""
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
     # the start line: the type with its reason and the user's words
     printf 'TYPE %s %s\n' "$lane" "$(jq -rn --arg p "$pattern" --arg f "$pwhere" --arg y "$why" --arg w "$typewords" "$LANE_TYPE_JQ"' {pattern: $p, pattern_from: $f, type_why: $y, type_words: $w} | type_text')"
+    if [ -n "$gpreset" ]; then printf 'GATE POLICY %s %s\n' "$lane" "$gpreset${gptext:+: $gptext}"
+    else
+        # a policy stored before for this name (a closed lane had it, or the user set it first) applies: say so
+        gpold="$(gp_resolve "$(session_json "$gpsess")" "$(gp_root "$repo")" "" "$lane")"
+        case "$gpold" in *$'\t'lane$'\t'*) printf 'GATE POLICY %s %s (set before for this name; session.sh setting gate-policy clear --repo DIR --lane %s removes it)\n' "$lane" "${gpold%%$'\t'*}" "$lane" ;; esac
+    fi
     # warnings, never a stop, and only for a lane that was made: a caller shows the first line of a refusal
     [ -n "$why" ] || printf 'WARNING: NO REASON: no --why "<reason>" for lane type %s; the panel and the resume block show the type alone\n' "$pattern" >&2
     [ "$pattern" != fast ] || [ -n "$typewords" ] ||
         printf 'WARNING: FAST WITHOUT WORDS: fast is for when the user asks for it; pass --words "<the user'"'"'s words>", or use solo\n' >&2
     [ -z "$gate" ] || jq -e 'any(.nodes[]; (.gate // "") != "")' <<<"$pjson" >/dev/null ||
         printf 'WARNING: GATE UNUSED: %s has no gate node, so nothing runs the gate command: %s\n' "$pattern" "$gate" >&2
+    # the lane's gate policy: a gate that looks as if it breaks it, and browser tests that nothing checks
+    gp_gate_warning "$gpsess" "$repo" "$pattern" "$lane" "$(jq -r --arg gate "$gate" '[$gate, ((.nodes // {})[] | .gate // empty | strings | split("{gate}") | join($gate))]
+        | map(select(. != "")) | unique | join("\n")' <<<"$pjson")"
+    gp_unchecked "$gpsess" "$repo" "$pattern" "$lane"
     if [ -n "$epic_in" ]; then
         epic_lane_changed "$repo" "$lane" "" "$epic_in"
         printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
@@ -1233,9 +1379,14 @@ item)
     # this lane's live asks in view.json ([] without one)
     asks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .asks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || asks='[]'
     [ -n "$asks" ] || asks='[]'
+    # and its agents that wait for the user in their pane: a refused action, a permission prompt, another dialog
+    blocks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .blocks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || blocks='[]'
+    [ -n "$blocks" ] || blocks='[]'
+    # a refused action is the engine's to handle (refused_step), never the user's
+    blocks="$(jq -c 'map(select(.kind != "refused"))' <<<"$blocks" 2>/dev/null)" || blocks='[]'
     # an event that stayed unhandled after two reminders puts the lane under NEEDS YOU too (view.json manual)
     manual="$(jq -c --arg l "$lane" 'any(.[]?; .lane == $l and .manual == true)' "$dir/view.json" 2>/dev/null)" || manual=false
-    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" --argjson manual "${manual:-false}" \
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" --argjson blocks "$blocks" --argjson manual "${manual:-false}" \
         --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
         (.state // "working") as $st
         | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
@@ -1256,6 +1407,7 @@ item)
               | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
                 elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
                 elif ($asks | length) > 0 then "OPEN: \($l) waits for the user (live ask\(if ($asks | length) > 1 then "s" else "" end): \([$asks[] | "\(.node) (\(.agent))"] | join(", ")))"
+                elif ($blocks | length) > 0 then "OPEN: \($l) waits for the user (\([$blocks[] | "\(.kind): \(.node)"] | join(", "))); only the user acts, in the pane of the agent"
                 elif $manual then "OPEN: \($l) has an event that nobody handled"
                 else "STALE: \($l) has no open question, no blocked node and no live ask" end
           end' ;;
@@ -1367,7 +1519,7 @@ node)
         | (if ($s | IN("running", "waiting")) and (($old.status // "") | IN("done", "failed", "skipped")) then .round = ((.round // 0) + 1) else . end)
         # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
         | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
-        # a done lane whose own pull request is open opens again for this run (src/state.sh reopen_run)
+        # a done lane opens again for this run (src/state.sh reopen_run)
         | (if $s == "running" and .state == "done" and (.graph[$n].after_merge // false) != true then .run_after_done = {node: $n, at: $now} else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
@@ -1376,6 +1528,8 @@ node)
         # the start is over; .briefed: the engine sent the brief of this run itself (engine.sh brief_unsent)
         | (if $s != "waiting" then del(.nodes[$n].start) else . end)
         | (if $s != "running" then . elif $given then .nodes[$n].briefed = $now else del(.nodes[$n].briefed) end)
+        # the lane has started (src/lanestart.sh)
+        | (if $s != "waiting" then del(.lane_start) else . end)
         # a node that runs is past any trust dialog of its agent (engine.sh start_node, .trust)
         | .nodes[$n] |= ((if $s == "running" then del(.trust) else . end) | del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
@@ -1534,7 +1688,7 @@ retry)
     nstatus="$(yq -r ".nodes[\"$node\"].status // \"\"" "$file")" nresult="$(yq -r ".nodes[\"$node\"].result // \"\"" "$file")"
     # a failed node with no retry edge waits on the question the engine recorded
     if [ "$nstatus" = blocked ] && [ "$nresult" = fail ] && [ "$(yq -r ".graph[\"$node\"].retry // \"\"" "$file")" = "" ]; then
-        die "NO RETRY: node $node has no retry edge; its question is open: ask the user" 7
+        die "NO RETRY: node $node has no retry edge; its question is open: decide it (send it back to its agent with the log)" 7
     fi
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     # a review round goes to the lane's pull request before its fixes start (references/reviews.md)
@@ -1542,19 +1696,22 @@ retry)
     pstep="$(read_json "$file" | jq -r --arg k "$node" "$STATE_JQ"'. as $l | retry_held($k) as $r | select($r != null) | "\($l | post_step_of($r)) posts this round of \($r)"')"
     [ -z "$pstep" ] || die "POST FIRST: $pstep to the pull request before the retry; run it, verify it (post-check.sh), record it, then retry" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
-    [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
+    [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; decide it: send it back to its agent with the log" 7
     # the edge is taken only for the result its on names (fail or changes); without on, for both
     on="$(printf '%s' "$spec" | jq -r '.on // ""')" got=changes
     [ "$nstatus" != failed ] || got=fail
-    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); ask the user" 7
+    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); decide it: send it back to its agent with the log" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
     # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)
     if [ -n "$max" ] && [ "$done_retries" -ge "$max" ]; then
-        update "$QJQ"' addq("Retry limit reached: \($to) was retried \($max) times and \($n) still fails. What now?"; $n; "retry-limit"; ""; $now)' \
-            "$node failed, retry limit $max reached for $to" --arg n "$node" --arg to "$to" --argjson max "$max"
-        printf 'RETRY LIMIT %s: %s retried %s/%s times; ask the user\n' "$lane" "$to" "$done_retries" "$max"
-        exit 7
+        # one more try is a decision of the orchestrator (--text: the new approach), once
+        if [ -z "$text" ] || jq -e --arg n "$node" '.nodes[$n].last_try == true' >/dev/null 2>&1 <<<"$(read_json "$file")"; then
+            printf 'RETRY LIMIT %s: %s retried %s/%s times; decide (decide.sh add --class retry-limit): %s\n' "$lane" "$to" "$done_retries" "$max" \
+                "$([ -z "$text" ] && echo "one more try with a fresh agent and a new approach (--text APPROACH), then end the lane with what works" || echo "the last try is used; end the lane with what works")"
+            exit 7
+        fi
+        update '.nodes[$n].last_try = true' "$node: one more try after the limit: $text" --arg n "$node"
     fi
     # reset the target and everything downstream of it, keep the counters
     update "$STATE_JQ$GOAL_JQ"'
@@ -1580,12 +1737,15 @@ retry)
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
-    [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, cleanup or merged-early" 2 ;; esac
+    [ -n "$text" ] || usage "lane.sh ask --lane L --text Q --person REASON [--node N]"
+    # only what needs a person is a question for the user (src/person.sh); the rest is decided
+    person_ok "$person" || { person_refusal >&2; exit 6; }
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle | start) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, start, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
-    if [ "$kind" = finding ] || [ "$kind" = lifecycle ]; then
-        [ -n "$source" ] || die "--kind $kind needs --source (the finding id; for lifecycle, the stage and what it asks)" 2
+    # and the question of a queued lane whose start can never come (engine.sh start_never) once per start condition
+    if [ "$kind" = finding ] || [ "$kind" = lifecycle ] || [ "$kind" = start ]; then
+        [ -n "$source" ] || die "--kind $kind needs --source (the finding id; for lifecycle, the stage and what it asks; for start, the start condition)" 2
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "'"$kind"'" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ] || [ "$kind" = data-request ]; then
@@ -1650,9 +1810,19 @@ ask)
         fi
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
     fi
+    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
+    # after the user answered in its tab (engine.sh tab_answers)
+    aseq=""
+    case "$kind" in '' | agent | human)
+        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
+        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
+            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
+    esac
+    # one lock from the search for an open question to the write: equal asks at the same moment are one item
+    lock "$repo"
     # the open question the engine recorded on this node, or its plan item: this ask replaces its text
     # in place (same id), never a second entry
-    over=""
+    over="" again=false
     case "$kind" in '' | agent | human | failed)
         [ -z "$node" ] || over="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[]
             | select(.answer == null and (.node // "") == $n and ((.engine // "") != "" or .plan == true)) | .id][0] // ""')" ;;
@@ -1664,17 +1834,41 @@ ask)
     qprot=false
     qtags="$(lane_data_tags)"
     if [ -n "$qtags" ]; then case "$kind" in '' | agent | human | failed)
-        qnext="${over:-$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')}"
         qdir="$(dirname "$file")/protected/questions"
+        qbody="$(printf '%s%s' "${title:+$title$'\n\n'}" "$text")"
+        # the same question again: the text of an open one is only in its protected file
+        if [ -z "$over" ]; then
+            for o in $(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" '(.questions // [])[]
+                | select(.answer == null and .protected == true and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s) | .id'); do
+                [ "$(tail -n +3 "$qdir/$lane-$o.md" 2>/dev/null)" = "$qbody" ] || continue
+                # a node that ran again meanwhile waits again, with the same question
+                if [ -z "$node" ] || [ "$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")" = blocked ]; then printf 'QUESTION %s (already raised)\n' "$o"; exit 0; fi
+                over="$o" again=true; break
+            done
+        fi
+        qnext="${over:-$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')}"
         qf="$qdir/$lane-$qnext.md"
         (umask 077 && mkdir -p "$qdir" && chmod 700 "$(dirname "$qdir")" "$qdir" &&
-            printf '# Question %s of lane %s%s\n\n%s%s\n' "$qnext" "$lane" "${node:+, node $node}" "${title:+$title$'\n\n'}" "$text" >"$qf.$$.tmp" &&
+            printf '# Question %s of lane %s%s\n\n%s\n' "$qnext" "$lane" "${node:+, node $node}" "$qbody" >"$qf.$$.tmp" &&
             mv -f "$qf.$$.tmp" "$qf") || { rm -f "$qf.$$.tmp"; die "the protected question file could not be written: nothing raised" 1; }
         qpane="$(read_json "$file" | jq -r --arg n "$node" '. as $l | (($l.nodes // {})[$n].agent // "") as $a
             | [(.owned // [])[] | select(.kind == "agent" and .status == "owned" and ($a == "" or .name == $a)) | .pane // empty][0] // ""')"
         text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
         title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
+    # the same question of an agent or of the orchestrator again, still open: one item, one number. With other options,
+    # files or another --ref these replace the old ones; a node that ran again meanwhile waits again
+    if [ -z "$over" ] && [ "$qprot" = false ]; then case "$kind" in '' | agent | human | failed)
+        had="$(read_json "$file" | jq -r --arg n "$node" --arg p "$person" --arg k "$kind" --arg s "$source" --arg t "$title" --arg q "$text" --arg r "$qref" --argjson o "$options" --argjson f "$fj" '(.nodes[$n].status // "") as $st | [(.questions // [])[]
+            | select(.answer == null and (.node // "") == $n and .person == $p and (.kind // "") == $k and (.source // "") == $s and (.title // "") == $t and .text == $q)
+            | "\(.id) \(($n == "" or $st == "blocked") and ($o == [] or $o == .options) and ($f == [] or $f == .files) and ($r == "" or $r == .ref))"][0] // ""')"
+        case "$had" in
+            *" true") printf 'QUESTION %s (already raised)\n' "${had% *}"; exit 0 ;;
+            *" false") over="${had% *}" again=true ;;
+        esac ;;
+    esac; fi
+    # an older release wrote a digest line in place of this question: it goes once the question is there
+    line_over() { person_line_over "$person" "$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")" "$lane" "$repo" "${title:-${text%%$'\n'*}}"; }
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -1682,16 +1876,9 @@ ask)
         ! looks_secret "$shown" || shown="A question (text not shown)"
         hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
     fi
-    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
-    # after the user answered in its tab (engine.sh tab_answers)
-    aseq=""
-    case "$kind" in '' | agent | human)
-        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
-        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
-            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
-    esac
     if [ -n "$over" ]; then
-        update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
+        update_locked "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
+            | .person = $per | (if $qo then del(.held) else . end)
             | (if $ti != "" then .title = $ti else . end)
             | (if $pu != "" then .purpose = $pu else . end)
             | (if $src != "" then .source = $src else . end)
@@ -1699,13 +1886,18 @@ ask)
             | (if ($op | length) > 0 then .options = $op else . end)
             | (if ($fj | length) > 0 then .files = $fj else . end)
             | (if $qp then .protected = true | del(.title) else . end)
-            | (if $pw then .plan = true else . end)) | sync
+            | (if $ag and $aseq != "" then .agent_seq = $aseq else . end)
+            | (if $pw then .plan = true else . end))
+            | (if $ag and $n != "" then .nodes[$n].status = "blocked" else . end) | sync
             # the open goal of the human node has the new text too
             | if $h == null or (.goals // null) == null then . else (.goals[] | select(.node == $n and .ended == null and .source == "default") | .text) = $h.text end' "question $over from $node, its text replaced: ${text%%$'\n'*}" \
-            --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+            --arg per "$person" --argjson qo "$qopened" --argjson ag "$again" --arg aseq "$aseq" --arg i "$over" --arg n "$node" --argjson h "$hgoal" --arg q "$text" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)"
+        unlock
+        line_over
         printf 'QUESTION %s\n' "$over"; exit 0
     fi
-    update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+    update_locked "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+        | .questions[-1].person = $per
         | (if $ti != "" then .questions[-1].title = $ti else . end)
         # .engine: the first line of a question the engine recorded, as its tick names it; .round: the round
         # of the lane a person was asked in, so an answer counts for that run of the node only
@@ -1718,10 +1910,15 @@ ask)
         | (if ($fj | length) > 0 then .questions[-1].files = $fj else . end)
         | (if $qp then .questions[-1].protected = true else . end)
         | (if $pw then .questions[-1].plan = true else . end)
+        # .held: a step of the user that came up under AFK; its window opens when the user is back (engine.sh step_open)
+        | (if $qh then .questions[-1].held = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
-    printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
+        --arg per "$person" --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson qh "$qheld" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+    had="$(yq -r '[.questions[].id] | max' "$file")"
+    unlock
+    line_over
+    printf 'QUESTION %s\n' "$had" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)
     need_lane
@@ -1756,30 +1953,36 @@ plan)
         plines="$(awk '/^## / { on = ($0 ~ /^## Changes since revision/); next } on && NF' "$pref" | sed 's/^[-*] *//' | paste -sd ';' - | sed 's/;/; /g')"
         [ -z "$plines" ] || pnote="Changed since revision ${pfrom:-?}: $plines"
     fi
+    # the user reserved the plans (a standing answer with --limit plan-approval): their limit holds the plan, with no flag
+    psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
+    person_ok "$person" || [ -z "$(person_limit "$(session_json "$psess")" "$repo" "$lane" plan-approval)" ] || person=limit
     ptitle="Plan r$prev waits for you: $pbase"
     ptext="Plan $pbase (revision $prev) waits for your decision: approve, decline, steer or fix."
     [ -z "$pnote" ] || ptext="$ptext"$'\n'"$pnote"
     ptext="$ptext"$'\n'"Open: file://$phtml"
+    plan_show() { # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
+        # browser once per plan revision (.plans_opened keeps "<file>#r<N>"), also when the orchestrator decides the plan
+        pkey="$pref#r$prev"
+        case "$(toggle_state autoopenplans "$psess" "$repo" "$lane")" in
+        "on "*)
+            if [ "$(afk_json "$psess" | jq -r '.state')" = on ]; then echo "NOT OPENED: AFK is on (auto-open-plans waits for you)"
+            elif read_json "$file" | jq -e --arg k "$pkey" '(.plans_opened // []) | index($k) != null' >/dev/null; then :
+            elif open_in_browser "$phtml"; then
+                update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
+                printf 'OPENED %s\n' "$phtml"
+            else echo "NOT OPENED: ${OPEN_WHY:-no browser opener}"; fi ;;
+        esac
+    }
+    # no reason of the list (a limit: the user reserved it): the orchestrator decides the plan, nobody is asked
+    if ! person_ok "$person"; then plan_show; printf 'PLAN %s decide revision %s: %s; after its review, take it to the build and record it (decide.sh add --class plan-approval)\n' "$lane" "$prev" "$phtml"; exit 0; fi
     # the same plan again: nothing changes
     had="$(read_json "$file" | jq -r --arg r "$pref" --arg t "$ptext" '[(.questions // [])[] | select(.answer == null and .purpose == "plan-approval" and .ref == $r and .text == $t) | .id][0] // ""')"
     if [ -n "$had" ]; then printf 'PLAN %s question %s revision %s (already open)\n' "$lane" "$had" "$prev"; exit 0; fi
     plan_drop "replaced by revision $prev" >/dev/null
-    out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait ${node:+--node "$node"} \
+    out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait --person "$person" ${node:+--node "$node"} \
         --ref "$pref" --title "$ptitle" --text "$ptext" --option approve --option decline --option steer --option fix 2>&1)" ||
         die "the plan could not be recorded: $(tail -1 <<<"$out")" 1
-    # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
-    # browser once per plan revision (.plans_opened keeps "<file>#r<N>")
-    psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
-    pkey="$pref#r$prev"
-    case "$(toggle_state autoopenplans "$psess" "$repo" "$lane")" in
-    "on "*)
-        if [ "$(afk_json "$psess" | jq -r '.state')" = on ]; then echo "NOT OPENED: AFK is on (auto-open-plans waits for you)"
-        elif read_json "$file" | jq -e --arg k "$pkey" '(.plans_opened // []) | index($k) != null' >/dev/null; then :
-        elif open_in_browser "$phtml"; then
-            update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
-            printf 'OPENED %s\n' "$phtml"
-        else echo "NOT OPENED: ${OPEN_WHY:-no browser opener}"; fi ;;
-    esac
+    plan_show
     printf 'PLAN %s question %s revision %s\n' "$lane" "$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | tail -1)" "$prev" ;;
 asked)
     need_lane
@@ -1789,29 +1992,36 @@ asked)
     update "$QJQ"' migrate | (.questions[] | select(.id == ($i | tonumber))).asked_at = $now' "question $id put to the user" --arg i "$id" ;;
 answer)
     need_lane
-    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|afk] --text A"
-    # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless AFK decided it
-    case "$by" in '' | user | afk) ;; *) die "--by must be user or afk" 2 ;; esac
-    # a marked lane's question never gets an AFK answer: it parks under NEEDS YOU for the user
-    [ "$by" != afk ] || [ -z "$(lane_data_tags)" ] || die "PROTECTED LANE: lane $lane has a data mark; its questions wait for the user (no AFK answer)" 6
+    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|orchestrator] --text A"
+    # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless the orchestrator decided it
+    case "$by" in '' | user | orchestrator) ;; afk) by=orchestrator ;; *) die "--by must be user or orchestrator" 2 ;; esac
+    # a marked lane's question, a data request and a merge are never answered by the orchestrator
+    [ "$by" != orchestrator ] || [ -z "$(lane_data_tags)" ] || die "NEEDS A PERSON (secret): lane $lane has a data mark; only the user answers its questions" 6
     pick_question
     # a data request (data-rules.sh request) is decided only by the user, through data-rules.sh allow or
-    # deny: never an AFK answer (tier 3), never a plain answer that would start nothing
+    # deny: never by the orchestrator, never a plain answer that would start nothing
     qkind="$(read_json "$file" | jq -r --arg i "$id" '[(.questions // [])[] | select((.id | tostring) == $i) | .kind // ""][0] // ""')"
     if [ "$qkind" = data-request ]; then
-        [ "$by" != afk ] || die "TIER 3: a data request waits for the user; no AFK answer" 6
+        [ "$by" != orchestrator ] || die "NEEDS A PERSON (secret): only the user decides a data request" 6
         [ "${HERDR_GRAPH_DATA_DECIDE:-}" = 1 ] ||
             die "DATA REQUEST: question $id is a data request; decide it with the user's words: data-rules.sh allow|deny --lane $lane --id <request id> --words \"<their words>\"" 6
     fi
     # the merge question of a done lane (engine.sh): only the user answers it, and a plain "merge it" or yes
     # merges (merge.sh run --words, which answers the question itself). Any other answer keeps the lane
     if [ "$qkind" = merge ]; then
-        [ "$by" != afk ] || die "NOT ANSWERED: the merge of lane $lane waits for the user; no AFK answer" 6
+        [ "$by" != orchestrator ] || die "NOT ANSWERED: the merge follows auto-merge; recorded as ready to merge" 6
         if jq -Rse 'ascii_downcase | gsub("[\\s,.!]+"; " ") | gsub("^ | $"; "")
             | test("^(yes|y|ok|okay|sure|((yes|ok|okay|sure|please) )*merge( it| this| the pr| the pull request)?( now| please)*)$")' >/dev/null <<<"$text"; then
             exec bash "$HERE/merge.sh" run --repo "$repo" --lane "$lane" --words "$text"
         fi
         printf 'KEPT %s: not a plain "merge it", so nothing merges; to merge later: merge.sh run --lane %s --words "<the user'"'"'s words>"\n' "$lane" "$lane"
+    fi
+    # a question held by one of the 5 reasons (src/person.sh question_person, an older one by its node): only the user
+    if [ "$by" = orchestrator ]; then
+        psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
+        why="$(read_json "$file" | jq -r --arg i "$id" --argjson lim "$(person_limits "$psess" "$repo" "$lane")" "$STATE_JQ$HUMAN_JQ$PERSON_JQ"'. as $l
+            | [(.questions // [])[] | select((.id | tostring) == $i)][0] // {} | . as $q | $l | question_person($q; $lim)')" || die "could not read question $id of lane $lane"
+        ! person_ok "$why" || die "NEEDS A PERSON ($why): only the user answers question $id" 6
     fi
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 tab-answer)
@@ -1913,7 +2123,7 @@ set)
     fi
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | start_why | start_late | actions | findings_open | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
     # epic: the one epic of the lane, .inputs.epic (src/epics.sh), the field lane.sh new --input epic=E writes:
     # an id or a name; "" takes the lane out. The history line of the epics is written after the lane lock
     # is free. epic.sh undo (HERDR_GRAPH_EPIC_UNDO) puts the old value back as it was, known or not
@@ -1986,7 +2196,7 @@ set)
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
         [ "$(yq -r '.state // ""' "$file")" = queued ] || die "NOT QUEUED: lane $lane has started; after is only for a queued lane" 6
         [ "$value" != "merged:$lane" ] && [ "$value" != "done:$lane" ] || die "a lane cannot wait for itself" 2
-        update '.queue.after = $v | del(.queue.error)' "start condition: $value" --arg v "$value"
+        update "$QJQ$START_OVER_JQ"'.queue.after = $v | del(.queue.error) | start_over("a new start condition")' "start condition: $value" --arg v "$value"
         printf 'AFTER %s %s\n' "$lane" "$value"
         exit 0
     fi
@@ -2028,7 +2238,44 @@ set)
     fi
     # queue_error: written by the engine when the start of a queued lane failed (its worktree)
     if [ "$key" = queue_error ]; then
-        update '.queue.error = $v' "queued lane not started: $value" --arg v "$value"
+        # its state moved first (transition --pid): back to queued, in the same write
+        update '.queue.error = $v | if .queue.claim == null then . else del(.queue.claim)
+            | .history += ["\($now) state \(.state) -> queued: its start failed"]
+            | del(.lane_start) | .state = "queued" | .state_since = $now | .state_reason = "its start failed" end' "queued lane not started: $value" --arg v "$value"
+        exit 0
+    fi
+    # queue_never: written by the engine: why the start condition can never hold ("": it can)
+    if [ "$key" = queue_never ]; then
+        update 'if $v == "" then del(.queue.never) else .queue.never = $v end' "start condition: ${value:-it can hold again}" --arg v "$value"
+        exit 0
+    fi
+    # queue_claim: the process that goes on with a start whose process is gone (engine.sh start_queued)
+    if [ "$key" = queue_claim ]; then
+        [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key queue_claim is set only by the engine" 6
+        cident="$(proc_ident "$value")" || cident=""
+        lock "$repo"
+        # never over the claim of a live process; --take-from PID: the lane ends, so that start stops at its next step
+        if [ -z "$cfrom" ]; then start_guard
+        elif [ "$(read_json "$file" | jq -r '.queue.claim.pid // 0')" != "$cfrom" ]; then unlock; die "NOT THE STARTER: process $cfrom does not start lane $lane" 6; fi
+        update_locked '.queue.claim = ({pid: ($v | tonumber), ident: $id, at: $now} + (if $from != "" then {ends: true} else {} end)) | .lane_start.since //= $now' \
+            "$([ -z "$cfrom" ] && echo "its start goes on (process $value)" || echo "its start is stopped: the lane ends")" --arg v "$value" --arg id "$cident" --arg from "$cfrom"
+        unlock
+        exit 0
+    fi
+    # start_why, start_late: written by the engine (src/lanestart.sh): what the start of the lane waits for, and why
+    # it is late with the command that repairs it (--text); "" takes it away
+    if [ "$key" = start_why ] || [ "$key" = start_late ]; then
+        [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key $key is set only by the engine" 6
+        update 'if .lane_start == null then . elif $v == "" then del(.lane_start[$k]) else .lane_start[$k] = (if $k == "late" then {why: $v, run: $t, at: $now} else $v end) end' \
+            "start: $(if [ -z "$value" ]; then echo "goes on"; elif [ "$key" = start_late ]; then echo "late"; else printf '%s' "$value"; fi)" --arg v "$value" --arg k "${key#start_}" --arg t "$text"
+        exit 0
+    fi
+    # a workspace set by the engine ends the start of a queued lane; by anyone else it is refused meanwhile
+    [ "$key" != workspace ] || [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
+    # findings_open: written by the engine: a findings file that got no lane at the review limit (engine.sh findings_left)
+    if [ "$key" = findings_open ]; then
+        [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key findings_open is set only by the engine" 6
+        update '.findings_open = [(.findings_open // [])[] | select(.ref != $v)] + [{ref: $v, at: $now}]' "findings with no lane: $value" --arg v "$value"
         exit 0
     fi
     # actions: written by the engine once it added a DONE lane's action items to NEEDS YOU (their count)
@@ -2054,7 +2301,9 @@ set)
         [ -n "$moved" ] || [ -z "$own" ] || die "NOT SET: gate node(s) $own run their own command, not the lane's gate '$was'; changing the lane's gate would not change what they run. Start a new lane (lane.sh new --gate CMD) to run another gate" 6
         [ -z "$moved" ] || msg="$msg (gate nodes changed: $moved)"
     fi
-    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}" ;;
+    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "workspace" then del(.queue.claim) else . end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}"
+    # a changed gate that looks as if it breaks the lane's gate policy: one warning, the value stays
+    [ "$key" != gate ] || gp_gate_warning "$(lane_session "" "$(yq -r '.owner // ""' "$file")")" "$repo" "$(yq -r '.pattern // ""' "$file")" "$lane" "$value" ;;
 agents)
     need_lane
     record_agents
@@ -2112,12 +2361,24 @@ close)
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --arg cid "$(new_close_id)" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
+    # an earlier lane of this name still in closed/ is cleared first, never overwritten: its file holds
+    # its history and its data mark
+    if [ -e "$dir/closed/$lane.yaml" ]; then
+        clear_move "$dir/closed/$lane.yaml" "$dir" "$lane" || { unlock; die "NOT CLOSED: the file of the earlier closed lane $lane could not move to $dir/closed/cleared/" 1; }
+        printf 'CLEARED %s %s (an earlier lane of this name)\n' "$lane" "$dest"
+    fi
     mv "$file" "$dir/closed/$lane.yaml"
     unlock
     # its data streams become read only (.closed): out of the open count, deleted after the grace
     stream_mark_closed "$dir" "$lane"
     # its local servers leave the graph panel (servers.sh); the other ones can outlive the lane
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the servers of %s were not removed (servers.sh del)\n' "$lane" >&2
+    # its prepared terminals that do not run (engine.sh close closed them already, and asks first for a running one)
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the terminals of %s were not closed (terminal.sh close)\n' "$lane" >&2
+    # its session needs go with it, but not what it left for the user (--stays) and not the item of a terminal
+    lane_needs "$repo" "$lane" "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" | while IFS=$'\t' read -r o one _; do
+        bash "$HERE/session.sh" del --session "$o" --list needs --id "$one" </dev/null >/dev/null || printf 'WARNING: the item #%s of %s was not removed (session.sh del)\n' "$one" "$lane" >&2
+    done
     printf 'CLOSED %s %s\n' "$lane" "$dir/closed/$lane.yaml" ;;
 rename)
     need_lane
@@ -2129,6 +2390,8 @@ rename)
     done
     [ -z "$(read_json "$file" | jq -r '[(.nodes // {})[] | select(.status == "starting")] | .[0] // empty')" ] ||
         die "NOT RENAMED: a node of lane $lane is starting; rename it after the start" 6
+    # its workspace gets the lane's name, by which a start that goes on knows it
+    [ -z "$(read_json "$file" | jq -r '.queue.claim.pid // empty')" ] || die "NOT RENAMED: the worktree of lane $lane is made now; rename it after the start" 6
     # its data streams move with it: refused onto a streams folder of that name; both stream locks
     # are held from here to the move, so no push writes or admits in between (src/stream.sh)
     stream_rename_ok "$dir" "$to" || die "NOT RENAMED: a streams folder for $to exists ($(stream_root "$dir")/lanes/$to)" 6
@@ -2167,9 +2430,11 @@ rename)
     done
     unlock
     # its settings in each session (keyed by repository and lane name): session.sh writes them
-    bash "$HERE/session.sh" rename-lane --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
+    bash "$HERE/session.sh" rename-lane --session "$(lane_session "" "$(read_json "$dir/$to.yaml" | jq -r '.owner // ""')")" --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
     # and its servers in the graph panel
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the servers of %s keep the old lane name\n' "$lane" >&2
+    # and its prepared terminals
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the terminals of %s keep the old lane name\n' "$lane" >&2
     printf 'RENAMED %s %s\n' "$lane" "$to" ;;
 clear)
     # Only a closed lane, never an open one: its file leaves closed/ for closed/cleared/.
@@ -2199,7 +2464,7 @@ restore)
     lock "$repo"
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
-        ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
+        ([(.history // [])[] | capture("^\\S+ state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
         | ((.pattern // "") == "monitor") as $mon
         # a monitor lane comes back open and not paused (a pause before the close is cleared): it
         # watches again (MONITORING)
@@ -2309,6 +2574,7 @@ merge-word)
                 if .nodes[$k].status == "skipped" and (.nodes[$k].by // "") == "" then .nodes[$k].status = "waiting" else . end)
          else . end)
         | .merge_word = {text: $t, at: $now, base: $b}
+        | (if .done_extra != null then .done_extra |= map(del(.reopened)) else . end)
         | migrate
         | (.questions[] | select(.answer == null and .kind == "merge")) |= (.answer = $t | .answered_by = "user" | .answered_at = $now)
         | (.questions[] | select(.answer == null and .kind == "close")) |= (.answer = "(withdrawn: the user merges)" | .withdrawn = true | .answered_at = $now)
@@ -2338,7 +2604,7 @@ claim)
             | if (.nodes[$n].status // "") != "starting" or ($p != "" and ((.nodes[$n].claim.pid // 0) | tostring) != $p) then .
             elif (.nodes[$n].wait // "") == $why then
                 .nodes[$n] |= (.status = "waiting" | del(.claim))
-                | .history |= (if (.[-1] // "" | endswith(" \($n) starting")) then .[:-1] else . end)
+                | .history |= (if (.[-1] // "" | split(" ")[1:] == [$n, "starting"]) then .[:-1] else . end)
             else .nodes[$n] |= (.status = "waiting" | del(.claim) | .wait = $why)
                 | .history += ["\($now) \($n) start released: \($why)"] end')" || { unlock; die "could not update $file"; }
         printf '%s' "$out" | write_yaml "$file"
@@ -2352,7 +2618,29 @@ claim)
             "$node start released${cerror:+: $cerror}" --arg n "$node" --arg e "$cerror" --arg p "$cpid"
         exit 0
     fi
+    if [ -n "$creason" ]; then
+        # a waiting node that was not claimed keeps why (no start slot is free): once per reason
+        lock "$repo"
+        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" '
+            if (.nodes[$n].status // "waiting") != "waiting" or (.nodes[$n].wait // "") == $why then .
+            else .nodes[$n].status = "waiting" | .nodes[$n].wait = $why | .history += ["\($now) \($n) waits: \($why)"] end')" || { unlock; die "could not update $file"; }
+        printf '%s' "$out" | write_yaml "$file"
+        unlock
+        exit 0
+    fi
+    # the process by its identity too, so that a later process with the same pid is no live start (pid_is)
+    cident="$(proc_ident "${cpid:-$PPID}")" || cident=""
     lock "$repo"
+    # a queued lane starts by its start condition only, and its nodes after its worktree is there
+    start_guard
+    [ -n "$cfrom" ] || [ "$(read_json "$file" | jq -r '.state // ""')" != queued ] ||
+        { unlock; die "NOT STARTED: lane $lane is queued; lane.sh set --lane $lane --key after --value now starts it" 6; }
+    # a live process that ends the lane holds a claim (--take-from): no start begins meanwhile
+    if [ -z "$cfrom" ]; then
+        while IFS=$'\x1f' read -r old_pid old_id; do
+            ! pid_is "$old_pid" "$old_id" || { unlock; die "NOT STARTED: the lane ends (process $old_pid)" 6; }
+        done < <(read_json "$file" | jq -r '(.nodes // {})[] | select(.status == "starting" and .claim.ends == true) | [(.claim.pid | tostring), (.claim.ident // "")] | join("\u001f")')
+    fi
     st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
     # a starting node whose claimer is gone (a tick stopped at its budget, a restarted loop): the
     # start never ends by itself, so this start takes it over (engine.sh start disposes of the agent
@@ -2360,14 +2648,18 @@ claim)
     # names no process: kill -0 0 would signal the group.
     took=""
     if [ "$st" = starting ]; then
-        old_pid="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')"
-        case "$old_pid" in '' | 0 | *[!0-9]*) took="$old_pid" ;; *) kill -0 "$old_pid" 2>/dev/null || took="$old_pid" ;; esac
+        IFS=$'\x1f' read -r old_pid old_id < <(read_json "$file" | jq -r --arg n "$node" '[(.nodes[$n].claim.pid // 0 | tostring), (.nodes[$n].claim.ident // "")] | join("\u001f")')
+        # --take-from PID: the claim of that live start goes to --pid (engine.sh close: the start stops at its next step)
+        if [ -n "$cfrom" ]; then [ "$old_pid" != "$cfrom" ] || took="$old_pid"
+        else pid_is "$old_pid" "$old_id" || took="$old_pid"; fi
     fi
-    [ "$st" = waiting ] || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
-    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" \
-        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)
+    { [ "$st" = waiting ] && [ -z "$cfrom" ]; } || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" --arg from "$cfrom" --arg id "$cident" \
+        '.nodes[$n] |= (.status = "starting" | .claim = ({pid: ($p | tonumber), at: $now} + (if $id != "" then {ident: $id} else {} end) + (if $from != "" then {ends: true} else {} end)) | del(.start_error)
             | (if .start != null then .start.tries = ((.start.tries // 0) + 1) else . end))
-        | .history += [if $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
+        # the first start of the lane begins (src/lanestart.sh start_late_step)
+        | (if $from == "" and all(.nodes[]; (.status // "waiting" | IN("waiting", "starting")) and (.runs // 0) == 0) then .lane_start.since //= $now else . end)
+        | .history += [if $from != "" then "\($now) \($n) its start is stopped: the lane ends" elif $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
     printf '%s' "$out" | write_yaml "$file"
     unlock
     printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
@@ -2393,6 +2685,7 @@ start-step)
 own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
     ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr} | with_entries(select(.value != ""))')"
     # --extra: a worktree the lane's agent made for more work of the same lane (references/worktree-options.md):
     # a pure Git worktree, no workspace; never the lane's own checkout
@@ -2406,9 +2699,13 @@ own)
         [ "$intent" -eq 0 ] || st=creating
         [ "$unconfirmed" -eq 0 ] || st=unconfirmed
         [ "$st" != owned ] || [ "$ids" != '{}' ] || die "an owned entry needs its ids (--id, --pane, --workspace, --path)" 2
-        update '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: $k, status: $st, at: $now} + $ids])' \
+        # its number is read under the lock: another start of the lane may add an entry right after
+        lock "$repo"
+        update_locked '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: $k, status: $st, at: $now} + $ids])' \
             "own $kind $st $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(" ")' <<<"$ids")" --arg k "$kind" --arg st "$st" --argjson ids "$ids"
-        printf 'ENTRY %s\n' "$(yq -r '[.owned[].n] | max' "$file")"
+        cur="$(yq -r '[.owned[].n] | max' "$file")"
+        unlock
+        printf 'ENTRY %s\n' "$cur"
     else
         case "$entry" in *[!0-9]* | '') die "--entry must be a number" 2 ;; esac
         yq -e ".owned[] | select(.n == $entry)" "$file" >/dev/null 2>&1 || die "NO ENTRY: $entry in lane $lane" 6
@@ -2486,7 +2783,9 @@ settle)
            + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)
            + (if ($never | length) > 0 then ["nodes that never ran, skipped by the merge: \($never | join(", "))"] else [] end)) as $fu
         | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
-        | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
+        | .facts["follow-up"] = [$fu[] | {text: .}]
+        # a new own pull request merged: its items are follow-ups now, they hold the lane no more
+        | (if .done_extra != null then .done_extra |= map(del(.reopened)) else . end)' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 pr)
     # a pull request of the lane in any repository (.attached_prs): listed with its facts, never its own
     need_lane
@@ -2527,6 +2826,8 @@ facts)
         | .history += [$post[] | "\($now) \(.)"]
         | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" elif .number == null then "no pull request yet" else "#\(.number) \(.state)" end)
         elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
+        elif $k == "rework" and .withdrawn != null then "no new work after \(.withdrawn)"
+        elif $k == "rework" then "re-opened work after \(.pr): \(if .via == "item" then "a done item" else "node \(.node)" end)"
         else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)
     need_lane
@@ -2546,7 +2847,7 @@ pause)
             | .paused = ((if $by == "" then {} else {by: $by} end) + {text: (if $t == "" then "no reason given" else $t end), at: $now}
                 + (if $u == "" then {} elif ($u | test("^https?://")) then {until: {pr: $u}} else {until: {lane: $u}} end))' \
                "paused${text:+: $text}${huntil:+ (until $huntil merges)}" --arg t "$text" --arg u "$huntil" --arg by "$by"; echo "PAUSED $lane" ;;
-    resume) update 'del(.paused)' "resumed" ; echo "RESUMED $lane" ;;
+    resume) update 'del(.paused)' "resumed${text:+: $text}" ; echo "RESUMED $lane" ;;
     *) die "--value must be pause or resume" 2 ;;
     esac ;;
 transition)
@@ -2588,12 +2889,21 @@ transition)
     fi
     # a move to monitoring (a migration, a restore) clears an old stop of the user
     # a done lane that opens again: its close and merge questions and the old done are over
-    update_locked "$QJQ"'(if .state == "done" and $to != "closed" then
-            del(.user_done, .run_after_done) | migrate
+    # --pid P: the process that starts a queued lane. The state moves first and the claim is in the same
+    # write, so the row leaves QUEUED at once and no second caller starts the lane (start_guard)
+    cident=""
+    [ -z "$cpid" ] || cident="$(proc_ident "$cpid")" || cident=""
+    update_locked "$QJQ$STATE_JQ$START_OVER_JQ"'(if .state == "queued" and $to != "closed" then start_over("the lane starts")
+            | (if $p != "" then .queue.claim = {pid: ($p | tonumber), ident: $id, at: $now} | .lane_start = {since: $now} else . end) else . end)
+        | (if .state == "done" and $to != "closed" then
+            # the done items added since it was done hold it open until they are met (src/state.sh new_items)
+            (new_items | length > 0) as $new | .state_since as $since
+            | (if $new then .done_extra |= map(if .met != true and (.at // "") > $since then .reopened = true else . end) else . end)
+            | del(.user_done, .run_after_done) | migrate
             | (.questions[] | select(.answer == null and (.kind == "close" or .kind == "merge"))) |= (.answer = "(withdrawn: the lane is open again)" | .withdrawn = true | .answered_at = $now)
             | sync else . end)
         | .state = $to | .state_since = $now | .state_reason = $r
-        | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+        | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason" --arg p "$cpid" --arg id "$cident"
     unlock
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)

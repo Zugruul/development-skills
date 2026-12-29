@@ -86,20 +86,44 @@ The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/st
 - The lock folders are `servers/` and `servers-check/`. A check never waits for a tick, and never writes over one.
 - To remove every server, delete `servers.json`.
 
+## The prepared terminals
+
+The steps that wait for you ([Prepared terminals](../README.md#prepared-terminals)) are in `terminals.json`, in the same folder. `terminal.sh` is the only writer.
+
+- It holds the texts that you read, the computer, the folder, the command, the state, the exit code and the times. Of a declined step it keeps a hash. It never holds output or typed text.
+- `terminal-output/<number>.txt`, only for a step with `--keep-output`: the last 200 lines of its pane, with the secrets that are found masked. It goes when the terminal closes or is staged again.
+- A side pane ([Side panes](../README.md#side-panes)) is an entry with `side: true`.
+- The lock folder is `terminals/`.
+- Close the terminals with `terminal.sh close` before you delete the file. A pane whose entry is gone starts nothing.
+
+## The guided set-ups
+
+Each guided set-up ([guided-setup.md](../references/guided-setup.md)) has the folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/setups/<id>/` (mode 700).
+
+| File | Holds | Writer |
+| --- | --- | --- |
+| `definition.json` | The definition that is open | `setup.sh` |
+| `run.json` | The session, the lane, the pane, the state and the round. `how`: the end of a command that the screen did not show yet | `setup.sh` |
+| `values.json` | The values that you gave (mode 600), the state of each step, and which command steps ended well. No agent reads it | The screen |
+| `result.json` | The state of each step and the sentences, never a value. `run`: the command step that is open | The screen |
+
+To forget the values of a set-up, delete its folder.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:
 
 - **Lane facts** go in the lane file:
   - `lane.sh note`: a follow-up sent to a node, scope you added, a brief or file path.
-  - `lane.sh done-extra`: a done criterion in addition to those of the pattern, such as "merged to main and this window runs the new plugin version". `--met N` marks it.
+  - `lane.sh done-extra`: a done criterion in addition to those of the pattern, such as "merged to main and this window runs the new plugin version". `--met N` marks it. A new one on a DONE lane opens the lane again (WORKING) until it is met; one with `--after-merge` only keeps the lane from closing.
 - **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`. Only `session.sh` writes it. It holds:
   - the pane and scratch folder of the orchestrator;
   - your standing answers that have no file of their own, such as the worktree approval;
-  - renames, notes and scratch files.
+  - renames, notes and scratch files;
+  - `chatrules`: the number of the [chat rules](../references/chat-rules.md) that the chat got, when it got them, and the foreground waits that the hook stopped after that ([Chat rules](engine.md#chat-rules-and-the-wait-hook)).
 
   Queued lanes are lanes: see [Queued lanes](lane-types.md#queued-lanes). There is one file per orchestrator and per user, because lanes span repositories. `session.sh` refuses text that looks like a token, key or password.
-- **`resume.sh`** prints all of it in one block. Near its top it says how to choose a lane type (route each idea, never copy a type from a summary) and lists the types of the last 10 lanes with their reasons. Then:
+- **`resume.sh`** prints all of it in one block. Near its top it has the chat rules with their proof line. It says how to choose a lane type (route each idea, never copy a type from a summary) and lists the types of the last 10 lanes with their reasons. Then:
   1. Every open lane of every repository with lanes, with its next action. For each lane: nodes, agents live or gone, the RESULT line that a finished agent printed (it runs `drift.sh --quiet` first), the open question, pull requests, done checks, notes.
   2. The queued lanes with their start conditions.
   3. The standing answers.

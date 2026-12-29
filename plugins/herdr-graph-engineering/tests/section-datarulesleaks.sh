@@ -74,7 +74,7 @@ git -C "$L6_REPO" checkout -q main
 l6 lane new --repo "$L6_REPO" --lane q1 --pattern pair --idea "invented work" --owner graph --gate true >/dev/null
 l6 lane mark --repo "$L6_REPO" --lane q1 --tags phi --from "test" >/dev/null
 l6 lane new --repo "$L6_REPO" --lane q2 --pattern pair --idea "plain work" --owner graph --gate true >/dev/null
-out="$(l6 lane ask --repo "$L6_REPO" --lane q1 --node impl --kind agent --text "Should I email jane.roewen@example.org about Mrs. Jane Roewen?")"
+out="$(l6 lane ask --person access --repo "$L6_REPO" --lane q1 --node impl --kind agent --text "Should I email jane.roewen@example.org about Mrs. Jane Roewen?")"
 qid="$(printf '%s' "$out" | sed -n 's/^QUESTION \([0-9]*\).*/\1/p')"
 check "question: it is raised" "QUESTION" "$out"
 lj="$(yq -o=json '.' "$L6_DIR/q1.yaml")"
@@ -85,16 +85,16 @@ qf="$L6_DIR/protected/questions/q1-$qid.md"
 check "question: the protected file holds the text" "jane.roewen@example.org" "$(cat "$qf" 2>/dev/null)"
 check_eq "question: the protected file is mode 600" "600" "$(stat -c %a "$qf" 2>/dev/null || stat -f %Lp "$qf" 2>/dev/null)"
 check_eq "question: its ref is the protected file" "$qf" "$(jq -r '.questions[-1].ref' <<<"$lj")"
-out="$(l6 lane ask --repo "$L6_REPO" --lane q2 --node impl --kind agent --text "Which base, main or next?")"
+out="$(l6 lane ask --person access --repo "$L6_REPO" --lane q2 --node impl --kind agent --text "Which base, main or next?")"
 check "question: a plain lane keeps its text" "Which base" "$(yq -r '.questions[-1].text' "$L6_DIR/q2.yaml")"
 
 echo "-- AFK never answers a marked lane's question"
 out="$(l6 lane answer --repo "$L6_REPO" --lane q1 --id "$qid" --by afk --text "yes")"; rc=$?
 check_rc "afk: an AFK answer to a marked lane is refused" 6 "$rc"
-check "afk: it says the question waits for the user" "PROTECTED LANE" "$out"
-out="$(l6 decide add --tier 1 --class answer --lane q1 --repo "$L6_REPO" --node impl --what "answer yes" --why "x" --source "the user said yes" --reversible yes --undo "none")"; rc=$?
+check "afk: it says the question waits for the user" "NEEDS A PERSON (secret)" "$out"
+out="$(l6 decide add --class answer --lane q1 --repo "$L6_REPO" --node impl --what "answer yes" --why "x" --source "the user said yes" --reversible yes --undo "none")"; rc=$?
 check_rc "afk: decide.sh refuses a decision on a marked lane's question" 6 "$rc"
-check "afk: with the reason" "PROTECTED LANE" "$out"
+check "afk: with the reason" "NEEDS A PERSON (secret)" "$out"
 l6 lane answer --repo "$L6_REPO" --lane q1 --id "$qid" --text "yes" >/dev/null; rc=$?
 check_rc "afk: the user's own answer is recorded" 0 "$rc"
 

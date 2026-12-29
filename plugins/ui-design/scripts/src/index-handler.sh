@@ -4,9 +4,11 @@
 #
 #   GET  /                 the index page (templates/index.html)
 #   GET  /api/state        {index: true, stateDir, hubId, entries: N}
-#   GET  /api/index        {now, ttl, entries[]}: each card with live and age
-#   GET  /go/<id>          302 to the card on its hub when it is live; else a page
-#                          that offers restore
+#   GET  /api/index        {now, ttl, entries[]}: each card with live, age, design, round
+#                          and, once answered, answer {at, lines} in plain words
+#   GET  /go/<id>          302 to the card on its hub when that hub answers; else the
+#                          opening page (templates/opening.html), which starts the hub
+#                          and goes to the card by itself
 #   POST /api/register     {id, url, hubState, lane?, repo?, title?, state?, started?,
 #                          hub?, worktree?}: index the card (409 when another hub
 #                          holds that id)
@@ -22,6 +24,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=plugins/ui-design/scripts/src/index-lib.sh
 source "$HERE/index-lib.sh"
+# shellcheck source=plugins/ui-design/scripts/src/repo-root.sh
+source "$HERE/repo-root.sh"
 IS="${UI_INDEX_STATE_DIR:?UI_INDEX_STATE_DIR must be set}"
 PAGE="$PLUGIN/templates/index.html"
 mkdir -p "$IS/entries" "$IS/saved"
@@ -103,29 +107,28 @@ restore() {
     id="$(body_id "$1")"
     if [[ -z "$id" ]]; then send_json 400 '{"error": "expected JSON {id}"}'; return; fi
     if out="$(ui_index_restore "$IS" "$id" "$PLUGIN/scripts/ui-hub.sh")"; then
-        send_json 200 "$(jq -cn --arg m "$out" --arg go "/go/$id" '{ok: true, message: $m, go: $go}')"
+        send_json 200 "$(jq -c --arg m "$out" --arg go "/go/$id" '{ok: true, message: $m, go: $go, url}' "$IS/entries/$id.json")"
     else
         send_json 404 "$(jq -cn --arg m "$out" '{error: $m}')"
     fi
 }
 
 go() {
-    local id="$1" e url t
+    local id="$1" e url card
     e="$(ui_index_entries "$IS" | jq -c --arg id "$id" '.[] | select(.id == $id)')"
     if [[ -z "$e" ]]; then
-        send 404 "text/html; charset=utf-8" "<!doctype html><html lang=\"en\"><title>Not indexed</title><p>No ui-mode card <b>$(html_escape "$id")</b> is indexed. <a href=\"/\">Back to the index</a></p></html>"
+        send 404 "text/html; charset=utf-8" "<!doctype html><html lang=\"en\"><title>Not in the list</title><p>The design <b>$(html_escape "$id")</b> is not in the list any more. <a href=\"/\">All designs</a></p></html>"
         return
     fi
     url="$(jq -r '.url' <<<"$e")"
-    if [[ "$(jq -r '.live' <<<"$e")" == true ]]; then
+    # ask the hub itself: a recent heartbeat of a hub that died would lead to an error page
+    if ui_index_hub_answers "$(jq -r '.hubState' <<<"$e")" "$url"; then
         send 302 "text/plain" "$url" "Location: $url"$'\r\n'
         return
     fi
-    t="$(html_escape "$(jq -r '.title' <<<"$e")")"
-    send 503 "text/html; charset=utf-8" "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>$t is down</title>
-<p><b>$t</b> is not running: its hub sent no heartbeat. Its page and answers are kept.</p>
-<p><button id=\"r\" type=\"button\">Restore it</button> <a href=\"/\">Back to the index</a></p><p id=\"m\" role=\"status\"></p>
-<script>document.getElementById('r').onclick=async()=>{const r=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:$(jq -c '.id' <<<"$e")})});const j=await r.json();if(r.ok)location.href=j.go;else document.getElementById('m').textContent=j.error;};</script></html>"
+    card="$(jq -c '{id, title} | tojson | gsub("<"; "\\u003c")' <<<"$e" | jq -r .)"
+    send 503 "text/html; charset=utf-8" "$(CARD="$card" awk '
+        i = index($0, "__CARD__") { print substr($0, 1, i - 1) ENVIRON["CARD"] substr($0, i + 8); next } { print }' "$PLUGIN/templates/opening.html")"
 }
 
 IFS= read -r line || exit 0
@@ -147,8 +150,11 @@ case "$method" in
             send_json 200 "$(jq -cn --arg sd "$IS" --arg hid "$(cat "$IS/hub-id" 2>/dev/null)" \
                 --argjson n "$(ui_index_entries "$IS" | jq length)" '{index: true, stateDir: $sd, hubId: $hid, entries: $n}')"
         elif [[ "$path" == /api/index ]]; then
-            send_json 200 "$(ui_index_entries "$IS" | jq -c --argjson now "$(date +%s)" --argjson ttl "$(ui_index_ttl)" \
-                '{now: $now, ttl: $ttl, entries: .}')"
+            send_json 200 "$({ ui_index_entries "$IS"; ui_index_answers "$IS"; } \
+                | jq -sc --argjson now "$(date +%s)" --argjson ttl "$(ui_index_ttl)" '.[1] as $a
+                    | {now: $now, ttl: $ttl, entries: (.[0] | map(
+                        . + (((.id | capture("^(?<design>.+)-r(?<round>[0-9]+)$")) // {design: .id, round: "1"}) | .round |= tonumber)
+                        + (if .state == "answered" and $a[.id] then {answer: $a[.id]} else {} end)))}')"
         elif [[ "$path" =~ ^/go/([A-Za-z0-9._-]+)$ && "$path" != *..* ]]; then
             go "${BASH_REMATCH[1]}"
         else

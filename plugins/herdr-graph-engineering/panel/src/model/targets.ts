@@ -7,7 +7,7 @@ import {platform} from '../platform/index.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
 import {cardId} from './lane-next.js';
-import {hasLiveRequest, openRequests} from './requests.js';
+import {answerable, hasLiveRequest, openRequests} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Intent} from '../state/intent.js';
 import type {Popup} from '../state/update.js';
@@ -17,10 +17,10 @@ import {buttonOff, focusTarget} from './button-state.js';
 
 export {focusTarget};
 
-/** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
+/** Whether the lane holds an open request that an answer settles (model/requests.ts): the graph tab's dot, the a button. */
 export function asksUser(lane: Lane | null): boolean {
   if (!lane) return false;
-  return openRequests(lane).length > 0;
+  return answerable(lane).length > 0;
 }
 
 /** A report file of a lane: a node's ref that is a file path, joined to the lane root when relative. */
@@ -50,6 +50,8 @@ export interface Button {
   readonly intent: Intent;
   /** Why it does nothing now (model/button-state.ts buttonOff): it is grey, and a press says this. */
   readonly off?: string;
+  /** "#489" in its text, when that pull request conflicts (model/pr-mark.ts). */
+  readonly conflict?: string;
 }
 
 /** A button with the reason it does nothing now, when there is one. */
@@ -76,7 +78,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
   }
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
-  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
+  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}, ...(pr.conflict ? {conflict: `#${pr.number}`} : {})});
   // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
   // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);
@@ -180,6 +182,9 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
   // a panel alert is information: nothing to start
   if (row.dismiss.kind === 'orch' && row.dismiss.alert) return [{text: DISMISS_MARK, intent: {type: 'close'}}];
+  // a prepared terminal, and an agent that waits in its own pane: only its [focus] (ui/RowView.tsx)
+  if (row.kind === 'title' && row.terminal !== undefined) return [];
+  if (row.ref?.kind === 'block') return [];
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it
   const start: Button = row.open !== undefined

@@ -23,7 +23,7 @@ pcalls() { cat "$P_TMP/calls.log"; }
 
 pstate idle
 pg session set --key pane --value w1:p1 >/dev/null
-pg session add --list needs --text "Reload" --prompt "/reload-plugins" >/dev/null
+pg session add --list needs --person access --text "Reload" --prompt "/reload-plugins" >/dev/null
 
 echo "== prompt: each outcome of [send] says why and what next =="
 pstate working

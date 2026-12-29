@@ -14,6 +14,8 @@
 # the files an agent names with its ask (its FILE: lines)
 # shellcheck source-path=SCRIPTDIR source=files.sh
 . "${BASH_SOURCE[0]%/*}/files.sh"
+# shellcheck source-path=SCRIPTDIR source=askwords.sh
+. "${BASH_SOURCE[0]%/*}/askwords.sh"
 
 CLAIM_JQ='
     def nothing: {kind: "none", result: "", ref: "", name: "", line: ""};
@@ -44,7 +46,7 @@ CLAIM_JQ='
 # other line stays a word of the agent.
 # A RESULT question line says that the agent asks: without an ask at the end of the turn, its last
 # marker line anywhere in the turn is the ask (asked_of).
-ASK_JQ='
+ASK_JQ="$ASK_WORDS_JQ"'
     def ask_deco: test("^\\s*$") or test("───") or test("^\\s*[✻✽✶✳✢✦∗]\\s") or test("^\\s*[│╭╰]");
     def ask_body: sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | gsub("\\*\\*"; "") | sub("\\s+$"; "");
     def ask_marker: ask_body | test("^(NEED|ASK|QUESTION)( [A-Z][A-Z0-9_-]*)*:\\s+\\S");
@@ -83,6 +85,16 @@ ASK_JQ='
     def with_files($marks; $a; $b):
         (reduce ($marks[] | select(.at >= $a and .at < $b) | .file | values) as $f ([]; if any(.[]; .path == $f.path) then . else . + [$f] end)) as $f
         | if ($f | length) > 0 then . + {files: $f} else . end;
+    # the ask at marker $m, up to $e: with the marker lines right before it (only their own lines and blank ones
+    # between) they are several asks, numbered in order. A data request stands alone
+    def asks_at($m; $e; $tool):
+        . as $t
+        | (reduce ([range(0; $m) | . as $i | select(($t[$i] | ask_marker) and (any($tool[]; . == $i) | not))] | reverse[]) as $i ({on: true, at: [$m]};
+              if .on and ([range($i + 1; .at[0]) | select(($t[.] | ask_protocol) or (. as $x | any($tool[]; . == $x)))] | length) == 0
+                 and ([$t[$i + 1:.at[0]][] | ask_deco] | (index(true) // length) as $b | all(.[$b:][]; .))
+              then .at = [$i] + .at else .on = false end) | .at) as $at
+        | (if any($at[]; $t[.] | ask_body | test("^NEED DATA:")) then [$m] else $at end) as $at
+        | [range(0; $at | length) as $k | $t[$at[$k]:($at[$k + 1] // $e)] | map(select(ask_deco | not)) | ask_text] | number_asks;
     def askof:
         . as $t
         | ($t | ask_tools) as $tool
@@ -94,7 +106,7 @@ ASK_JQ='
             | (if $m == null then null else
                   ([range($m + 1; $t | length) | select(stop(.))] | first // ($t | length)) as $e
                   | if all(range($e; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol))
-                    then {at: $m, text: ($t[$m:$e] | ask_text)} else null end
+                    then {at: $m, text: ($t | asks_at($m; $e; $tool))} else null end
               end) as $mk
             | if $mk != null then $mk
               elif ($c[-1] as $l | all(range($l + 1; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol)))
@@ -111,7 +123,7 @@ ASK_JQ='
             | ([range(0; $t | length) as $i | select(any($tool[]; . == $i) | not) | select($t[$i] | ask_marker) | $i] | last) as $m
             | if $m == null then null else
                 ([range($m + 1; $t | length) | . as $i | select(($t[$i] | ask_deco) or ($t[$i] | ask_protocol) or any($tool[]; . == $i) or ($t[$i] | test("^\\s*[⏺●•◦▪⬤]")))] | first // ($t | length)) as $e
-                | {at: $m, text: ($t[$m:$e] | ask_text)} end
+                | {at: $m, text: ($t | asks_at($m; $e; $tool))} end
           end;
     def askclaim: nothing + {kind: "question", result: "question", ref: .text, ask: .text, line: ""};'
 
@@ -173,8 +185,69 @@ screen_ask() {
         | if $a == null then {} else {ask: $a.text} | with_files($marks; $start; $box) end'
 }
 
-# same_ask A B: 0 when both are one ask, as the readers above write it (no bold, one space, 300 characters)
-same_ask() { jq -ne --arg a "$1" --arg b "$2" "$CLAIM_JQ$ASK_JQ"'([$a] | ask_text) == ([$b] | ask_text)' >/dev/null 2>&1; }
+# same_ask A B: 0 when both are one ask, as the readers above write it (no bold, one space, 300 characters), or
+# when one holds each ask of the other (report.sh gave them with their options and numbers)
+same_ask() {
+    jq -ne --arg a "$1" --arg b "$2" "$CLAIM_JQ$ASK_JQ"'
+        def one: ask_body | gsub("\\s+"; " ");
+        def each: [one | splits("(^| )\\([0-9]+\\) ") | select(. != "") | .[0:300]];
+        def holds($x; $y): ($y | each) as $p | ($p | length) > 0 and all($p[]; . as $q | $x | one | contains($q));
+        holds($a; $b) or holds($b; $a)' >/dev/null 2>&1
+}
+
+# file_ask PATH: the question that a report holds, for an agent that gave only its path (an old brief, another
+# client): the part under a heading such as "Question", "Open questions" or "For the owner", else each paragraph
+# that ends with "?" or is a NEED line. Several are numbered. It is data: at most 200000 bytes are read, code
+# blocks and control characters go, 9 asks of 300 characters and 1200 in all. A text like a secret gives nothing
+file_ask() {
+    local out
+    case "$1" in /*) ;; *) return 0 ;; esac
+    [ -f "$1" ] && [ -r "$1" ] || return 0
+    out="$(head -c 200000 "$1" | jq -Rrs "$ASK_WORDS_JQ"'
+        def clean: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("[\\p{Cc}\\p{Cf}]"; "");
+        def head: capture("^#{1,6}\\s+(?<t>.*)$") // capture("^\\*\\*(?<t>[^*]+)\\*\\*:?\\s*$") // null | if . == null then null else .t end;
+        def asks_head: test("^[\\s0-9.)*]*((the|my|an?|your)\\s+)?((open|unresolved)\\s+)?questions?\\b[^?]*$|^[\\s0-9.)*]*for the (owner|user)\\b"; "i");
+        # a list item, and its text without its marks (their patterns stand outside the reduce: tests/section-lint.sh)
+        def is_item: test("^\\s*([-*+]|[0-9]{1,2}[.)])\\s");
+        def item_text: sub("^[\\s>]*(([-*+]|[0-9]{1,2}[.)])\\s+)?(\\[[ xX]\\]\\s+)?"; "") | gsub("\\*\\*|`"; "") | sub("\\s+$"; "");
+        # blocks: {h: a heading, or null; t: the text of a paragraph or a list item, on one line}
+        ([split("\n")[] | sub("\r$"; "") | clean] as $ls | reduce $ls[] as $l ({code: false, new: true, out: []};
+            if $l | test("^\\s*(```|~~~)") then .code |= not | .new = true
+            elif .code then .
+            elif $l | test("^\\s*$") then .new = true
+            elif ([$l | head] | first // null) != null then .out += [{h: ($l | head), t: ""}] | .new = true
+            else ($l | is_item) as $item
+                | ($l | item_text) as $x
+                | if .new or $item then .out += [{h: null, t: $x}] | .new = false else .out[-1].t += " " + $x end
+            end) | .out) as $b
+        | ([range(0; $b | length) | select($b[.].h != null and ($b[.].h | asks_head))] | first) as $q
+        | (if $q == null then [] else
+              ([range($q + 1; $b | length) | select($b[.].h != null)] | first // ($b | length)) as $e
+              | [$b[$q + 1:$e][].t]
+              | if any(.[]; test("\\?")) then
+                    # a line with no question mark belongs to the ask before it: its options, its reason
+                    reduce .[] as $t ({out: [], lead: ""};
+                        if $t | test("\\?") then .out += [.lead + $t] | .lead = ""
+                        elif (.out | length) > 0 then .out[-1] += " " + $t else .lead += $t + " " end) | .out
+                elif length > 0 then [join(" ")] else [] end
+          end) as $part
+        | (if ($part | length) > 0 then $part
+           else [$b[] | select(.h == null) | .t | select(test("\\?[)\"_]*$") or test("^NEED [A-Z]+: \\S"))] end)
+        | map(select(only_path | not) | .[0:300]) | .[:9] | number_asks | .[0:1200]' 2>/dev/null)" || return 0
+    [ -z "$out" ] || looks_secret "$out" || printf '%s' "$out"
+}
+
+# claim_words CLAIM LANE-JSON: the claim; a question with no words gets those of the file it names (file_ask).
+# The file of a lane with a data mark is not read (references/data-rules.md)
+claim_words() {
+    local ref ask
+    ref="$(jq -r "$ASK_WORDS_JQ"'select(.result == "question" and ask_words == "") | if (.ref // "") != "" then .ref else .ask // "" end' <<<"$1" 2>/dev/null)" || ref=""
+    if [ -n "$ref" ] && jq -e '((.data.tags // []) | length) == 0' >/dev/null 2>&1 <<<"$2"; then
+        ask="$(file_ask "$ref")"
+        if [ -n "$ask" ]; then jq -c --arg a "$ask" '.ask = $a' <<<"$1"; return 0; fi
+    fi
+    printf '%s\n' "$1"
+}
 
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
 screen_of() { # agent [source] [lines]

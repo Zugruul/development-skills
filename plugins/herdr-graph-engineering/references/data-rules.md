@@ -205,12 +205,26 @@ The command word is then compared without its folder (`/usr/local/bin/sentry-cli
 - The marks it checks: in `none` and `protected` the confirmed marks; in `missing` and `unconfirmed` every built-in vendor with every tag, plus the file's marks. A marked source whose first part is a built-in name (`jira/acme`) marks that built-in vendor's hosts, MCP servers and commands: a call cannot tell instances apart.
 - What the session may reach: a call passes only when the session's profile covers every tag of the vendor. The session's profile is `HERDR_GRAPH_PROFILE`, and it counts only in state `protected`, for a profile with a known verify check, when the file `HERDR_GRAPH_VERIFY_FILE` holds `{"result": "VERIFIED", "profile": "<the same name>"}`. The started agent writes that file in its own verify check (section "Agent profiles at start"). A session with no verified profile covers no tag, so every marked vendor is denied to it. The guard also denies a write to the session's own verify file.
 - The message names the session's profile, the vendor and the tags: `DENIED by data rules: this session runs on no verified profile. It may not reach datadog data (phi, pii and baa). ...`
-- Input that is not JSON is denied. A call the guard cannot read in 8 s (each of its two parses, under `timeout` or `gtimeout` when one is on the PATH) is denied: a hook that runs past the client's limit (20 s) lets the call run. With no `jq` or `yq`, a call that may reach a vendor or the rule file is denied.
+- Input that is not JSON is denied. A call the guard cannot read in 8 s (each of the two parses of the complete check, under `timeout` or `gtimeout` when one is on the PATH) is denied, and so is a call with a part that needs a process of its own (a search program, a pane, a protected path) more than 10 s after the start: a hook that runs past the client's limit (20 s) lets the call run. With no `jq` or `yq`, a call that may reach a vendor or the rule file is denied.
 - Hooks: Claude Code and Codex run it as a `PreToolUse` hook (`hooks/hooks.json`, matcher `Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch|mcp__.*|shell|exec_command|local_shell|unified_exec|apply_patch|web_search`). Codex runs it only after the user trusts the hooks. OpenCode runs it in `tool.execute.before` (`opencode/herdr-graph.js`), which throws to stop the tool.
 - Leak guards (phase 6, section "Leak guards"): a commit or GitHub text from a marked lane's checkout with a PII shape is denied.
 - Limits of rule 1 for search roots: the guard knows the protected folder of the session's checkout, of the repository a root is in, and of the home (the state folder). A root above another repository (a parent folder of many checkouts) is checked against those only, so a protected folder of a third repository under it is not seen. A shell reader that is not in the list above (a script, `python -c`, `cat` of a file list) is not seen either.
 - Limits of every shell-text rule (rules 1, 2, 4 and 5, the verify-file rule, the leak guard): such a rule reads the text of the call. It cannot catch a computed subcommand (`$(printf ...)`, a variable that holds the word), a computed file path, an encoded call (`base64 -d | sh`), or a file written first and run later. The real controls are the write-tool rules (they read the path a tool writes, never its text) and the session coverage check (a session with no verified profile covers no tag, so a marked lane's agent never starts on it).
 - Limits: the guard is a hook, not a wall of the operating system. A script an agent writes and runs can still reach a vendor. The same holds for the typed line: a pty that an agent starts looks like a terminal to `data-rules.sh`, so the guard's pty and `setup` rules are what stop an agent from typing it; a spelling of the call that does not hold the literal name `data-rules` (a script the agent writes first, a link, a name built by `printf`) is not seen, also in one call. A pty wrapper (`script`, `expect`, `unbuffer`, `socat`, a Python `pty`) with a variable, a command substitution or `eval` is denied, because the guard cannot read the name in it. The pty wrapper counts behind every word that "The command word" skips (`timeout 60 script`, `sudo -u me script`, `bash -c "script ..."`, `{ script ...; }`, `then script`). What remains is a pty wrapper with no expansion that runs a link or a script by another name. A vendor command behind a wrapper or a runner that is not in "The command word", with no `--` before the command, is not matched. A vendor reached through a proxy host or a renamed MCP server is not matched: add the name to its `match`. It reads the rule file of the session's own environment (`XDG_CONFIG_HOME`, else `HOME`): a client started with another one reads another file. The engine starts lane agents with its own (`herdr tab create --env`).
+
+### The short check
+
+The complete check of a shell call starts 55 to 75 processes, and more for each part of a long call. So the guard first runs a short check: two parses in at most four programs (`cat`, `yq` when there is a rule file, `jq` under `timeout`). It has one answer, "harmless", and then the call passes. Any other result runs the complete check: another answer, an error, its time limit (2 s), a file it cannot read. It never refuses a call itself, and it keeps nothing between two calls: a stored answer would be a file that an agent could write.
+
+A call is harmless when all of this holds:
+
+- The input is one JSON value and a shell call. Its text has at most 16,000 characters, all of them printable ASCII, tabs or new lines. The session has no verify file.
+- The text, read without quotes and backslashes and in any case, holds none of the words that a refusal of rules 1, 2 and 5 or of a lane-agent rule needs (for example the name of this script, the protected folder, `herdr pane`, the lane-agent mark). The word alone sends the call to the complete check.
+- It holds no `git commit`, `git tag` or GitHub text command (the leak guard), and no program that reads or moves a folder tree (`find`, `rg`, `mv`, `tar`, ..., `grep -r`, `ls -R`, `cp -r`).
+- With a variable, a command substitution or `eval` in it, no part runs a pty wrapper.
+- Rule 4 finds no marked host and no marked command, with the same jq code as the complete check, for each state that the rule file can be in: its answer, and unconfirmed. So a mark of an everyday word (`make`, `vault`) counts too, and the short check needs no hash of the file.
+
+A new refusal rule for shell calls needs its word in the short check (`DR_SHORT_JQ`) and its cases in `tests/_guardcases.sh`. `tests/guard-compare.sh OLD-SCRIPTS NEW-SCRIPTS` compares two versions of the guard on every case and on generated calls. The three clients run the same script, so the short check is the same in each.
 
 ## The intake sanitizer
 
@@ -321,13 +335,13 @@ The request id is `<lane>-dr<n>`. The lane file records each request in `.data_r
 The NEEDS YOU item is a question of kind `data-request`, with the request id as its source. It names the lane, the node, the source and its tags, what, why, the profile that would fetch (or `none`: then an allow ends with `NO PROFILE`) and the anonymizer rules (the source's allow-list, the placeholders, the refusal check). Its options are `Allow once (Recommended)` and `Deny`. The lane shows `waits for data <id>`.
 
 - Only the user decides it. The orchestrator puts it to the user (auto-ask puts it in a dialog when AFK is off) and records the user's own words: `data-rules.sh allow --lane L --id ID --words "<their words>"`, or `data-rules.sh deny ...`.
-- It is never decided under AFK (tier 3): `allow` and `deny` refuse while AFK is on, and `lane.sh answer --by afk` refuses the question. A plain `lane.sh answer` of it is refused too: it would start nothing.
+- It is never decided by the orchestrator (reason `secret`): `allow` and `deny` refuse while AFK is on, the request then waits under NEEDS YOU, and `lane.sh answer --by afk|orchestrator` refuses the question. A plain `lane.sh answer` of it is refused too: it would start nothing.
 - The panel's `[x]` on it withdraws the request (state `withdrawn`): nothing is fetched.
 - **A standing rule.** Only the user's own command makes one, for one lane and one source: `data-rules.sh allow-fetch --lane L --source S --words "<their words>"`. It is saved in the rule file (`fetch_allow`), under the content hash, never under AFK. Nothing else makes one. Then each request of that lane for that source is allowed with no question.
 
 | Command | Prints | Exit |
 | --- | --- | --- |
-| `allow` | `ALLOWED <id>: profile P (kind) fetches; next: fetch.sh start ...`, or `NO PROFILE <id>: ...` (the request fails; tell the user) | 0, 6 refused (`NO WORDS`, `TIER 3`, `NOT OPEN`, `NO PROFILE`) |
+| `allow` | `ALLOWED <id>: profile P (kind) fetches; next: fetch.sh start ...`, or `NO PROFILE <id>: ...` (the request fails; tell the user) | 0, 6 refused (`NO WORDS`, `FOR THE USER`, `NOT OPEN`, `NO PROFILE`) |
 | `deny` | `DENIED <id>: denied by the user`. The lane agent is told `denied by the user`. | 0, 6 refused |
 | `allow-fetch` | `STANDING FETCH L S: ...` | 0, 2 usage, 3 `NOT CONFIRMED`, 6 nothing saved |
 
@@ -550,11 +564,12 @@ A lane has a mark, `.data: {tags, from}`, with tags from `phi`, `pii` and `baa`.
 
 1. `engine.sh start` reads the lane's mark and runs `kind.sh --data`.
 2. `NO ALLOWED PROFILE`: no tab and no agent start. The node waits with its start error, and the user gets one NEEDS YOU item, `No allowed profile: <lane> <node>`.
+   On a Claude Code profile, a marked lane also needs this plugin there: the engine runs `claude plugin list --json` with the profile's env. Not installed or disabled: no tab and no agent start, and one NEEDS YOU item, `Plugin not enabled: <lane> <node>`, names the profile and the command that fixes it. An answer it cannot read stops nothing: the verify check of step 5 always runs. Codex and OpenCode have only that check.
 3. It creates the tab with `herdr tab create --env` for each `ENV` line, `HERDR_GRAPH_PROFILE=<profile>`, `HERDR_GRAPH_VERIFY_FILE=<git common dir>/herdr-graph/protected/verify/<agent>.json`, and the engine's own `XDG_CONFIG_HOME` and `HOME`. So the agent's guard and its verify check read the engine's rule file.
 4. The owned agent entry records its profile (`owned[].profile`).
 5. For a marked lane, the engine waits for the verify file (`HERDR_GRAPH_VERIFY_WAIT` seconds, 30 by default). Only `VERIFIED` for that profile sends the brief, and the entry records `verified_at` (`lane.sh own --entry N --verified`).
 6. `MISMATCH`, `UNKNOWN`, a file of another profile, or no file: the engine disposes of the agent (`dispose.sh --data-rules`), the node waits with its start error, and the user gets one NEEDS YOU item, `Profile not verified: <lane> <node>`. No other profile is tried.
-7. When the node starts later (the user fixed the profile, then `engine.sh start --lane L --node N`), the engine removes the items `No allowed profile: <lane> <node>` and `Profile not verified: <lane> <node>` from NEEDS YOU. The lane's other items stay.
+7. When the node starts later (the user fixed the profile, then `engine.sh start --lane L --node N`), the engine removes the items `No allowed profile: <lane> <node>`, `Plugin not enabled: <lane> <node>` and `Profile not verified: <lane> <node>` from NEEDS YOU. The lane's other items stay.
 
 A lane with no mark starts as before, on the kind's default profile when the rule file has one, with no wait. Its session still gets `HERDR_GRAPH_PROFILE`, so the guard knows its profile once the agent's own check writes the file.
 
@@ -596,14 +611,14 @@ The tool guard denies a write to the session's own verify file (a write tool who
 
 ### Second opinions
 
-An AFK second opinion for a marked lane picks its kind with `kind.sh --scenario second-opinion --lane L` (the lane's mark counts). Start it on the profile that `kind.sh` prints, with the same steps as the engine:
+A second opinion for a marked lane picks its kind with `kind.sh --scenario second-opinion --lane L` (the lane's mark counts). Start it on the profile that `kind.sh` prints, with the same steps as the engine:
 
 1. Set the verify file: `HERDR_GRAPH_VERIFY_FILE=<git common dir>/herdr-graph/protected/verify/<agent name>.json`. Make the folder with mode 700 when it is missing, and remove that file before `herdr tab create`: an old file of an earlier agent must never count.
 2. Run `herdr tab create --env` for each `ENV` line, `HERDR_GRAPH_PROFILE=<the PROFILE kind.sh printed>` and `HERDR_GRAPH_VERIFY_FILE`, then start the agent.
 3. Wait for the file: `scripts/wait.sh --timeout 30 --file <that file>`.
-4. Give the agent the question only when the file holds `"result": "VERIFIED"` and `"profile": "<the PROFILE kind.sh printed>"`. Any other result, another profile or no file: stop the agent, and the decision waits for the user.
+4. Give the agent the question only when the file holds `"result": "VERIFIED"` and `"profile": "<the PROFILE kind.sh printed>"`. Any other result, another profile or no file: stop the agent, and take the option that can be undone.
 
-`NO ALLOWED PROFILE`: no second opinion, and the decision waits for the user.
+`NO ALLOWED PROFILE`: no second opinion; take the option that can be undone.
 
 ## Monitor marks
 
@@ -634,7 +649,7 @@ It prints `MATCH <tags> <names>`, or `NO MATCH <read>`. With `--approved` (a com
 
 A feeder is bash with no model, so it needs no profile. Its read still marks the lane before it runs (`feeder.sh`, with `PROBE_NO_PROFILE=1`), and it passes its read to each push (`--from-read`).
 
-`monitor.sh push` to a stream of a marked lane gives the stream a class, in `class.json` in the stream folder (`{class, tags}`):
+`monitor.sh push` to a stream of a marked lane gives the stream a class, in `class.json` in the stream folder (`{class, tags, lane}`; `lane` is the creation time of the lane that wrote it):
 
 | The push | Class | What is written |
 | --- | --- | --- |
@@ -643,9 +658,45 @@ A feeder is bash with no model, so it needs no profile. Its read still marks the
 
 A stream of a lane with no mark has no `class.json` and is written as before.
 
+The push writes `class.json` before the stream's meta, records and state. So a push that stops halfway leaves a stream with its lock, or a class with no records.
+
+A release opens only the records that it names:
+
+- A `released` push to a stream that holds other records is refused (`REFUSED: released push: ...`, exit 6), with nothing written. Other records are protected records, records with no class, and records of another lane of that name. To release that stream, delete it (`monitor.sh streams --monitor M --drop S`) and push again, or release another stream.
+- A push that is not released locks a `released` stream again, before its text. No later release opens it.
+- A `released` class ends with its lane: when a new lane takes the name, the class of the earlier lane opens nothing.
+
+A push to a lane whose file cannot be read is refused: its data mark is not known.
+
 ### The data pane
 
 The data pane locks a `protected` stream: its card and its zoom show only `protected (<tags>) · r reveals it for 5 minutes`. `r` on the focused stream reveals it for 5 minutes; `r` again, or the end of the 5 minutes, locks it again. A `released` stream shows as before, with `released` on its title line.
+
+The rule behind the lock: when it is not certain that text is free, it stays locked. A stream shows without a reveal only in two cases:
+
+- Its class is `released`, and the lane that the class names is the last lane of that name.
+- It has no `class.json`, and no data mark holds for it.
+
+So a stream also locks when `class.json` holds no class that can be read, and when it has data from before the lane's mark. `r` reveals each of them in the same way.
+
+A locked stream shows only its lock line: no title, no unit, no kind and no counts. This holds in the grid, the zoom and the data tab of the details. A lock that comes while the pane is paused applies at once; the data stays frozen.
+
+The scripts use the same rule (`src/stream.sh`; one table of cases, `tests/fixtures/stream-lock.json`, runs against both):
+
+- `monitor.sh streams --show S` refuses a locked stream (exit 6) with the same words, and prints no part of it.
+- `monitor.sh streams` and `--json` show the lock in place of the kind and the title. The record count, the bytes and the times stay.
+
+A streams folder goes by the lane's name, and a new lane can take the name of a closed or cleared one. These marks hold for a stream:
+
+- The mark of the open lane, for every stream of the name.
+- The mark of the lane that the stream was made in: the last lane of the name made before the stream. So a plain lane has no lock from an earlier lane with a mark, also after it closes.
+- Every mark of the name, when the creation time of the stream, or that lane, is not known.
+
+The pane reads the lanes from `view-panel.json`, else `view.json`. A cleared lane is in no view, so the pane reads its file in `closed/cleared/`. A close never overwrites the closed file of an earlier lane of the name: that file moves to `closed/cleared/` first.
+
+What cannot be read counts as marked: a lane file, a cleared file, the folder of the cleared files, a view that was never read, and a stream whose lane has no file. The pane tries a failed read again at each pass, so the lock goes when the read works. A cleared file cannot be read when it is not whole YAML of the form that the scripts write, or when it names no lane. The pane has its own strict reader for it (`panel/src/model/lane-yaml.ts`), which refuses each file that `yq` refuses.
+
+A `released` class that an older plugin version wrote names no lane. Its stream shows as locked until the next released push. That push writes the lane into the class when the stream is no older than the lane and all its records pass the check of the release; a running feeder does it with no step of yours. Else the push is refused as above. On a closed lane no push comes: the stream stays locked until its grace ends, and `r` reveals it.
 
 While a reveal is on, the pane writes `${XDG_STATE_HOME}/herdr-graph/data-reveal/<pid>.json` (`{lane, stream, until}`) before it draws the stream, and removes it at the end and when the pane exits. A `panel:` probe is `refused` while any such file is in force (a file that does not parse counts as in force). So no agent reads a revealed screen.
 
@@ -662,10 +713,10 @@ These rules keep a marked lane's text out of the places that are not protected.
 | Where | Rule |
 | --- | --- |
 | Questions | `lane.sh ask --kind agent|human|failed` on a marked lane writes the text to `protected/questions/<lane>-<id>.md` (folder 700, file 600). The lane file, the view, NEEDS YOU and the orchestrator get only `<node> asks a question (protected: <tags>). Open pane <id> to read and answer it ...`, with `protected: true` and the file as its `ref`. |
-| AFK | A marked lane's question never gets an AFK answer (`lane.sh answer --by afk`, exit 6), and `decide.sh add` refuses `answer`, `choice`, `human-node`, `no-post` and `startup-answer` on it (exit 6, `PROTECTED LANE`). It parks under NEEDS YOU for the user. |
+| Decisions | A marked lane's question never gets an answer of the orchestrator (`lane.sh answer --by afk|orchestrator`, exit 6), and `decide.sh add` refuses `answer`, `choice`, `human-node`, `no-post` and `startup-answer` on it (exit 6, `PROTECTED LANE`). It is an item for the user (`secret`), with AFK on and off. |
 | RESULT refs and notes | `lane.sh node --ref` and `--note` of a marked lane go through the placeholders (`scrub`). |
 | Review summary | `review-table.sh` on a marked lane shows each finding as `protected finding (<tags>)` with its severity, and the whole block through the placeholders. |
-| Action items | The engine puts each action item and split part of a marked lane through the placeholders before NEEDS YOU and the brief of the follow-up lane. |
+| Action items | The engine puts each action item and split part of a marked lane through the placeholders before NEEDS YOU and the brief of the follow-up lane. Its open findings at the review round limit are one item for the user (`secret`): they get no lane. |
 | Feedback loop | `feedback.sh add --lane L` exits 4 (`PROTECTED LANE`) for a marked lane, and `feedback.sh due` is never due for it. |
 | Commits and GitHub | The tool guard denies `git commit`, `git tag` and `gh pr|issue|release create|edit|comment|review` from the checkout of a marked lane (its branch) when the call's text, or a file it names after `-F`, `--file` or `--body-file`, holds a PII shape (an email, a phone number, an SSN, a name with a title, a long number). Trailer lines (`Co-Authored-By:`, `Signed-off-by:`, `Reviewed-by:`, `Acked-by:`, `Tested-by:`, `Helped-by:`) are exempt. `data-rules.sh leak-check --lane L` checks a text the same way (exit 3, one `PROTECTED TEXT line N: <kinds>` line each, never the value). |
 | Logs | The audit of phase 6: the lane history and events take the text above, so they hold the protected pointer and the placeholders. The gh call log (`HERDR_GRAPH_GH_LOG=on`) keeps only the first two arguments of each call. |

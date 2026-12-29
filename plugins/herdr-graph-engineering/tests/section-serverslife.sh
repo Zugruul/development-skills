@@ -55,4 +55,55 @@ out="$(sl servers check)"
 check "a local server whose worktree is gone goes, and the command says it" "REMOVED local - tree" "$out"
 check_eq "one with no worktree stays" ":free: :open:" "$(sl_ids)"
 
+echo "== servers life: a report that names a local server which is not in the list =="
+rm -f "${SL_STATE:?}/servers.json"
+perl -MIO::Socket::INET -e '@s = map { IO::Socket::INET->new(Listen => 20, LocalAddr => "127.0.0.1") or die } 1..2; $c = IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1") or die; $p = $c->sockport; close $c;
+    open F, ">", "$ARGV[0].tmp"; print F join(" ", (map { $_->sockport } @s), $p), "\n"; close F; rename "$ARGV[0].tmp", $ARGV[0]; alarm 300; sleep 1 while 1' "$SL_TMP/ports" &
+SL_PERL=$!
+for _ in $(seq 100); do [ ! -s "$SL_TMP/ports" ] || break; sleep 0.1; done
+read -r SL_ONE SL_TWO SL_SHUT <"$SL_TMP/ports"
+sl_lane() { # lane state: a lane whose node impl runs, with its report file
+    printf 'lane: %s\nrepo: %s\nstate: %s\npattern: solo\nhistory: []\ngraph: {impl: {agent: implementer}}\nnodes: {impl: {status: running, run: r1, output: %s}}\n' \
+        "$1" "$SL_SHOP" "$2" "$SL_TMP/$1.md" >"$SL_SHOP/.git/herdr-graph/$1.yaml"
+}
+sl_report() { local l="$1"; shift; sl report --repo "$SL_SHOP" --lane "$l" --node impl --run r1 "$@"; }
+sl_urls() { jq -r '[.servers[] | "\(.type):\(.id):\(.lane):\(.links | map(.url) | join(","))"] | sort | join(" ")' "$SL_STATE/servers.json" 2>/dev/null; }
+sl_lane rep working
+printf 'Try http://localhost:%s/cart?token=abc or http://127.0.0.1:%s, not http://localhost:%s, https://a.example.test:%s or http://localhost.example.test:%s.\n' "$SL_ONE" "$SL_ONE" "$SL_SHUT" "$SL_TWO" "$SL_TWO" >"$SL_TMP/rep.md"
+out="$(sl_report rep --result pass --ref abc1234)"
+check "it is registered, and one line says it" "SERVER ADDED local - rep  http://localhost:$SL_ONE" "$out"
+check "the report itself is recorded" "REPORTED rep impl pass" "$out"
+check_eq "once, with its lane, and only the address (no path, no key)" "local:rep:rep:http://localhost:$SL_ONE" "$(sl_urls)"
+sl_lane rep2 working
+printf 'http://0.0.0.0:%s and http://localhost:%s\n' "$SL_TWO" "$SL_ONE" >"$SL_TMP/rep2.md"
+sl servers add --type local --id rep2 --repo "$SL_SHOP" --lane rep2 --link "http://localhost:$SL_SHUT" >/dev/null
+out="$(sl_report rep2 --result question --ref "$SL_TMP/rep2.md" --ask "NEED DECISION: is it right?")"
+check "a second server of a lane has its port in its id; one that is in the list is not added" "SERVER ADDED local - rep2-$SL_TWO  http://127.0.0.1:$SL_TWO" "$out"
+check_eq "... three servers" "3" "$(jq '.servers | length' "$SL_STATE/servers.json")"
+rm -f "${SL_STATE:?}/servers.json"
+sl_lane rep3 working
+: >"$SL_TMP/rep3.md"
+out="$(sl_report rep3 --result question --ref "$SL_TMP/rep3.md" --ask "NEED DECISION: look at http://localhost:$SL_ONE")"
+check "the ask of a question counts too" "SERVER ADDED local - rep3" "$out"
+rm -f "${SL_STATE:?}/servers.json"
+sl_lane rep4 closed
+cp "$SL_TMP/rep.md" "$SL_TMP/rep4.md"
+sl_report rep4 --result pass --ref abc1234 >/dev/null
+check_eq "a closed lane gets no server" "" "$(sl_urls)"
+rm -f "${SL_STATE:?}/servers.json"
+mkdir -p "$SL_SHOP/.claude/ui-hub"
+printf '%s\n' "$SL_ONE" >"$SL_SHOP/.claude/ui-hub/port"
+sl_lane rep5 working
+printf 'answer on http://localhost:%s/ and test http://localhost:%s/\n' "$SL_ONE" "$SL_TWO" >"$SL_TMP/rep5.md"
+sl_report rep5 --result question --ref "$SL_TMP/rep5.md" --ask "NEED DECISION: http://localhost:$SL_ONE" >/dev/null
+check_eq "the page of the ui-design hub is no server to test" "local:rep5:rep5:http://localhost:$SL_TWO" "$(sl_urls)"
+rm -rf "${SL_SHOP:?}/.claude" "${SL_STATE:?}/servers.json"
+sl_lane rep6 working
+sed -i.bak 's/status: running/status: done/' "$SL_SHOP/.git/herdr-graph/rep6.yaml"
+cp "$SL_TMP/rep5.md" "$SL_TMP/rep6.md"
+out="$(sl_report rep6 --result pass --ref def5678)"
+check "a late report" "LATE rep6 impl pass" "$out"
+check "... adds its servers too" "SERVER ADDED local - rep6 " "$out"
+kill "$SL_PERL" 2>/dev/null; wait "$SL_PERL" 2>/dev/null
+
 rm -rf "${SL_TMP:?}"

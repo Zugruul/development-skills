@@ -6,6 +6,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr
 
+### v0.11.5 — 2026-12-27
+
+- fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
+
 ### v0.11.4 — 2026-12-14
 
 - fix(herdr-graph-engineering): offer "Same lane, new Git worktree" when a lane needs another checkout (#957) (`b55a636b`)
@@ -64,6 +68,114 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr): add the herdr and herdr-development-skills plugins (`c4c151cc`)
 
 ## herdr-graph-engineering
+
+### v0.165.2 — 2026-12-28
+
+- fix(herdr-graph-engineering): no agent starts on a Claude profile where this plugin is missing or disabled (#1137) (`4947ae39`)
+
+### v0.165.1 — 2026-12-28
+
+- fix(herdr-graph-engineering): a question of an agent stands in words, several asks are numbered, and a document is only an extra (#1136) (`54849fc2`)
+
+### v0.165.0 — 2026-12-28
+
+- feat(herdr-graph-engineering): a red * after the number of a pull request that has a merge conflict (#1135) (`5d519680`)
+
+### v0.164.2 — 2026-12-27
+
+- fix(herdr-graph-engineering): with AFK on, what only you can do is a real NEEDS YOU item again (#1134) (`deb00e25`)
+
+### v0.164.1 — 2026-12-27
+
+- fix(herdr-graph-engineering): one retry gives one advice note, and a note is never a retry or a review round (#1133) (`243161a5`)
+
+### v0.164.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): the orchestrator decides and moves on; it queues nothing for the user (#1132) (`db4745aa`)
+
+### v0.163.1 — 2026-12-27
+
+- fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
+
+### v0.163.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): a step that needs the user opens in a pane below the chat (#1122) (`8db3df00`)
+
+### v0.162.0 — 2026-12-27
+
+- fix(herdr-graph-engineering): SERVERS holds a server that is not a web page, with its true state and its end (#1130) (`f2fd566a`)
+
+### v0.161.0 — 2026-12-27
+
+- feat(herdr-graph-engineering): the SERVERS section of the panel opens and closes as NEEDS YOU does (#1129) (`5e155f4e`)
+
+### v0.160.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): the orchestrator registers each server that it starts (#1128) (`471bbbf1`)
+
+### v0.160.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): a guided set-up for the steps that only the user can do (#1127) (`16d831ad`)
+
+### v0.159.3 — 2026-12-26
+
+- fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
+
+### v0.159.2 — 2026-12-26
+
+- fix(herdr-graph-engineering): pr-ci.sh sees the gate policy of the pull request's lane (#1124) (`8c2309ba`)
+
+### v0.159.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): a lane whose name was used before starts, and a refused queued lane is an event (#1123) (`eec7c94a`)
+
+### v0.159.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): the gate policy is in each brief, and a preset moves browser tests to the CI (#1121) (`8a5fc0fa`)
+
+### v0.158.2 — 2026-12-26
+
+- fix(herdr-graph-engineering): a lane start survives a busy computer and says when it is late (#1119) (`7700db9c`)
+
+### v0.158.1 — 2026-12-26
+
+- fix(herdr-graph-engineering): a protected stream stays locked when it is not certain that its text is free (#1116) (`9e32febe`)
+
+### v0.158.0 — 2026-12-26
+
+- feat(herdr-graph): the servers list shows ports, opens them with one press, and names the environment (#1120) (`ac6bda3e`)
+
+### v0.157.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): an agent that waits in its own pane shows under needs you, with focus only (#1117) (`9d687717`)
+
+### v0.156.4 — 2026-12-24
+
+- fix(herdr-graph-engineering): a queued lane that starts moves at once, under one claim (#1114) (`dd538bc7`)
+
+### v0.156.3 — 2026-12-24
+
+- fix(herdr-graph-engineering): a protected stream has its lock before its first text (#1113) (`ac7ea33a`)
+
+### v0.156.2 — 2026-12-24
+
+- perf(herdr-graph-engineering): an agent start runs as a job outside the tick lock (#1111) (`c6934388`)
+
+### v0.156.1 — 2026-12-24
+
+- fix(herdr-graph-engineering): a done lane goes back to working for a new done item or a rerun (#1112) (`ce60b32c`)
+
+### v0.156.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): numbered chat rules, and a hook that stops a foreground wait in the orchestrator's chat (#1110) (`71619c43`)
+
+### v0.155.1 — 2026-12-23
+
+- perf(herdr-graph-engineering): a faster tool guard, with the same decisions (#1109) (`d1f990ea`)
+
+### v0.155.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): one command starts a lane with its gate policy; solo runs focused tests (#1108) (`63cef3a3`)
 
 ### v0.154.2 — 2026-12-23
 
@@ -2054,6 +2166,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.7.0 — 2026-12-26
+
+- feat(ui-design): a note on a design takes images (#1125) (`78c33294`)
+
+### v0.6.1 — 2026-12-26
+
+- fix(ui-design): the accessibility bar has a Select all button (#1126) (`d780ad82`)
+
+### v0.6.0 — 2026-12-26
+
+- feat(ui-design): calmer ui-mode pages, and a waiting design opens with one click (#1118) (`ef499361`)
 
 ### v0.5.2 — 2026-12-20
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # hook.sh -- the client hooks (hooks/hooks.json): what an agent's own client says, as it happens.
-# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send     (the hook's JSON on stdin)
+# Usage: hook.sh stop|prompt|ask|ask-done|permission|denied|stop-failure|tool|send     (the hook's JSON on stdin)
 # These hooks load in every chat where the plugin is enabled, so a pane that is neither a lane
 # agent's nor the orchestrator's leaves after one file test, with no tool run (src/panes.sh).
 #
@@ -16,11 +16,20 @@
 #                 tool is AskUserQuestion (Claude Code), request_user_input (Codex) or question
 #                 (OpenCode, through opencode/herdr-graph.js). An answer the user gave there counts
 #                 as a message of the user's
-#   permission    the tool an approval is asked for
+#   permission    the tool an approval is asked for. Only the user answers it, in the agent's pane
+#   denied        an action that the auto mode check of Claude Code refused (PermissionDenied; Codex and OpenCode
+#                 have no such event). It has a file of its own beside the claim, <node>.refused.json, as the
+#                 stop event writes the claim again: the last refusal in plain words, the count of this turn
+#                 and a hash of each full command of this run. view.sh shows it as a NEEDS YOU item once the
+#                 turn ended. A new turn ends the item; the hashes stay until the node's next run. The hook
+#                 prints nothing: it never asks for a retry
 #   stop-failure  the client's own error (rate limit, login, ...)
 #   tool          a shell call ended: a pull request it closed (gh pr close) is attached to the lane
 #   send          (also in the orchestrator's pane) before a shell call that runs herdr agent prompt or the
 #                 like: the target's next message is not the user's (src/herdr.sh send_mark)
+#                 In the orchestrator's pane only: a foreground wait of 5 s or more is denied (exit 2,
+#                 wait_guard below). OpenCode's plugin adds --client opencode. A pane that it makes by hand
+#                 for a step of the user is denied too (exit 2, pane_guard below)
 #   stop and tool attach each PR URL of a RESULT line, or closed, also outside a run (link_prs)
 #
 # In the orchestrator's pane:
@@ -31,6 +40,11 @@
 #           (never "still away?"), do what it asks, and name the afk off command. A click in the graph
 #           panel ([start], an answer, a close) is the user, there for that item: one question dialog
 #           with previews for it, and AFK stays on
+#           A session whose chat rules are older than this copy's (references/chat-rules.md) gets them
+#           with its next message, one time
+#   send    a command that waits 5 s or more in the foreground (src/waits.awk) is denied: the chat could
+#           answer nobody meanwhile. It only denies: it never answers allow and never changes a command.
+#           The client's own background, a subagent and the setting wait-guard off let it through
 HERE="${BASH_SOURCE[0]%/*}"
 # the start, for the operation time log (src/optime.sh): a builtin, before the first exit
 HOOK_T0="${EPOCHREALTIME:-}"
@@ -39,10 +53,36 @@ key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
 panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
 [ -f "$panes/$key.lane" ] || [ -f "$panes/$key.orch" ] || exit 0
 
-# before every shell call of a graph pane: one that names no herdr leaves with no tool run
+# manifest_version SCRIPTS-FOLDER: MV, the version of that copy of the plugin; builtins only
+manifest_version() {
+    local l=""
+    MV=""
+    while IFS= read -r l; do
+        [[ ! "$l" =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]] || { MV="${BASH_REMATCH[1]}"; return 0; }
+    done <"$1/../.claude-plugin/plugin.json"
+} 2>/dev/null
+# send_look: 0 when the call needs a look: it names herdr or, in the orchestrator's pane, a word of a wait
+# (src/wait-words). The client can still run the hook files of the version before an update, and only the
+# new copy knows its own words: while the engine loop runs another version, each call goes on to it
+# (copy_handover). Builtins only, as it runs before every shell call
+send_look() {
+    local w="" code="" mine=""
+    case "$input" in *herdr*) return 0 ;; esac
+    [ -f "$panes/$key.orch" ] || return 1
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        case "$input" in *"$w"*) return 0 ;; esac
+    done <"$HERE/src/wait-words"
+    IFS= read -r code <"$panes/../loop.code"
+    [ -n "$code" ] && [ "$code" != "$HERE" ] || return 1
+    manifest_version "$HERE"; mine="$MV"
+    manifest_version "$code"
+    [ -n "$MV" ] && [ "$MV" != "$mine" ]
+} 2>/dev/null
+# before every shell call of a graph pane: one that needs no look leaves with no tool run
 if [ "${1:-}" = send ]; then
     IFS= read -r -d '' input || :
-    case "$input" in *herdr*) ;; *) exit 0 ;; esac
+    send_look || exit 0
     exec <<<"$input" # read again below, or by the copy this hands over to
 fi
 HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
@@ -63,6 +103,8 @@ export HERDR_GRAPH_PANEL=1
 . "$HERE/src/result.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard --hook
 event="${1:-}"
@@ -93,6 +135,88 @@ send_hook() {
         case "$t" in '' | -*) ;; *[\$\`]*) send_mark _any ;; *) send_mark "$t" ;; esac
     done < <(field '.tool_input.command // .tool_input.cmd // "" | if type == "array" then join(" ") else tostring end' |
         grep -oE '(agent[[:space:]]+(prompt|send|send-keys)|pane[[:space:]]+(run|send-text|send-keys))[[:space:]]+[^[:space:]]+')
+}
+
+# wait_guard SESSION [--client opencode]: exits 2, with the reason for the chat on stderr, when this shell
+# call of the orchestrator's chat waits 5 s or more in the foreground. Else, also after an error, it says
+# nothing: the client and the other hooks (the data rules guard) decide as if this check were not there.
+wait_guard() {
+    local meta look limit client secs="" what="" act
+    # line 1: look or free, the limit that the client puts on the call (s, 0 none), the client; then the command
+    meta="$(jq -r '(.tool_input | objects) as $i | ($i.command // $i.cmd // "") as $c
+        | ([(if (.agent_id // "") != "" or $i.run_in_background == true or $i.background == true then "free" else "look" end),
+            (($i.timeout // $i.timeout_ms) | if type == "number" and . > 0 then . / 1000 else 0 end | tostring),
+            (if (.turn_id // "") != "" or ($c | type) == "array" then "codex" else "claude" end)] | join(" ")),
+          (if ($c | type) != "array" then $c | tostring
+           elif ($c[1] // "" | tostring | test("^-[a-z]*c$")) then $c[2] // "" | tostring
+           else [$c[] | tostring] | @sh end)' <<<"$input" 2>/dev/null)" || return 0
+    IFS=' ' read -r look limit client <<<"${meta%%$'\n'*}"
+    [ "$look" = look ] || return 0
+    [ "${3:-}" != opencode ] || client=opencode
+    IFS=$'\t' read -r secs what < <(LC_ALL=C awk -f "$HERE/src/waits.awk" <<<"${meta#*$'\n'}" 2>/dev/null)
+    wait_too_long "$secs" "$limit" || return 0
+    waitguard_active "$1" || return 0
+    # counted before the answer; a session that is locked is denied all the same
+    act="$(HERDR_GRAPH_LOCK_WAIT=5 bash "$HERE/session.sh" chat-rules stopped --session "$1" --value "$client" 2>/dev/null)"
+    wait_denial "$client" "$secs" "$what" >&2
+    [ "$act" != RULES ] || chat_rules_text >&2
+    exit 2
+}
+
+# pane_guard: exits 2, with the right command on stderr, when this shell call of the orchestrator's chat makes a pane by
+# hand for a step of the user: a pane below its own chat; a pane beside it with a command typed there in the same call; or
+# a command typed in a shell beside the chat. Every other use of a pane goes on: the tabs of the lanes, the pane of an
+# agent, the graph panel, a side pane. A script that the call only names is not opened: session.sh then refuses the item
+pane_guard() {
+    local text line w i verb dir at own="" down="" typed=() t tab
+    case "$input" in *pane*) ;; *) return 0 ;; esac
+    text="$(jq -r '(.tool_input | objects) as $i | ($i.command // $i.cmd // "")
+        | if type != "array" then tostring elif (.[1] // "" | tostring | test("^-[a-z]*c$")) then .[2] // "" | tostring else [.[] | tostring] | @sh end' <<<"$input" 2>/dev/null)" || return 0
+    while IFS= read -r line; do
+        IFS=$'\037' read -r -a w <<<"$line"
+        i=0
+        while [ "$i" -lt "${#w[@]}" ]; do
+            case "${w[i]}" in --session | --machine | --remote | --remote-keybindings) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
+        done
+        [ "${w[i]:-}" = pane ] || continue
+        verb="${w[i + 1]:-}" dir="" at="" i=$((i + 2))
+        while [ "$i" -lt "${#w[@]}" ]; do
+            case "${w[i]}" in
+                --direction) dir="${w[i + 1]:-}"; i=$((i + 1)) ;;
+                --direction=*) dir="${w[i]#*=}" ;;
+                --pane) at="${w[i + 1]:-}"; i=$((i + 1)) ;;
+                --pane=*) at="${w[i]#*=}" ;;
+                --ratio | --cwd | --env | --right-click) i=$((i + 1)) ;;
+                -*) ;;
+                *) [ -n "$at" ] || at="${w[i]}" ;;
+            esac
+            i=$((i + 1))
+        done
+        case "$verb" in
+            split)
+                # with no pane it is the own one
+                case "$at" in '' | "$HERDR_PANE_ID" | \$HERDR_PANE_ID | \$\{HERDR_PANE_ID*) own=1; [ "$dir" != down ] || down=1 ;; esac ;;
+            run | send-text) typed+=("$at") ;;
+        esac
+    done < <(LC_ALL=C awk -v calls=1 -f "$HERE/src/waits.awk" <<<"$text" 2>/dev/null)
+    if [ -z "$down" ]; then
+        [ "${#typed[@]}" -gt 0 ] || return 0
+        if [ -z "$own" ]; then
+            # shellcheck source=src/userpane.sh
+            . "$HERE/src/userpane.sh"
+            tab="$(hx pane get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.pane.tab_id // ""' 2>/dev/null)"
+            [ -n "$tab" ] || return 0
+            for t in ${typed[@]+"${typed[@]}"}; do
+                case "$t" in '' | "$HERDR_PANE_ID" | *[!A-Za-z0-9:_-]*) continue ;; esac
+                [ "$(hx pane get "$t" 2>/dev/null | jq -r '.result.pane.tab_id // ""' 2>/dev/null)" = "$tab" ] && [ "$(pane_state "$t")" = shell ] && own=1
+            done
+            [ -n "$own" ] || return 0
+        fi
+    fi
+    # shellcheck source=src/userpane.sh
+    . "$HERE/src/userpane.sh"
+    printf 'STOPPED: %s. Now: bash %s add --title T --why W --does TEXT --cwd DIR --cmd C. A program that a person only watches: terminal.sh side. Another agent: a pane at the right, or a tab of its own\n' "$ONE_WAY" "$HERE/terminal.sh" >&2
+    exit 2
 }
 
 # from_user AGENT [MESSAGE]: 0 when the user typed this message, or (no MESSAGE) answered the dialog. Not the
@@ -158,8 +282,61 @@ link_prs() {
     done
 }
 
+# masked: stdin with its secrets replaced (src/probe.sh), then cut: an argument of a program has a size limit
+# (Linux: 128 KB), and a tool input can be larger. The cut leaves more than the 200 characters that are kept.
+masked() { local s; s="$(probe_mask)"; printf '%s' "${s:0:2000}"; }
+
+# action_text: the command, file or address of a tool call, in full
+action_text() {
+    field '.tool_input | if type == "object" then (.command // .cmd // .file_path // .notebook_path // .path // .url // .query // "") | if type == "array" then map(tostring) | join(" ") else tostring end else "" end'
+}
+
+# action_json PROTECTED: the action of a tool call: {action, ref}. action: plain words, then the command, file
+# or address; ref: the tool and the same. A protected lane keeps only what kind of action it is. A text
+# that cannot be read leaves the name of the tool, so that a refusal is never lost.
+action_json() {
+    jq -cn --arg t "$(field '.tool_name // "" | tostring | .[0:200]')" --arg d "$(action_text | masked)" --arg p "$1" '
+        def cut: gsub("[\r\n\t]+"; " ") | .[0:200];
+        ({bash: "Run a command", shell: "Run a command", exec_command: "Run a command", local_shell: "Run a command", unified_exec: "Run a command",
+          edit: "Change a file", multiedit: "Change a file", notebookedit: "Change a file", apply_patch: "Change a file", write: "Write a file",
+          read: "Read a file", grep: "Search in files", glob: "Search for files", webfetch: "Open a web page", websearch: "Search the web", web_search: "Search the web",
+          external_directory: "Use a folder outside the checkout", task: "Start a subagent", agent: "Start a subagent"}[$t | ascii_downcase]
+         // (if $t == "" then "Use a tool" else "Use the tool \($t)" end)) as $label
+        | {action: ((if $p == "" and $d != "" then "\($label): \($d)" else $label end) | cut),
+           ref: ("\(if $t == "" then "a tool" else $t end): \(if $p == "" then $d else "(protected)" end)" | cut)}' || printf '{"action":"Use a tool","ref":"a tool"}'
+}
+
+# denied_note OUT RUN PROTECTED: one more refused action into OUT. Two refusals can come at once: a lock of its own
+denied_note() {
+    local l="${1%.json}.lock" i=0 act sum full old
+    act="$(action_json "$3")"
+    # the hash is of the full text, not masked and not cut
+    full="$(action_text)"; [ -n "$full" ] || full="$(field '.tool_input | tojson')"
+    sum="$(printf '%s' "$full" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d" " -f1)"
+    mkdir -p "${1%/*}" || return 0
+    until lock_mkdir "$l"; do
+        # a lock whose hook was stopped (20 s is its time limit) is taken over
+        [ -z "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rm -rf "${l:?}"
+        i=$((i + 1)); [ "$i" -lt 100 ] || return 0
+        sleep 0.1
+    done
+    old="$(jq -c --arg r "$2" 'objects | select(.run == $r)' "$1" 2>/dev/null)" || old=""
+    jq -c --arg run "$2" --arg at "$(now)" --arg sum "$sum" --arg p "$3" --arg reason "$(field '.reason // "" | tostring' | masked)" \
+        --argjson old "${old:-null}" '
+        ($old // {}) as $o
+        # no verdict of the check: nobody judged the action
+        | ($reason | test("^(Auto mode could not evaluate this action|Classifier unavailable)") | not) as $judged
+        | {kind: "refused", source: "denied-hook", run: $run, at: $at, open: true, action, judged: $judged,
+           # a protected lane keeps only the name of the rule, which holds no text of the lane
+           reason: ($reason | gsub("[\r\n\t]+"; " ") | if $p == "" or ($judged | not) then .[0:200] else (capture("^(?<r>\\[[^\\]]{1,80}\\])").r // "") end),
+           count: ((if $o.open == true then $o.count else 0 end) + 1), total: (($o.total // 0) + 1),
+           sums: ((($o.sums // []) - [$sum]) + [$sum] | .[-100:])}' <<<"$act" >"$1.$$" && mv "$1.$$" "$1"
+    rm -f "$1.$$"
+    lock_rmdir "$l"
+}
+
 lane_hook() {
-    local ref repo lane node agent file run dir out claim bg said ask live=""
+    local ref repo lane node agent file run dir out claim bg said ask act protected refused live=""
     ref="$(cat "$panes/$key.lane" 2>/dev/null)"
     repo="$(jq -r .repo <<<"$ref")" lane="$(jq -r .lane <<<"$ref")" node="$(jq -r .node <<<"$ref")" agent="$(jq -r .agent <<<"$ref")"
     file="$(lane_file "$repo" "$lane")"
@@ -172,7 +349,18 @@ lane_hook() {
     dir="$(lane_dir "$repo")"
     out="$(claim_file "$dir" "$lane" "$node")"
     jq -e . >/dev/null 2>&1 <<<"$input" || return 0
+    refused="${out%.json}.refused.json"
+    protected=""
+    case "$event" in permission | denied)
+        # the mask of secrets (probe_mask)
+        # shellcheck source=src/probe.sh
+        . "$HERE/src/probe.sh"
+        protected="$(read_json "$file" | jq -r '(.data.tags // []) | join(",")')" ;; esac
     case "$event" in
+        denied)
+            denied_note "$refused" "$run" "$protected"
+            signal
+            return 0 ;;
         stop)
             claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
@@ -185,20 +373,28 @@ lane_hook() {
                 said="$(jq -c --arg r "$run" 'select(.run == $r and .result == "question" and (.ask // "") != "") | {ask} + (if .files then {files} else {} end)' "$out" 2>/dev/null)"
                 if [ -z "$ask" ]; then
                     [ -n "$said" ] || said="$(screen_ask "$(screen_of "$agent")")"
-                elif [ -n "$said" ] && same_ask "$ask" "$(jq -r .ask <<<"$said")"; then said="$(jq -c 'del(.ask)' <<<"$said")"
+                elif [ -n "$said" ] && same_ask "$ask" "$(jq -r .ask <<<"$said")"; then
+                    # the longer one: report.sh gave it with its options and numbers
+                    said="$(jq -c --arg a "$ask" 'if (.ask | length) > ($a | length) then . else del(.ask) end' <<<"$said")"
                 else said=""; fi
                 [ -z "$said" ] || claim="$(jq -c --argjson s "$said" '. + $s' <<<"$claim")"
-            fi ;;
+            fi
+            claim="$(claim_words "$claim" "$(read_json "$file")")" ;;
         prompt)
             ! jq -e '.kind == "question" or .result == "question"' "$out" >/dev/null 2>&1 || live=1
             rm -f "$out"
+            # the refusals of the turn before are over; their hashes stay
+            if [ -f "$refused" ]; then
+                jq -c --arg at "$(now)" '.open = false | .over_at = $at' "$refused" >"$refused.$$" && mv "$refused.$$" "$refused"
+                rm -f "$refused.$$"
+            fi
             ask="$(field '.prompt // ""')"
             ! from_user "$agent" "$ask" || tab_answer "$repo" "$lane" "$node" "${ask:0:1000}" "$live"
             signal
             return 0 ;;
         ask)
             question_tool || return 0
-            claim="$(field '{kind: "question", source: "ask-hook", ref: ([.tool_input.questions[]? | .question + " [" + ([.options[]?.label] | join(" | ")) + "]"] | join("; ") | gsub("[\r\n\t]+"; " "))} | tojson')" ;;
+            claim="$(field "$ASK_WORDS_JQ"'{kind: "question", source: "ask-hook", ref: ([.tool_input.questions[]? | .question + " [" + ([.options[]?.label] | join(" | ")) + "]"] | number_asks | gsub("[\r\n\t]+"; " "))} | tojson')" ;;
         ask-done)
             [ "$(jq -r '.source // ""' "$out" 2>/dev/null)" != ask-hook ] || { rm -f "$out"; live=1; }
             # the answers of the dialog, as words; a dialog that ended with none (dismissed, timed out) is no answer
@@ -210,7 +406,8 @@ lane_hook() {
         permission)
             # the question dialog asks permission too: its question claim says more
             ! question_tool || return 0
-            claim="$(field '{kind: "permission", source: "permission-hook", ref: ("\(.tool_name // "a tool"): \(.tool_input | objects | .command // .file_path // .url // "")" | gsub("[\r\n\t]+"; " ") | .[0:200])} | tojson')" ;;
+            act="$(action_json "$protected")"
+            claim="$(jq -c '{kind: "permission", source: "permission-hook", ref, action}' <<<"$act")" ;;
         stop-failure)
             claim="$(field '{kind: "failure", source: "stop-failure-hook", ref: ((.error // .error_type // .reason // "unknown error") | if type == "string" then . else tojson end | gsub("[\r\n\t]+"; " ") | .[0:200])} | tojson')" ;;
         *) return 0 ;;
@@ -250,6 +447,29 @@ unasked() { # session
     printf '%s\n' "$list"
 }
 
+# afk_context SESSION: while AFK is on, the text for a message that is not the watcher's
+afk_context() {
+    local session="$1"
+    [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
+    [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
+    # [turn off] on the AFK card: the user's own click, the same as the afk off command
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
+        printf '%s\n' 'herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask each open NEEDS YOU item once (the settings skill, afk, When the user is back).'
+        return 0
+    fi
+    # a close or a done confirmed in the graph panel: the confirm was the user's yes
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away.'
+        return 0
+    fi
+    # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog.'
+        return 0
+    fi
+    printf '%s\n' 'herdr-graph: AFK is on: nobody is here. Do what the message asks. Decide each question now: take the recommended option, record it (decide.sh add), go on. Open no dialog, and never make a decision an item. Only what the user must do (access, money, secret, final or limit: references/needs-person.md) goes under NEEDS YOU, with --person REASON (lane.sh ask, session.sh add --list needs): it waits there for the user, and you work around it. Only /herdr-graph-engineering:afk off turns AFK off.'
+}
+
 orchestrator_hook() {
     local session list how
     session="$(cat "$panes/$key.orch" 2>/dev/null)"
@@ -266,36 +486,26 @@ orchestrator_hook() {
             how="one question dialog; without a question tool, a numbered block that ends your turn"
             # auto-ask: the dialog form of references/auto-ask.md
             ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool), up to 4 questions: a short question each, 2-4 options with a preview each (solutions, it is done, dismiss), recommended first; references/auto-ask.md"
-            jq -cn --arg r "herdr-graph: open questions not yet put to the user: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
+            jq -cn --arg r "herdr-graph: only the user can settle these, and nobody put them to the user yet: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
                 '{decision: "block", reason: $r}' ;;
         prompt)
-            [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
-            [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
-            # [turn off] on the AFK card: the user's own click, the same as the afk off command
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask what waited (the settings skill, afk, When the user is back, step 5)."}}'
-                return 0
+            list="$(afk_context "$session")"
+            if chat_rules_due "$session"; then
+                bash "$HERE/session.sh" chat-rules given --session "$session" >/dev/null 2>&1
+                list="$(chat_rules_text)${list:+$'\n\n'$list}"
             fi
-            # a close or a done confirmed in the graph panel: the confirm was the user's yes
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away."}}'
-                return 0
-            fi
-            # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog."}}'
-                return 0
-            fi
-            jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                "herdr-graph: AFK is on. Open no question dialog: do what the message asks; a question waits under NEEDS YOU. If the message is from the user (not the watcher, an agent or another session), you may show decide.sh digest first, short. Only /herdr-graph-engineering:afk off turns AFK off: say that command in one line, never ask. After it, run decide.sh seen."}}' ;;
+            [ -z "$list" ] ||
+                jq -cn --arg c "$list" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}' ;;
     esac
 }
 
 if [ "$event" = send ]; then
-    send_hook >/dev/null 2>&1
+    # the wait check first: a denied call sends nothing
+    if [ -f "$panes/$key.orch" ]; then
+        wait_guard "$(cat "$panes/$key.orch")" "${2:-}" "${3:-}"
+        pane_guard
+    fi
+    case "$input" in *herdr*) send_hook >/dev/null 2>&1 ;; esac
 elif [ -f "$panes/$key.orch" ]; then
     orchestrator_hook 2>/dev/null
 elif [ -f "$panes/$key.lane" ]; then

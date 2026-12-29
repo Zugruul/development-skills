@@ -53,7 +53,10 @@ check "the text status lists the criterion" "open: live check after a restart" "
 u lane done-extra --repo "$U_REPO" --lane a --met 1 >/dev/null
 lane_done "$U_DIR/a.yaml"
 u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
-check "a new criterion never reopens a done lane" "done" "$(ul a .state)"
+# (lane_done sets the state by hand, in the same second: the done is made a while old)
+yq -i '.state_since = "2000-01-01T00:00:00Z"' "$U_DIR/a.yaml"
+u engine tick --repo "$U_REPO" >/dev/null 2>&1
+check "a new criterion opens a done lane again" "working" "$(ul a .state)"
 u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
 
 echo "== states: unmerged and unfinished lanes do not move =="

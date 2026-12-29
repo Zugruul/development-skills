@@ -54,6 +54,18 @@ test('afkTargets: only the orchestrators with AFK on, the one in the panel tab f
   assert.deepEqual(afkTargets([], '', undefined), []);
 });
 
+test('the title says how many digest lines need the user, in each place of the card', () => {
+  const r = parseRepos(JSON.stringify({view_version: 1, repos: [], orchestrators: [{name: 'graph', session: 'graph', status: 'idle', pane: 'p1', tab: 't1', afk: true, digest: 3}]}));
+  assert.equal(r?.orchestrators[0]?.digest, 3);
+  const on: ViewSnapshot = {...WITH_NEEDS, repos: repos(orch('graph', true, {digest: 3}), orch('graph-2', false, {digest: 9}))};
+  for (const [columns, rows] of [[100, 40], [100, 16], [50, 40]] as const) {
+    const out = text(on, columns, rows);
+    assert.ok(out.some((l) => l.includes('AFK ON · 3')), `${columns}x${rows}: ${out.join('|')}`);
+    assert.ok(out.every((l) => l.length <= columns), `${columns}x${rows}: no line is too long`);
+  }
+  assert.ok(text(ON).every((l) => !l.includes('AFK ON ·')), 'no digest line: the title alone');
+});
+
 /** The right column of the card: its lines from the column on, trimmed; and what stands left of it. */
 const COL = 13; // "1 of 4 [‹][›]"
 const rightOf = (lines: readonly string[], width: number): string[] => lines.slice(0, -1).map((l) => l.slice(width - COL).trim());

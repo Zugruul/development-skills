@@ -44,7 +44,7 @@ hconds() { (
     . "$PLUGIN/scripts/src/common.sh" 2>/dev/null
     # shellcheck source=/dev/null
     . "$PLUGIN/scripts/src/events.sh" 2>/dev/null
-    jq --argjson ask false "$CONDITIONS_JQ" "$H_DIR/view.json"); }
+    jq --argjson ask false --argjson afk false "$CONDITIONS_JQ" "$H_DIR/view.json"); }
 check_eq "one pr-conflicts event condition" "1" "$(hconds | jq '[.[] | select(.lane == "cf" and .reason == "pr-conflicts")] | length')"
 hgh "{\"https://github.com/o/r/pull/31\": $(hpr 31 feat/cf OPEN MERGEABLE)}"
 hf engine tick --repo "$H_REPO" >/dev/null 2>&1
@@ -79,7 +79,7 @@ printf "%s" "$H_LIVE" >"$H_TMP/state.json"
 for _ in 1 2 3; do hf engine tick --repo "$H_REPO" >/dev/null 2>&1; done
 check_eq "no open advice: no withdraw line on a landable lane" "0" "$(hl cf '[.history[] | select(test("advice question withdrawn"))] | length')"
 check_eq "nor on a merged lane" "0" "$(hl mg '[.history[] | select(test("advice question withdrawn"))] | length')"
-hf lane ask --repo "$H_REPO" --lane mg --kind advice --text "retried 3 times in 90 min: x" >/dev/null 2>&1
+hf lane ask --person access --repo "$H_REPO" --lane mg --kind advice --text "retried 3 times in 90 min: x" >/dev/null 2>&1
 hf engine tick --repo "$H_REPO" >/dev/null 2>&1
 hf engine tick --repo "$H_REPO" >/dev/null 2>&1
 check_eq "an open advice: withdrawn once, one line" "1" "$(hl mg '[.history[] | select(test("advice question withdrawn"))] | length')"

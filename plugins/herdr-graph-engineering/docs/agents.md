@@ -9,7 +9,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
 
 1. It runs `kind.sh --role R --repo <repo> --lane <lane> --list`. Every pick for the node carries the same `--repo` and `--lane`: they choose the `preferred-agents` scope.
-2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH. `agy` runs only when you name it, and it must be signed in ([agy](agy.md)).
+2. It takes the recommended kind of the installed ones, and says it. You can name another. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH. `agy` runs only when you name it, and it must be signed in ([agy](agy.md)).
 3. It puts the recommended kind first, with the reason.
 
 Rules for the choice:
@@ -38,7 +38,7 @@ Rules for the choice:
 | `/herdr-graph-engineering:preferred-agents claude only` | every role claude |
 | `/herdr-graph-engineering:preferred-agents claude except review` | every role claude; a review any other installed kind |
 | `/herdr-graph-engineering:preferred-agents claude; review: codex` | every role claude; a review only codex |
-| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
+| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; a second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
 | `/herdr-graph-engineering:preferred-agents status` / `clear` | show it / every installed kind again |
 
 Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.
@@ -94,18 +94,27 @@ A new agent often stops before its brief. Examples:
 
 - folder trust;
 - imports of instruction files from outside the checkout;
-- opencode asks to read `~/.claude` or `~`;
 - a login.
 
 The orchestrator relays each dialog exactly, with the lane and the node. It answers only as you say. It offers a **standing answer** for the session, for example "allow external CLAUDE.md imports for lanes in this repository". Then the same dialog in later lanes does not come back to you.
 
-The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you.
+A permission prompt is different, also at the start (opencode asks to read `~/.claude` or `~`). Only you answer it, in the pane of the agent. No standing answer counts for it, and AFK does not answer it. The lane shows under NEEDS YOU with `[focus]`, which goes to that pane.
+
+The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you. The engine reads the screen first. It presses a key only when the screen shows that dialog with the choice to trust selected. For another dialog, or a screen that it cannot read, it presses nothing and asks you.
 
 ### An agent that waits for its brief
 
-A node runs only after its agent got the brief. Before that the node is `starting`, and the panel and `engine.sh why` say `waits for its brief`.
+A node runs only after its agent got the brief. Before that the node is `starting`, and the panel and `engine.sh why` say `waits for its brief`. While the start runs, they also say so, and for how long: `its start runs 2m; waits for its brief`.
 
-A start can stop halfway, for example when the engine's step runs out of time. The next step goes on from the last finished one: it uses the same agent, writes the complete brief and sends it once. You do nothing.
+A start runs in the background, so other engine commands do not wait for it:
+
+- At most 3 agent starts run at the same time on your computer. For another lane, `engine.sh why` says `3 agent starts run now`. That lane starts when one of them ends. To change the limit, set `HERDR_GRAPH_START_JOBS`.
+- A start that runs longer than 300 seconds is stopped, and you get an event. Then it goes on. To change this time, set `HERDR_GRAPH_START_LIMIT`.
+- The worktree of a queued lane is made by a job of the same kind. Its limit is 600 seconds (`HERDR_GRAPH_LANE_START_LIMIT`). See [Lane types](lane-types.md).
+- When you pause the lane during a start, the agent gets no brief until you resume the lane.
+- When you close the lane during a start, the start stops first, and its agent is closed with the lane.
+
+A start can stop halfway, for example when the computer restarts. The next step goes on from the last finished one: it uses the same agent, writes the complete brief and sends it once. You do nothing.
 
 The engine does not send the brief when:
 

@@ -72,6 +72,14 @@ Data rules (PHI, PII, BAA): an agent node of a marked lane starts only on an all
 
 The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.
 
+Chat rules: the orchestrator's chat answers you first, does not wait in the foreground, and registers each server that it starts for you ([`references/chat-rules.md`](references/chat-rules.md)). A hook stops a shell command of that chat that waits 5 s or more, for example `sleep 45` or `gh run watch`. It never touches lane agents or other sessions.
+
+- Claude Code: a `PreToolUse` hook. A session that runs gets the rules with its next message. A session from before this feature also needs `/reload-plugins` for the hook.
+- Codex: the same hook, after you trust the hooks. Start a new chat after the update.
+- OpenCode: `tool.execute.before` in `opencode/herdr-graph.js`. Start OpenCode again after the update.
+
+Turn it off with `/herdr-graph-engineering:settings wait-guard off`. See [Chat rules and the wait hook](docs/engine.md#chat-rules-and-the-wait-hook).
+
 Data streams: a monitor lane pushes numbers, logs and tables with `monitor.sh push`, a bash command. Monitors in Claude Code, Codex and OpenCode use it the same way. `monitor.sh streams` lists the data. See [Data streams](references/monitor.md#data-streams-the-data-pane). A stream can also be fed by a background feeder (`feeder.sh`): one guarded read every few seconds, started by the engine while the lane watches, so a chart such as memory moves in real time and keeps moving when the agent stops; the agent's check then only confirms that the feeder runs and is fresh. See [Feeders](references/monitor.md#feeders-two-feed-modes).
 
 The data pane shows the streams. It is a Herdr pane, as the graph panel is, so it works the same for Claude Code, Codex and OpenCode lanes:
@@ -166,14 +174,15 @@ Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Wit
 
 Left: the orchestrator chat. Middle: the graph panel, with the lanes by group and the detail of one lane. Right: the data pane, with the streams of the monitor lanes. Every screen, tab and popup: [What it looks like](docs/screenshots.md).
 
-A lane row, folded or open and in every group, shows its pull request numbers after its pattern and repository (`dev-up-dist-race  solo · monorepo #3627`): the main one first, as many whole numbers as fit, and `+N` for the rest when that fits too. Each number is a link: one plain click opens its pull request. A lane without a pull request shows none.
+A lane row, folded or open and in every group, shows its pull request numbers after its pattern and repository (`dev-up-dist-race  solo · monorepo #3627`): the main one first, as many whole numbers as fit, and `+N` for the rest when that fits too. Each number is a link: one plain click opens its pull request. A lane without a pull request shows none. A red `*` right after a number, on every screen (`#489*`), says that this pull request has a merge conflict; it goes when the conflict is solved. While one is on the screen, the bottom of the panel shows `* merge conflict`.
 
 ![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header and on the card (or `N`) hands every open item to its orchestrator in one message; the card shows it at the right of its `also:` line with 2 or more items.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
-- **SERVERS**: the servers that you can test, with their state and test list ([Servers](#servers)).
+- **TERMINALS**: the steps that you started below the chat ([Prepared terminals](#prepared-terminals)).
+- **SERVERS**: the servers that you can test, with their state and test list ([Servers](#servers)). The section starts open. It folds to one line as NEEDS YOU does, and that line keeps the number of servers and the counts.
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
 - **Standup of older lanes**: a lane made before the timeline has no entries. `bash scripts/lane.sh standup backfill --lane <lane>` (or `--all`) rebuilds only its automatic entries from what its lane file already records (history, questions, PR facts) and the facts cache: `started` (when the lane left the queue or was made; never for a lane still queued), `in_review` (PR marked ready, or the lane entered review), `done` (PR merged) and `blocker` (a node blocked, a pause until another lane merges, a red CI check), each at its event's own time, by the engine and marked `backfilled`. Every engine entry, live or backfilled, is one short line (at most about 100 characters, never cut in the middle: a longer text ends at its last ";" or " - " within that length, else it stays whole): `started` is the PR title, else the first sentence of the idea; a CI blocker says `CI failing on N checks`, with the PR as its link; brief pointers and local paths are dropped. No reason is invented. It never writes `main`, `review`, `scope` or In progress (they need an agent's own words) and never moves the shared marker: a lane with one is skipped. A second run adds nothing.
@@ -184,9 +193,45 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
 
+## Prepared terminals
+
+Some steps need you: a password for `sudo`, a secret, a sign-in, or your own YES before a change that cannot be undone. An agent cannot do them. For such a step, and **only when it is strictly necessary**, the orchestrator opens a pane directly below the chat. You read it, start it, and type there. For several steps, or a value of another site, it opens a [guided set-up](#guided-set-up). Which one: the table [Which screen](references/orchestrator-needs.md#which-screen).
+
+- **The pane says all that you need**: why, what will happen, on which computer, in which folder, what you type, and the full command.
+- **Nothing runs before you start it.** Enter starts a normal step. A step that cannot be undone starts only when you type its exact word, for example YES. `q` declines, and the orchestrator does not ask for that step again. A pasted text starts nothing. A file that changed is shown again.
+- **It takes the focus only when it runs.** Text that you type for the chat until then does not reach a shell.
+- **One at a time.** A second step waits until the first is finished. In a small window the pane is a tab.
+- **When you are away (AFK), nothing opens.** The step waits under NEEDS YOU, and `[focus]` opens it below the chat. AFK mode never starts one.
+- **The end** wakes the orchestrator with the exit code. It reads the last lines of the pane, with the secrets that it finds masked, and checks what the step changed. Then it tells you in the chat, in one or two lines, what happened and what comes next. After a success the pane then closes by itself, after 5 minutes at most. After a failure it stays open for you to read.
+- **No agent types there**, and none reads the pane while the step runs. Only the orchestrator of the session can make one. An action that a check refused cannot come back in this way.
+- **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled.
+- **The section TERMINALS** of the panel lists the steps that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its pane was closed). Enter or `f` shows the pane, `x` closes it (twice while it runs), and `s` lets a failed or lost step wait for you again.
+- **The pane and its item under NEEDS YOU live and end together.** The item stays while the pane is open, and says `Your turn`, `Failed` or `Done`. When you close the pane, the item goes. `[x]` on the item closes a pane whose program ended. While a program runs or waits there, `[x]` is refused and says why. After a success both go by themselves.
+- **There is no other way.** The orchestrator cannot make such a pane by hand: a hook stops it, and the item for it is refused.
+- **What is kept**: the command, its state and its exit code. No typed text is stored or recorded, and no output either. The one exception is a step whose pane says `Keeps`: its last lines stay in a private file, with the secrets that are found masked, until the chat handled the result. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay.
+- **A running command is never stopped without your word**, also not when its lane closes.
+
+This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr pane.
+
+## Side panes
+
+A long program does not open a pane by default. An agent runs a build, a test or a download in the background shell of its own client, and reads the result there.
+
+Some programs are for you to watch or to use: a dev server, a play session, a live log. Such a program opens in a **side pane, beside the agent of the lane that owns it**.
+
+- **It has the name of the task**, starts at once, and never takes the focus. The agent keeps the larger part of the window.
+- **In a narrow window** it opens below the agent, or in a tab of the lane. A second program of the lane opens below the first one.
+- **You can type in it.** No agent does.
+- **When the program ends**, its last lines and the exit code stay. Enter closes the pane. Ctrl+C ends the program.
+- **When you close the pane**, the program ends too.
+- **A running program is never stopped without your word.** The close of its lane asks first, and the tab of a finished agent stays open while a program runs beside it.
+- **The section TERMINALS** of the panel lists it. When the program is a server, the section [SERVERS](#servers) shows it too, with its port and its lane, until the program ends.
+
+The table [Where a task runs](references/orchestrator-needs.md#where-a-task-runs) has the rule for the agents, and the background shell of each client.
+
 ## Servers
 
-The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, an ephemeral environment of a pull request, or a shared one. A lane agent registers the servers that it starts. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
+The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, or an environment such as production, preview or staging. A lane agent registers the servers that it starts. When it forgets one and its report names the address (`http://localhost:4300`), `report.sh` adds the server if it answers, and says it in one line. The same holds for `127.0.0.1:4000/udp`. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
 
 ```bash
 bash scripts/servers.sh add --type ephemeral --id pr-1234 --project shop --version a1b2c3 --link app=https://pr-1234.example.test --link logs=https://logs.example.test/pr-1234
@@ -195,25 +240,62 @@ bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Payment" 
 bash scripts/servers.sh list
 ```
 
+A server that is not a web page, such as a game server or a database, has a port and a protocol in place of a link. `run` registers it, starts it, and ends its entry when it ends:
+
+```bash
+bash scripts/servers.sh run --id game --port 4000/udp -- ./game-server --map test
+```
+
+The type is the name of the environment:
+
+| Type | Use it for | Example link |
+| --- | --- | --- |
+| `local` | A server on this computer | `http://localhost:4300` |
+| `production` | The environment with that name | `https://shop.example.test` |
+| `preview` | The environment with that name | `https://preview.example.test` |
+| `staging` | The environment with that name | `https://staging.example.test` |
+| `development` | The environment with that name | `https://dev.example.test` |
+| `ephemeral` | Only an environment that is made for a short time and then goes away, such as one of a pull request | `https://pr-1234.example.test` |
+
+`servers.sh add` refuses `ephemeral` when each link is on this computer or on a private address. It gives a warning when `local` has only links of another host. A server that is in the list keeps its type.
+
 - **The list** shows each server as `type - id` with its state (`●` up, `×` down, `?` unknown, `–` ended) and its test list as `2/5`.
+- **The ports**: a `local` server shows the ports of its links, for example `local - my-feature  :4300`. One press on a port opens its first link in the browser. In a narrow pane the last ports become `+2`, and the name stays whole. `o` opens the first link of the selected server. `servers.sh list` prints the ports too.
+- **A server that is not a web page** shows its port with the protocol, for example `local - game  :4000 udp`. Nothing opens it in a browser. In the detail, `y` or `[copy]` copies `127.0.0.1:4000`.
 - **The detail** shows its project, lane and version, its links and what to test. In a wide pane it is beside the list. In a narrow pane, Enter shows it on the whole pane, and Esc goes back.
 - **Keys in the detail**: `↑` `↓` select a link or a check, Space ticks a check, `o` opens a link, `y` copies it. A click on `[open]`, `[copy]` or a box does the same. `x` twice removes the server.
 - **A tick is for one version.** After a new version, an old tick shows "tested on the version before", and it is not counted.
-- **The state** comes from the first link, or from the link with `--check`. A `local` server is checked by its port, each other one by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
+- **The state** comes from the first link, or from the link with `--check`. With no link, it comes from the first port. A link of a `local` server is checked by its port, each other link by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
+- **The state of a `--port`** comes from the list of open sockets of this computer. No packet goes to the server. Linux and macOS need no permission for it. On WSL the list of Windows is read too (`netstat.exe`), and only when Linux does not have the port: WSL must be able to start Windows programs, which it can by default. When a list cannot be read, for example in a sandbox, or the host is not this computer, the state is `unknown` with the reason. Another program on the same port shows as `up` too: the list does not say whose it is.
 - **Another host is asked only after you permit it**: `servers.sh allow pr-1234.example.test`. Until then the state is `unknown`.
-- **The end**: `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
+- **The end**: an entry of `run`, or of `add --pid <process id>`, ends when that process ends. `servers.sh end` ends an entry by hand. It shows `ended`, keeps its checks, and leaves the list 24 hours later. `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
 - **Copy** uses `clip.exe`, `pbcopy`, `wl-copy` or `xclip`. With none of them, the panel asks the terminal (OSC 52) and shows the link, because the terminal gives no answer.
 - **No secret is stored.** A text or URL that looks like one is refused. A secret in the path of a URL cannot be found: do not register such a link.
+
+## Guided set-up
+
+Some work only you can do: make an application on another site, copy an ID and a secret, invite a bot. The orchestrator then opens a screen below the chat:
+
+- It shows all steps with their state, and the active step with its instructions.
+- `↑` `↓` choose, `Enter` does it, `←` `→` go to another step at any time. You can do a step again.
+- It opens an address in your browser and copies a text to your clipboard.
+- You paste a value on any line. A secret never shows: the screen says how many characters came in.
+- A step can be a command, for example with `sudo`. The screen opens it in the same place as a [prepared terminal](#prepared-terminals): you read it, and only you start it. Then the set-up comes back, checks the result and goes on.
+- A check asks the site if the value is good. When another step is wrong, it takes you there.
+- `Ctrl+C` stops. All that you gave is saved, and the next start goes on from there.
+- At the end it can add the values to an env file of your project that Git ignores. It asks first.
+
+The values are in one file for you alone (`~/.local/state/herdr-graph/setups/<id>/values.json`). The agents get the states of the steps, never a value. It needs Node.js 20; without it, the orchestrator gives you the steps in the chat. The rules for the orchestrator: [guided-setup.md](references/guided-setup.md).
 
 ## How a lane ends
 
 1. The gate and the reviews pass. The draft pull request is open.
 2. You merge the pull request on GitHub. With auto-merge on, the orchestrator merges it through `merge.sh`.
 3. The merged lane stays in **DONE**, with its worktree and its agent.
-4. The orchestrator asks you one cleanup question for the lane.
-5. On your yes, it closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**.
+4. You close the lane in the panel, or say it in the chat. With auto-close on, the engine closes it.
+5. The close closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**.
 
-Nothing is removed without your yes. The exceptions are auto-close and AFK with `cleanup`, and only after their checks pass. Full detail: [How a lane ends](docs/lane-end.md).
+Nothing is removed without your yes. The exception is auto-close, and only after its checks pass. Full detail: [How a lane ends](docs/lane-end.md).
 
 ## Common tasks
 
@@ -221,7 +303,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | --- | --- |
 | Show the lanes | `/herdr-graph-engineering:display` |
 | Show every setting | `/herdr-graph-engineering:settings` |
-| Let the orchestrator decide safe things while you are away | `/herdr-graph-engineering:afk on` |
+| Let the orchestrator work every lane to its end while you are away | `/herdr-graph-engineering:afk on` |
 | Let the orchestrator merge after the gate and reviews pass | `/herdr-graph-engineering:auto-merge on` |
 | Open each finished plan in your browser at once | `/herdr-graph-engineering:auto-open-plans on` |
 | Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
@@ -252,7 +334,9 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
-| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
+| Open a long program that you watch, beside the agent of its lane | `bash scripts/terminal.sh side --lane <lane> --title <task> --cwd <folder> --cmd <command> [--port <port>/udp] [--link app=<url>]` ([Side panes](#side-panes)) |
+| Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
+| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
@@ -284,7 +368,7 @@ Every setting is off by default unless the table says so.
 
 | Setting | While on |
 | --- | --- |
-| `afk` | The orchestrator decides the safe things itself, records each, and shows the list when you return. |
+| `afk` | Nobody is here: no dialog opens, and what only you can do waits under NEEDS YOU. With AFK on and off, the orchestrator decides everything else and records it ([the list](references/needs-person.md)). |
 | `auto-merge` | The orchestrator may merge a lane's pull request after its gate and reviews pass. |
 | `auto-done` | A finished lane's agent is disposed of without asking. |
 | `auto-close` | A DONE lane's worktree is removed without asking. |
@@ -296,9 +380,10 @@ Every setting is off by default unless the table says so.
 | `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
-| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-browser`, `ci-only`, `none`) or your text. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. |
 | `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
 | `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
+| `settings wait-guard` | On by default. A hook stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).

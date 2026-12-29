@@ -23,17 +23,15 @@ Run `pwd`, read `git log --oneline -20` and the repository's own instructions. R
 ## 1. The design system first
 Every later node follows the design system you record here. Find it in this order of precedence, and record in the findings which step gave it:
 
-the `design_system` input > the named service's design system > the repository's > a public system the repository already uses > ask.
+the `design_system` input > the named service's design system > the repository's > a public system the repository already uses > choose.
 
 1. **The `design_system` input.** When the brief gives one (a name, a path or a link), use it. Do not ask.
 2. **The named service.** When the idea names a service, product or company ("a screen for X in service XYZ"), look for that service's own design system or brand guidelines: public docs (search "<XYZ> design system" and "<XYZ> brand guidelines"), a public Storybook, a Figma community file, a design-tokens package on GitHub or npm. When a local checkout of that service is among the user's repositories (a Herdr workspace that is open, or a path the user gave), read its tokens and components there, read-only.
 3. **The repository.** Run `bash {scripts}/design-system.sh --repo .`. It lists the candidates it finds: tokens files, theme files, `DESIGN.md` or design-system docs, a Storybook, a Tailwind config, shadcn/ui, and a public system in `package.json`. Read each candidate before you use it: a find is a candidate, not a decision.
 4. **A public system that the repository already uses** (Material, Fluent, Carbon, Primer, shadcn/ui, Apple HIG, ...): its public docs.
-5. **Ask.** When no project or design system can be inferred from the idea, the repository and its docs, or when the named service has none that you can find, or when candidates conflict: stop and ask before you go on. Never guess a design system. Write this line, with what you found:
-   `NEED DECISION: Which project or design system should the options follow? <what was found, if anything>; options: <candidates>, or none (free design)`
-   Then end your turn with the `question` RESULT line.
+5. **Choose.** When no project or design system can be inferred from the idea, the repository and its docs, or when candidates conflict, take the one that the code of the repository uses most, else a free design. Write it under "Decisions", with each other candidate that you found, so the user can steer it.
 
-Record the design system in the findings: its name, its source (a path or a link), its tokens (color, type, spacing, radius), the components to reuse, and the precedence step that chose it. "none (free design)" is a valid answer only when the user gave it.
+Record the design system in the findings: its name, its source (a path or a link), its tokens (color, type, spacing, radius), the components to reuse, and the precedence step that chose it. "none (free design)" is a valid record.
 
 ## 2. References
 Sources: the reference sites of the brief, else the default reference sites:
@@ -64,8 +62,9 @@ Write the findings as Markdown to `{output_path}`, in this order:
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
 ## Ask
-When you need a decision or access you do not have, stop and ask it in this pane, then wait.
-Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When you must choose, take the option you recommend, write it under "Decisions" in your output, and go on. Stop and ask only for access, money, a secret, a thing that cannot come back, or a limit the user set. First do all work that does not depend on it.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED MONEY:`, `NEED SECRET:`, `NEED FINAL:`, `NEED LIMIT:`; `NEED DECISION:` only where this role names it) and holds the whole ask, then end your turn with the `question` RESULT line.
+The question itself stands in that line, in words that the user can answer without opening a file. Several asks: one `NEED <WHAT>:` line each, in order. A document is only an extra, never the question. A `question` result also takes the words in its report command: one `--ask "<the NEED line>"` for each ask, and after it one `--option "<answer>"` for each answer it has (the recommended one ends with `(Recommended)`). A question that is only a path is refused.
 When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End

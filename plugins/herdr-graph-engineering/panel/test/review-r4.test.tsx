@@ -8,7 +8,7 @@ import {test} from 'node:test';
 import {addressedKey, applyAddressed, reconcile} from '../src/model/addressed.js';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {askGen, openRequests, refKey, type RequestRef} from '../src/model/requests.js';
+import {askGen, openRequests, refKey, type AnswerRef} from '../src/model/requests.js';
 import {buildRows} from '../src/model/rows.js';
 import {startMessage} from '../src/model/start-message.js';
 import type {Lane, LiveAsk, ViewSnapshot} from '../src/model/types.js';
@@ -49,7 +49,7 @@ function answerLive(l: Lane): Effect {
 
 const REPO = '/repo/x';
 const lane1 = {...laneWith([{node: 'impl', agent: 'claude-impl', text: 'Which port?', gen: 'g1'}], true), root: REPO};
-const VARIANTS: {kind: string; ref: RequestRef; title: string; lane: Lane}[] = [
+const VARIANTS: {kind: string; ref: AnswerRef; title: string; lane: Lane}[] = [
   {kind: 'recorded', ref: {kind: 'question', id: 7}, title: 'Retry?', lane: lane1},
   {kind: 'live', ref: {kind: 'live', node: 'impl', agent: 'claude-impl', gen: 'g1'}, title: 'Which port?', lane: lane1},
   {kind: 'legacy', ref: {kind: 'line'}, title: 'Old line?', lane: {...lane1, questions: [], asks: undefined, question: 'impl asks: Old line?', question_live: true}},

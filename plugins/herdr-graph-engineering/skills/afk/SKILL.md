@@ -1,6 +1,6 @@
 ---
 name: afk
-description: Turns AFK mode on or off for the graph engineering orchestrator (off by default) - while it is on, the orchestrator decides the safe things itself, records each one, keeps the other lanes moving, parks what must wait, and shows what it decided when you return. Use for '/herdr-graph-engineering:afk on', '/herdr-graph-engineering:afk off', '/herdr-graph-engineering:afk status'. Requires jq, yq and git.
+description: Turns AFK mode on or off for the graph engineering orchestrator (off by default) - while it is on, nobody is here: the orchestrator works every lane to its end, opens no dialog, puts what only you can do under NEEDS YOU to wait for you, and shows the digest when you return. Use for '/herdr-graph-engineering:afk on', '/herdr-graph-engineering:afk off', '/herdr-graph-engineering:afk status'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 

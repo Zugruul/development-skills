@@ -268,10 +268,11 @@ if ! command -v node >/dev/null 2>&1; then
     check "node is on PATH, to test the OpenCode adapter" "yes" "no"
 else
     og() { (cd "$G_TMP" && env -u HERDR_GRAPH_PROFILE XDG_CONFIG_HOME="$G_CFG" HOME="$G_TMP" HERDR_PANE_ID="$1" node "$FIX/opencode-driver.mjs" "$PLUGIN/opencode/herdr-graph.js" "$2" 2>&1); }
-    steps='{"steps": [{"tool": {"name": "atlassian_getJiraIssue", "args": {"issueKey": "PAY-1"}}}, {"tool": {"name": "bash", "args": {"command": "curl https://acme.sentry.io/x"}}}, {"tool": {"name": "read", "args": {"filePath": "/etc/hosts"}}}, {"tool": {"name": "webfetch", "args": {"url": "https://api.datadoghq.com/x"}}}]}'
+    steps='{"steps": [{"tool": {"name": "atlassian_getJiraIssue", "args": {"issueKey": "PAY-1"}}}, {"tool": {"name": "bash", "args": {"command": "curl https://acme.sentry.io/x"}}}, {"tool": {"name": "shell", "args": {"command": "git status"}}}, {"tool": {"name": "read", "args": {"filePath": "/etc/hosts"}}}, {"tool": {"name": "webfetch", "args": {"url": "https://api.datadoghq.com/x"}}}]}'
     out="$(og "" "$steps")"
     check "opencode outside herdr: a vendor MCP tool is denied" "TOOL atlassian_getJiraIssue denied: DENIED by data rules" "$out"
     check "opencode: a bash call to a vendor host is denied" "TOOL bash denied" "$out"
+    check "opencode: a harmless shell call passes" "TOOL shell allowed" "$out"
     check "opencode: a read passes" "TOOL read allowed" "$out"
     check "opencode: webfetch of a vendor host is denied" "TOOL webfetch denied" "$out"
     out="$(og w1:p2 "$steps")"

@@ -102,11 +102,18 @@ i=0; while [ "$i" -lt 100 ] && [ ! -d "$C_DIR/.tick-wait" ]; do sleep 0.1; i=$((
 g2="$(cat "$C_DIR/.tick-gen")"
 yq -i '.question = "the reader change"' "$C_DIR/a.yaml"
 rm -f "$C_DIR/.tick-again"
-(cx engine tick --repo "$C_REPO" --no-gh --wait >"$C_TMP/w2" 2>&1; echo "done" >"$C_TMP/w2.end") &
+# a busy host, made certain: the second reader takes 4 s from its flag to its wait (its first read of
+# the lock's pid is slow), and the holder ends in that time
+mkdir -p "$C_TMP/slowcat"
+cat >"$C_TMP/slowcat/cat" <<SLOW
+#!/usr/bin/env bash
+case "\${1:-}" in */.tick/pid) mkdir "$C_TMP/slowcat/once" 2>/dev/null && sleep 4 ;; esac
+exec "$(command -v cat)" "\$@"
+SLOW
+chmod +x "$C_TMP/slowcat/cat"
+(PATH="$C_TMP/slowcat:$PATH" cx engine tick --repo "$C_REPO" --no-gh --wait >"$C_TMP/w2" 2>&1; echo "done" >"$C_TMP/w2.end") &
 # the second reader has asked (its flag), then the holder ends
 i=0; while [ "$i" -lt 300 ] && [ ! -e "$C_DIR/.tick-again" ]; do sleep 0.1; i=$((i + 1)); done
-# time for it to reach its wait (tick_wait reads the run number there)
-sleep 2
 came="$([ -d "$C_DIR/.tick-wait" ] && [ -e "$C_DIR/.tick-again" ] && echo yes || echo no)"
 kill "$fake" 2>/dev/null
 i=0; while [ "$i" -lt 600 ] && [ ! -e "$C_TMP/w2.end" ]; do sleep 0.1; i=$((i + 1)); done

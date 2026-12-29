@@ -87,14 +87,13 @@ mst "$(jq -cn --arg p "$DW" --arg r "$M_REPO" '{agents: {a: {name: "claude-d", p
     workspaces: [{workspace_id: "w-d", worktree: {checkout_path: $p, repo_root: $r, branch: "feat/d"}}]}')"
 mgh "{\"https://github.com/o/r/pull/24\": $(mpr 24 feat/d MERGED)}"
 cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
-check "the lane stays done" "done" "$(ml d .state)"
+check "the lane is closed: it does not wait for the folder" "closed" "$(yq -r .state "$M_DIR/closed/d.yaml")"
 check "its agent was disposed of" "released" "$(ml d '.owned[] | select(.kind == "agent") | .status')"
-check "the worktree stays owned" "owned" "$(ml d '.owned[] | select(.kind == "worktree") | .status')"
+check "the worktree is the user's now" "transferred" "$(ml d '.owned[] | select(.kind == "worktree") | .status')"
 check "the checkout is kept" "1" "$([ -f "$DW/file.txt" ] && echo 1 || echo 0)"
 check_absent "never removed" "worktree remove" "$(cat "$M_TMP/calls.log")"
-check "one question names the reason" "uncommitted changes" "$(ml d '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
-cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
-check "a second tick asks nothing more" "1" "$(ml d '[.questions[] | select(.answer == null)] | length')"
+check "one digest line names the reason" "uncommitted changes" "$(cm decide list --json | jq -r ".[] | select(.class == \"needs-person\" and .lane == \"d\") | .what")"
+check "no question" "0" "$(ml d "[.questions[]? | select(.answer == null)] | length")"
 
 echo "== closeonmerge: unconfirmed entries whose resources are gone do not block a close =="
 cm lane new --repo "$M_REPO" --lane u --pattern investigate --idea x >/dev/null

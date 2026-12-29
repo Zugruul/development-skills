@@ -37,24 +37,24 @@ ln -s "$A/run.sh" "$A/link.png"
 mkfifo "$A/pipe.png"
 
 echo "== file refs: lane.sh ask --file =="
-fr lane ask --repo "$F_REPO" --lane f --node investigate --text "Which scene?" --option "Rain" --option "Sun" --file "Rain | $A/rain.png" --file "$A/sun.png" --file "all | $A" >/dev/null
+fr lane ask --person access --repo "$F_REPO" --lane f --node investigate --text "Which scene?" --option "Rain" --option "Sun" --file "Rain | $A/rain.png" --file "$A/sun.png" --file "all | $A" >/dev/null
 check "each reference has its path, kind and label" "[{\"path\":\"$A/rain.png\",\"kind\":\"file\",\"label\":\"Rain\"},{\"path\":\"$A/sun.png\",\"kind\":\"file\"},{\"path\":\"$A\",\"kind\":\"folder\",\"label\":\"all\"}]" "$(fl '.questions[0].files | tojson')"
-(cd "$A" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$F_TMP" HERDR_GRAPH_NO_SIGNAL=1 bash "$PLUGIN/scripts/lane.sh" ask --repo "$F_REPO" --lane f --text "q2" --file sun.png >/dev/null 2>&1)
+(cd "$A" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$F_TMP" HERDR_GRAPH_NO_SIGNAL=1 bash "$PLUGIN/scripts/lane.sh" ask --person access --repo "$F_REPO" --lane f --text "q2" --file sun.png >/dev/null 2>&1)
 check "a relative path is kept as an absolute one" "$A/sun.png" "$(fl '.questions[1].files[0].path')"
-fr lane ask --repo "$F_REPO" --lane f --text "q3" --file $'ra\x1b[31min‮] | '"$A/run.sh" >/dev/null
+fr lane ask --person access --repo "$F_REPO" --lane f --text "q3" --file $'ra\x1b[31min‮] | '"$A/run.sh" >/dev/null
 check "control, direction and bracket characters leave the label" "ra31min" "$(fl '.questions[2].files[0].label')"
 check "a script is kind blocked" "blocked" "$(fl '.questions[2].files[0].kind')"
-fr lane ask --repo "$F_REPO" --lane f --text "q4" --file "$A/gone.png" >/dev/null; rc=$?
+fr lane ask --person access --repo "$F_REPO" --lane f --text "q4" --file "$A/gone.png" >/dev/null; rc=$?
 check_rc "a missing file is refused" 2 "$rc"
-check "and says which" "NO SUCH FILE: $A/gone.png" "$(fr lane ask --repo "$F_REPO" --lane f --text q4 --file "$A/gone.png")"
+check "and says which" "NO SUCH FILE: $A/gone.png" "$(fr lane ask --person access --repo "$F_REPO" --lane f --text q4 --file "$A/gone.png")"
 for u in "https://example.com/a.png" "file://$A/rain.png" "javascript:alert(1)"; do
-    fr lane ask --repo "$F_REPO" --lane f --text q4 --file "$u" >/dev/null; rc=$?
+    fr lane ask --person access --repo "$F_REPO" --lane f --text q4 --file "$u" >/dev/null; rc=$?
     check_rc "a URL is no path: $u" 2 "$rc"
 done
-fr lane ask --repo "$F_REPO" --lane f --text q4 --file "$A/a"$'\n'"b" >/dev/null; rc=$?
+fr lane ask --person access --repo "$F_REPO" --lane f --text q4 --file "$A/a"$'\n'"b" >/dev/null; rc=$?
 check_rc "a path with a line break is refused" 2 "$rc"
 check "nothing was recorded for a refused one" "3" "$(fl '.questions | length')"
-fr lane ask --repo "$F_REPO" --lane f --text "an old question" --ref "$A/notes.md" >/dev/null
+fr lane ask --person access --repo "$F_REPO" --lane f --text "an old question" --ref "$A/notes.md" >/dev/null
 check "a question without references has no files" "null $A/notes.md" "$(fl '.questions[3] | "\(.files) \(.ref)"')"
 
 echo "== file refs: view.json and its schema =="
@@ -63,14 +63,14 @@ check "the view gives the files" "$A/rain.png Rain" "$(fv '.questions[0].files[0
 check "an old question has no files field" "false" "$(fv '.questions[] | select(.text == "an old question") | has("files")')"
 check_eq "the entry matches the contract" "" "$(fr status --json --repo "$F_REPO" | jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" 2>&1)"
 
-echo "== file refs: session.sh add --list needs --file =="
-fr session add --list needs --title "Look" --text "Look at the scenes" --file "rain | $A/rain.png" --file "$A" >/dev/null
+echo "== file refs: session.sh add --list needs --person access --file =="
+fr session add --list needs --person access --title "Look" --text "Look at the scenes" --file "rain | $A/rain.png" --file "$A" >/dev/null
 check "the need keeps them in the same form" "[{\"path\":\"$A/rain.png\",\"kind\":\"file\",\"label\":\"rain\"},{\"path\":\"$A\",\"kind\":\"folder\"}]" "$(fr session show --json | jq -c '.needs[0].files')"
-fr session add --list needs --text "old" >/dev/null
+fr session add --list needs --person access --text "old" >/dev/null
 check "a need without references is as before" "false" "$(fr session show --json | jq '.needs[1] | has("files")')"
 fr session add --list notes --text "n" --file "$A" >/dev/null; rc=$?
 check_rc "--file is only for needs" 2 "$rc"
-fr session add --list needs --text "n" --file "$A/gone.png" >/dev/null; rc=$?
+fr session add --list needs --person access --text "n" --file "$A/gone.png" >/dev/null; rc=$?
 check_rc "a missing file is refused there too" 2 "$rc"
 
 echo "== file refs: the live ask of an agent =="
@@ -260,7 +260,7 @@ check "a live ask by its node" "FILE y $A/b dir" "$(fr open-files show --repo "$
 check "a session need" "FILE rain $A/rain.png" "$(fr open-files show --session graph --id 1)"
 check "an item without files" "NO FILES" "$(fr open-files show --repo "$F_REPO" --lane f --id 4)"
 check_rc "an item that is gone" 6 "$(fr open-files show --repo "$F_REPO" --lane f --id 99 >/dev/null; echo $?)"
-fr lane ask --repo "$F_REPO" --lane f --text "many" --file "$A/rain.png" --file "$A/sun.png" --file "$A/fog.png" --file "$A/snow.png" --file "$A/wind.png" >/dev/null
+fr lane ask --person access --repo "$F_REPO" --lane f --text "many" --file "$A/rain.png" --file "$A/sun.png" --file "$A/fog.png" --file "$A/snow.png" --file "$A/wind.png" >/dev/null
 : >"$F_LOG"
 out="$(fr open-files show --repo "$F_REPO" --lane f --id 5)"
 check "more than 4 files are offered, not opened" "OFFER 5 files" "$out"
@@ -276,6 +276,7 @@ check "the lane on wins" "OPENED $A/sun.png" "$(fr open-files show --repo "$F_RE
 : >"$F_LOG"
 fr session afk on --session graph >/dev/null
 check "AFK on: nothing opens" "NOT SHOWN: AFK is on" "$(fr open-files show --repo "$F_REPO" --lane f --id 2 --yes)"
+check_absent "AFK on: it names no waiting item" "NEEDS YOU" "$(fr open-files show --repo "$F_REPO" --lane f --id 2 --yes)"
 check "no program started" "0" "$(fopened)"
 fr session afk off --session graph >/dev/null
 check "HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off" "AUTOOPENFILES off (user)" "$(HERDR_GRAPH_AUTO_OPEN_FILES=off fr session setting auto-open-files status --session graph)"

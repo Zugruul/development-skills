@@ -221,7 +221,7 @@ lc_labels() {
             [ -z "$hit" ] || break
         done < <(jq -r --arg l "$lab" '(.["pr-labels"].ask // [])[] | select(.label == $l) | .paths[]' <<<"$s")
         [ -n "$hit" ] || continue
-        bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind lifecycle --source "label:$(jq -r .id <<<"$s"):$lab" \
+        bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --person limit --kind lifecycle --source "label:$(jq -r .id <<<"$s"):$lab" \
             --title "Add the label $lab?" --text "Add the label \"$lab\" to $url? It changes $hit (lifecycle $LC_NAME). Yes adds it; no leaves it off." \
             --option "Yes, add it" --option "No" >/dev/null 2>&1 &&
             lc_say "ASK $lane label $lab"
@@ -277,7 +277,7 @@ lc_cond() {
                 src="ask:$(jq -r .id <<<"$s")"
                 q="$(jq -r --arg s "$src" '[(.questions // [])[] | select(.kind == "lifecycle" and .source == $s)][0] // {} | if .id == null then "none" elif .answer == null then "open" else "answered" end' <<<"$LJ")"
                 case "$q" in
-                    none) bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind lifecycle --source "$src" --title "Lifecycle $LC_NAME: $(jq -r .id <<<"$s")" \
+                    none) bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --person limit --kind lifecycle --source "$src" --title "Lifecycle $LC_NAME: $(jq -r .id <<<"$s")" \
                               --text "$ask" --option "Done" >/dev/null 2>&1
                           echo "wait asks you: $ask"; return 0 ;;
                     open) echo "wait asks you: $ask"; return 0 ;;

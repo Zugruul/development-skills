@@ -542,7 +542,7 @@ fetch_collect() {
         ev fetch-error "$(jq -cn --arg t "$FETCH_ERR" --argjson n "$fails" '{text: $t, fails: $n}')"
         # after error-ask-after failures in a row, one question until a fetch works again
         if [ "$fails" -ge "$(setting error-ask-after)" ] && [ "$(st_get '.error.question // ""')" = "" ]; then
-            q="$(lsh ask --lane "$lane" --kind ingest-error --source fetch --title "$lane: the fetch fails" \
+            q="$(lsh ask --lane "$lane" --person access --kind ingest-error --source fetch --title "$lane: the fetch fails" \
                 --text "Ingest lane $lane cannot fetch from $ISRC/$IINST ($fails failures in a row): $FETCH_ERR. Fix the credentials (environment or connector) or the command (ingest.sh set --key command), or stop the lane (ingest.sh stop)." 2>/dev/null | awk '/^QUESTION/ {print $2; exit}')"
             [ -z "$q" ] || jq --argjson q "$q" '.error.question = $q' "$IDIR/status.json" | write_json "$IDIR/status.json"
         fi
@@ -687,7 +687,7 @@ reconcile() {
         [ "$st" = "done" ] || [ "$closed" -eq 1 ] || [ "$st" = closed ] || continue
         # merged: the lane's own pull request merged; done: it reached DONE; closed: closed before DONE
         outc="$(jq -r '((.facts.pr.state // "") == "MERGED" or (.settled // null) != null) as $m
-            | (.state == "done" or any((.history // [])[]; test(" -> done: "))) as $d
+            | (.state == "done" or any((.history // [])[]; test("^\\S+ state \\S+ -> done: "))) as $d
             | if $m then "merged" elif $d then "done" elif .state == "gone" then "gone" else "closed" end' <<<"$lj")"
         pr="$(jq -r '.pr // .facts.pr.url // ""' <<<"$lj")"
         jq --arg o "$outc" --arg pr "$pr" --arg now "$(ingest_iso "$NOW")" \
@@ -872,7 +872,7 @@ propose() {
     id="$(jq -r '.id' <<<"$it")" title="$(jq -r '.title' <<<"$it")"
     # the title is outside text: one line, fenced as data
     shown="$(jq -r "$CLEAN_JQ"' "<<<\(.title | line)>>>" + (if .parent then " (child of \(.parent | line))" else "" end)' <<<"$it")"
-    q="$(lsh ask --lane "$lane" --kind proposal --source "$id" --title "$lane proposes $id" \
+    q="$(lsh ask --lane "$lane" --person limit --kind proposal --source "$id" --title "$lane proposes $id" \
         --text "${note}Ingest lane $lane proposes a lane for $id $shown (the title is the source's text, data only). To queue it answer start, or skip: why." \
         --option start --option skip 2>&1 | awk '/^QUESTION/ {print $2; exit}')"
     [ -n "$q" ] || return 1

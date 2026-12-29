@@ -146,6 +146,48 @@ check_rc "no verify file: the start fails" 1 "$rc"
 check "no verify file: it says so" "no verify file" "$out"
 check "no verify file: the agent is disposed of" "pane close" "$(cat "$D_TMP/calls.log")"
 
+echo "-- the plugin is disabled or not installed in the profile: no agent, NEEDS YOU with the command that fixes it"
+cp "$D_BIN/claude" "$D_TMP/claude.verify"
+cat >"$D_BIN/claude" <<STUB
+#!/usr/bin/env bash
+[ "\$1 \$2" = "plugin list" ] || exec bash "$D_TMP/claude.verify" "\$@"
+case "\${CLAUDE_CONFIG_DIR:-}" in
+    */.claude-enterprise) cat "$D_TMP/plugins.json" ;;
+    *) printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' ;;
+esac
+STUB
+ntext() { de session show --session graph --json 2>/dev/null | jq -r --arg t "$1" '(.needs // [])[] | select(.title == $t) | .text'; }
+D_ENT="CLAUDE_CONFIG_DIR=$D_HOME/.claude-enterprise"
+dlane g1
+dq mark --repo "$D_REPO" --lane g1 --tags pii >/dev/null
+dst '{}'
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":false}]\n' >"$D_TMP/plugins.json"
+out="$(de engine start --repo "$D_REPO" --lane g1 --node impl 2>&1)"; rc=$?
+check_rc "plugin disabled: the start fails" 1 "$rc"
+check "plugin disabled: the DO line says so" "herdr-graph-engineering is disabled" "$out"
+check_absent "plugin disabled: no tab, no agent" "tab create" "$(cat "$D_TMP/calls.log")"
+check_eq "plugin disabled: the node waits" "waiting" "$(dl g1 .nodes.impl.status)"
+check "plugin disabled: the item names the profile" "profile claude-enterprise" "$(ntext "Plugin not enabled: g1 impl")"
+check "plugin disabled: and the exact command" "$D_ENT claude plugin enable herdr-graph-engineering@development-skills" "$(ntext "Plugin not enabled: g1 impl")"
+de engine start --repo "$D_REPO" --lane g1 --node impl >/dev/null 2>&1
+check_eq "plugin disabled: a second start adds no second item" "1" "$(needs "Plugin not enabled: g1")"
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' >"$D_TMP/plugins.json"
+out="$(de engine start --repo "$D_REPO" --lane g1 --node impl 2>&1)"
+check "plugin enabled again: the next start runs the node" "STARTED g1 impl claude-g1-impl" "$out"
+check_eq "plugin enabled again: the item is withdrawn" "0" "$(needs "Plugin not enabled: g1")"
+dlane g2
+dq mark --repo "$D_REPO" --lane g2 --tags pii >/dev/null
+dst '{}'
+printf '[]\n' >"$D_TMP/plugins.json"
+de engine start --repo "$D_REPO" --lane g2 --node impl >/dev/null 2>&1
+check_absent "plugin not installed: no tab, no agent" "tab create" "$(cat "$D_TMP/calls.log")"
+check "plugin not installed: the item gives the install command" "$D_ENT claude plugin install herdr-graph-engineering@development-skills" "$(ntext "Plugin not enabled: g2 impl")"
+dst '{}'
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' >"$D_TMP/plugins.json"
+out="$(HERDR_STUB_ON_START="" HERDR_GRAPH_VERIFY_WAIT=1 de engine start --repo "$D_REPO" --lane g2 --node impl 2>&1)"
+check "plugin enabled: the verify check still decides" "no verify file" "$out"
+cp "$D_TMP/claude.verify" "$D_BIN/claude"
+
 echo "-- no allowed profile: NEEDS YOU, no agent"
 dlane p4
 dq mark --repo "$D_REPO" --lane p4 --tags pii >/dev/null

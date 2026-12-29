@@ -82,6 +82,18 @@ lock_pid_live() { # lock folder, pid
     [ "$cur" = "$id" ]
 }
 
+# pid_is PID IDENT: 0 while PID runs and is the process IDENT names (proc_ident); an empty IDENT (written by an
+# older release) keeps the rule of the pid alone. A pid of 0 or none names no process: kill -0 0 would signal
+# the whole group and always succeed
+pid_is() {
+    local cur
+    case "$1" in '' | 0 | *[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    [ -n "${2:-}" ] || return 0
+    cur="$(proc_ident "$1")" || return 0
+    [ "$cur" = "$2" ]
+}
+
 # proc_age PID: the seconds since the process started, from `ps -o etime=` ([[dd-]hh:]mm:ss), which
 # counts by the system's own clock since the start: a jump of the wall clock (after a sleep of the
 # machine) does not move it. Nothing (exit 1) when ps cannot tell.

@@ -11,6 +11,7 @@ interface Key {
   readonly filter: string;
   readonly width: number;
   readonly needsOpen?: boolean;
+  readonly serversOpen?: boolean;
 }
 
 export function createRowsCache(): (key: Key) => readonly Row[] {
@@ -24,7 +25,8 @@ export function createRowsCache(): (key: Key) => readonly Row[] {
       last.allClosed === key.allClosed &&
       last.filter === key.filter &&
       last.width === key.width &&
-      last.needsOpen === key.needsOpen
+      last.needsOpen === key.needsOpen &&
+      last.serversOpen === key.serversOpen
     ) {
       return rows;
     }

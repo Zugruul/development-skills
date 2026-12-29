@@ -15,6 +15,7 @@ Starting and prompting are **separate steps**: start, wait until the agent is id
 ## 1. Pick the pane
 
 - A pane the caller already has (a new worktree's pane, a pane id the user gave): use it.
+- The pane is for an agent only. A command that waits for the user, such as one that asks for a password or a YES, does not go into a pane that you make here.
 - No pane given: make a sibling of your own pane in your current directory, without moving the user's focus. Look at `herdr pane layout --current`; split a wide pane right and a tall pane down:
   `herdr pane split --current --direction right --cwd "$PWD" --no-focus` and read `.result.pane.pane_id`.
 - Do not create a workspace, tab or worktree for an agent unless the user asked for that layout.

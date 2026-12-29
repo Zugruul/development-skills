@@ -33,9 +33,9 @@ export function runCoverage(n: GraphNode): string {
   return total > kept ? `${kept} of ${total} runs` : plural(kept, 'run');
 }
 
-/** Who made a decide.sh record: a tier 1 or 2 decision is AFK's; merge, close, record and dispose records are the engine's own. */
-export function whoDecided(d: Decision): 'AFK' | 'engine' {
-  return d.tier === '1' || d.tier === '2' ? 'AFK' : 'engine';
+/** Who made a decide.sh record: the tier orchestrator (1 or 2 in an older record) is a decision of the orchestrator; merge, close, record and dispose records are the engine's own. */
+export function whoDecided(d: Decision): 'orch' | 'engine' {
+  return ['orchestrator', '1', '2'].includes(d.tier) ? 'orch' : 'engine';
 }
 
 // ---- audit ----
@@ -43,7 +43,7 @@ export function whoDecided(d: Decision): 'AFK' | 'engine' {
 /** One audit entry: when, who, what kind, the words. */
 export interface AuditEntry {
   readonly at: string;
-  readonly who: 'user' | 'AFK' | 'engine' | 'agent' | '';
+  readonly who: 'user' | 'orch' | 'engine' | 'agent' | '';
   readonly kind: Exclude<AuditFilter, 'all'> | 'other';
   readonly text: string;
 }
@@ -69,9 +69,9 @@ export function auditEntry(line: string, nodes: readonly string[] = []): AuditEn
   // lane.sh: "state <from> -> <to>: why", "state migrated: <from> -> <to>"
   if (/^state (migrated: )?\S+ -> /.test(text)) return entry('state', 'engine');
   for (const [re, who] of MERGE_PREFIX) if (re.test(text)) return entry('merges', who);
-  // lane.sh answer: "answer by user: ...", "answer by afk: ...", an older "answer: ..." (no author)
-  const ans = /^answer( by (user|afk))?: /.exec(text);
-  if (ans) return entry('asks', ans[2] === 'user' ? 'user' : ans[2] === 'afk' ? 'AFK' : '');
+  // lane.sh answer: "answer by user: ...", "answer by orchestrator: ..." (older: afk), an older "answer: ..." (no author)
+  const ans = /^answer( by (user|afk|orchestrator))?: /.exec(text);
+  if (ans) return entry('asks', ans[2] === 'user' ? 'user' : ans[2] ? 'orch' : '');
   // lane.sh ask, asked, withdraw: "question: ...", "question from <node>: ...", "question <id> put to the user",
   // "question <id> withdrawn: ...", "<kind> question withdrawn"; the retry clock's "advice question ..."
   if (/^question( from \S+)?: |^question \d+ (put to the user|withdrawn\b)|^[\w-]+ question withdrawn$|^advice question\b/.test(text)) return entry('asks', '');

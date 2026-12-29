@@ -333,12 +333,10 @@ check "reference: a lane's mark" "lane.sh mark" "$REF"
 check "reference: the NEEDS YOU items" "Profile not verified" "$REF"
 check "reference: phase 3 is released" "3. **Profiles at agent start.** Released" "$REF"
 check "reference: phase 4 is this release" "4. **Ingest marks and the intake sanitizer.** This release" "$REF"
-check "settings skill: a second opinion of a marked lane runs on an allowed profile" "PROFILE" "$(grep -i 'second opinion' "$PLUGIN/skills/settings/SKILL.md" | grep -i 'data rules')"
+check "the rule file: a second opinion of a marked lane runs on an allowed profile" "only on an allowed profile" "$(cat "$PLUGIN/references/needs-person.md")"
 SO="$(sed -n '/^### Second opinions/,/^## /p' "$PLUGIN/references/data-rules.md")"
-SS="$(grep -i 'second opinion' "$PLUGIN/skills/settings/SKILL.md" | grep -i 'data rules')"
 for t in "protected/verify/<agent name>.json" "remove that file before" "wait.sh" "--timeout 30 --file" '"result": "VERIFIED"' '"profile": "<the PROFILE'; do
     check "reference: second opinions name: $t" "$t" "$SO"
-    check "settings skill: second opinions name: $t" "$t" "$SS"
 done
 check "README: the verify hook for the three clients" "verify --self" "$(sed -n '/^## Clients/,/^## Start/p' "$PLUGIN/README.md")"
 check "data-rules skill: mark a lane" "lane.sh\" mark" "$(cat "$PLUGIN/skills/data-rules/SKILL.md")"

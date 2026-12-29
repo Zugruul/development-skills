@@ -22,7 +22,7 @@ echo "== sessionjson: each write of the session file writes its JSON mirror =="
 sj set --key orchestrator --value graph >/dev/null 2>&1
 check_eq "the mirror is there after the first write" "yes" "$([ -f "$SJD/sj-one.json" ] && echo yes || echo no)"
 check_eq "it holds the data of the YAML" "same" "$(sj_same sj-one)"
-sj add --list needs --text "answer me" --title "a question" --prompt "yes" --prompt "no" >/dev/null 2>&1
+sj add --list needs --person access --text "answer me" --title "a question" --prompt "yes" --prompt "no" >/dev/null 2>&1
 check_eq "after a NEEDS YOU entry" "same" "$(sj_same sj-one)"
 check_eq "the mirror has the entry" "answer me" "$(jq -r '.needs[0].text' "$SJD/sj-one.json" 2>&1)"
 sj idea add --name "faster ci" --text "cache the bundle" >/dev/null 2>&1

@@ -39,7 +39,7 @@ The ingest lane never writes upstream. The setting `writeback` says who writes i
 | run a stopped one again | `bash "../../scripts/ingest.sh" resume --repo <repo> --lane L`: MONITORING again, its buffer and board as they were |
 | close it | `bash "../../scripts/ingest.sh" close --repo <repo> --lane L --yes`, after the user's yes: stopped first, then CLOSED |
 
-Under AFK a proposal is never answered for the user: it waits. An ingest lane never stops or closes by itself, also with auto-close on.
+A proposal is the user's (`limit`: they chose the mode `propose`); with AFK on it waits under NEEDS YOU, and the item stays in the buffer. An ingest lane never stops or closes by itself, also with auto-close on.
 
 ## What each line means
 

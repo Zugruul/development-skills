@@ -60,6 +60,18 @@
 #                                      (monitor.sh finding) a monitor raised finding F (round N): one
 #                                      monitor-finding event for the lane's owner, open until the
 #                                      orchestrator routes or acks it or the monitor clears it (--close)
+#   notify.sh terminal --session S --id N --round REV [--repo R --lane L] (--reason done|failed|declined|lost|item-lost | --close)
+#                                      (terminal.sh) prepared terminal N ended: one terminal-<reason> event,
+#                                      open until acknowledged, staged again or closed (--close). item-lost: N is
+#                                      the number of a NEEDS YOU item whose pane is gone
+#   notify.sh setup --session S --id ID --round N [--repo R --lane L] (--reason done|stopped | --close)
+#                                      (setup.sh) a guided set-up ended: one setup-<reason> event, open until
+#                                      acknowledged, or until the set-up is opened again or closed (--close)
+#   notify.sh new-refused --repo R --lane L --owner O --note WHY  (lane.sh new --queued) no lane was made:
+#                                      one new-refused event for the session of owner O, kept until
+#                                      acknowledged or until a lane L is made; the same WHY gives no second one
+#   notify.sh new-lane --repo R --lane L  (lane.sh new) a lane L is made: the events and the
+#                                      acknowledgements of an earlier lane of that name end, and its new-refused
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
 #                                      on stdin (ACTION without its "; why: ..."): one event per lane and
 #                                      action (reason do-<first word>; none for record, merge-base and
@@ -78,8 +90,19 @@
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
+#   terminal-done, terminal-failed, terminal-declined, terminal-lost
+#                     a prepared terminal ended (its number follows): terminal.sh result --id N, a report to the user, then
+#                     references/prepared-terminals.md, "What to do at the end"
+#   terminal-item-lost
+#                     the pane of a NEEDS YOU item is gone, so the item is removed (its number follows): check what the user
+#                     did there, tell them, and prepare the step again with terminal.sh add when it is still needed
+#   setup-done, setup-stopped
+#                     a guided set-up of the user ended (its id follows): setup.sh result --id ID, a report to the
+#                     user, then references/guided-setup.md, "At the end"
 #   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
 #                     the user at once (running.md, "A plan that waits for the user")
+#   new-refused       lane.sh new --queued made no lane (its text follows): no lane waits, so correct the
+#                     command and run it again
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
 #                     reads it for every merged lane (feedback.sh due), with or without the engine's event
 # An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and
@@ -116,6 +139,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 copy_handover notify.sh "$@"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/panes.sh
 . "$HERE/src/panes.sh"
 # shellcheck source=src/result.sh
@@ -133,10 +158,10 @@ epoch_guard
 # call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their
 # children may call gh.
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding|terminal|setup|new-refused|new-lane [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part=""
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding | terminal | setup | new-refused | new-lane) shift ;; *) usage "$USAGE" ;; esac
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part="" owner=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -150,6 +175,7 @@ while [ $# -gt 0 ]; do
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --index) need_value "$1" $#; index="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
+        --owner) need_value "$1" $#; owner="$2"; shift 2 ;;
         --round) need_value "$1" $#; round="$2"; shift 2 ;;
         --close) close=1; shift ;;
         --read | --drift) part="${1#--}"; shift ;;
@@ -265,9 +291,26 @@ do)
 feedback)
     if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh feedback --repo R --lane L [--note DUE]"; fi
     feedback_event "$repo" "$lane" "$note" ;;
+new-refused)
+    if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$note" ]; then usage "notify.sh new-refused --repo R --lane L --owner O --note WHY"; fi
+    refused_event "$repo" "$lane" "$owner" "$note" ;;
+new-lane)
+    if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh new-lane --repo R --lane L"; fi
+    forget_events "$repo" "$lane" ;;
+setup)
+    [ -n "$session" ] || usage "notify.sh setup --session S --id ID --round N (--reason done|stopped | --close)"
+    case "$id" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die "--id must be the id of a set-up" 2 ;; esac
+    case "$round" in '' | *[!0-9]*) die "--round must be a number" 2 ;; esac
+    if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | stopped) ;; *) die "--reason must be done or stopped" 2 ;; esac; fi
+    setup_event "$session" "$repo" "${lane:-session}" "$id" "$round" "$reason" ;;
 monitor-finding)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$id" ]; then usage "notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]"; fi
     case "$id" in *[!A-Za-z0-9_-]*) die "--id must be a finding id (letters, digits, - or _)" 2 ;; esac
     case "$round" in "" | *[!0-9]*) [ "$close" -eq 1 ] || die "--round must be a number" 2; round=0 ;; esac
     if [ "$close" -eq 1 ]; then monitor_event "$repo" "$lane" "$id" "$round" close "$note"; else monitor_event "$repo" "$lane" "$id" "$round"; fi ;;
+terminal)
+    [ -n "$session" ] || usage "notify.sh terminal --session S --id N --round REV (--reason done|failed|declined|lost|item-lost | --close)"
+    case "$id/$round" in /* | */ | *[!0-9/]*) die "--id and --round must be numbers" 2 ;; esac
+    if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | failed | declined | lost | item-lost) ;; *) die "--reason must be done, failed, declined, lost or item-lost" 2 ;; esac; fi
+    terminal_event "$session" "$repo" "${lane:-session}" "$id" "$round" "$reason" ;;
 esac

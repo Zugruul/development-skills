@@ -118,7 +118,7 @@ W_DIR="$W_REPO/.git/herdr-graph"
 # another tick holds the lock: a write's own tick is refused, so view.json is behind
 sleep 2 & holder=$!
 mkdir -p "$W_DIR/.tick"; echo "$holder" >"$W_DIR/.tick/pid"
-wr lane ask --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
+wr lane ask --person access --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
 check "while the lock is held the write's tick is refused" "0" "$(jq '[.[] | select(.lane == "w") | .questions[]] | length' "$W_DIR/view.json")"
 check "status.sh --wait waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh --wait | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
 wait "$holder" 2>/dev/null
@@ -150,6 +150,25 @@ i=0; while [ "$i" -lt 100 ] && { [ -d "$W_DIR/.tick" ] || [ -e "$W_DIR/.tick-aga
 check "the tick asked for during the held lock ran after it (view.json is newer)" "yes" "$([ "$W_DIR/view.json" -nt "$K_TMP/released" ] && echo yes || echo no)"
 check "and left no slot, mark or lock" "0" "$(find "$W_DIR" -maxdepth 1 \( -name '.tick-wait' -o -name '.tick-waiter.*' -o -name '.tick' \) | wc -l | tr -d ' ')"
 unset -f wp
+
+echo "== tick lock: only a reader that finds another reader waiting folds into a run =="
+# kreader DIR OTHER: a reader asks while a live holder has the lock (with OTHER=yes, while another reader
+# waits too); before it reaches its wait, that run ends and a later one starts and ends. Prints tick_wait's
+# result: 0 it holds the lock and runs itself, 2 it folds into the later run
+# shellcheck disable=SC2317,SC2329  # kl calls it
+kreader() {
+    local d="$1"
+    mkdir -p "$d/.tick"; echo "$$" >"$d/.tick/pid"
+    printf '5\n' >"$d/.tick-gen"; printf '4\n' >"$d/.tick-done"
+    [ "$2" = no ] || { mkdir "$d/.tick-wait"; echo "$$" >"$d/.tick-wait/pid"; }
+    tick_request "$d" && { echo "took the lock"; return; }
+    rm -rf "${d:?}/.tick" "${d:?}/.tick-wait"
+    printf '6\n' >"$d/.tick-gen"; printf '6\n' >"$d/.tick-done"
+    tick_wait "$d" 5 "" "${TICK_REQ_GEN:-}"; echo "$?"
+}
+check_eq "a lone reader runs itself, also when a run started just after its request" "0" "$(kl kreader "$K_TMP/r1" no)"
+check_eq "a second reader folds into that run, however slow it is" "2" "$(kl kreader "$K_TMP/r2" yes)"
+unset -f kreader
 
 echo "== tick lock: a reader runs once, also under a steady stream of requests =="
 D4="$K_TMP/d4"

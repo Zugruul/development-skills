@@ -6,6 +6,7 @@
 
 import {existsSync, readdirSync, type FSWatcher} from 'node:fs';
 import {join} from 'node:path';
+import {LaneMarks} from './lane-marks.js';
 import {RedrawGate} from './redraw-gate.js';
 import {defaultWatch, StreamSource, type LaneData, type WatchFn} from './stream-source.js';
 
@@ -56,12 +57,14 @@ export class RepoStreams implements DataFeed {
   private watcher: FSWatcher | null = null;
   private watched = '';
   private gate: RedrawGate;
+  private readonly marks: LaneMarks;
   private snap: DataSnapshot = {lanes: []};
   private started = false;
   private shown: ReadonlySet<string> | null = null;
 
   constructor(readonly repo: string, private readonly opt: RepoStreamsOptions) {
     this.lanesDir = join(repo, 'herdr-graph', 'streams', 'lanes');
+    this.marks = new LaneMarks(join(repo, 'herdr-graph'));
     this.gate = new RedrawGate(() => this.publish(), opt.gapMs ?? 250);
   }
 
@@ -83,8 +86,12 @@ export class RepoStreams implements DataFeed {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.marks.readNow(); // before the first stream shows
     this.scan();
-    this.timer = setInterval(() => this.scan(), this.opt.pollMs);
+    this.timer = setInterval(() => {
+      this.scan();
+      void this.marks.refresh().then((changed) => { if (changed && this.started) this.changed(); });
+    }, this.opt.pollMs);
     this.timer.unref?.();
   }
 
@@ -162,7 +169,7 @@ export class RepoStreams implements DataFeed {
     let changed = false;
     for (const lane of want) {
       if (this.sources.has(lane)) continue;
-      const s = new StreamSource(join(this.lanesDir, lane), lane, {watch: this.opt.watch, pollMs: this.opt.pollMs, ...(this.opt.watchFn ? {watchFn: this.opt.watchFn} : {})}, this.changed);
+      const s = new StreamSource(join(this.lanesDir, lane), lane, {watch: this.opt.watch, pollMs: this.opt.pollMs, marked: () => this.marks.of(lane), ...(this.opt.watchFn ? {watchFn: this.opt.watchFn} : {})}, this.changed);
       this.sources.set(lane, s);
       s.setShown(!this.shown || this.shown.has(lane));
       s.start();
