@@ -122,5 +122,10 @@ check_absent "and starts nothing" "agent start claude-u" "$(cat "$AC_TMP/calls.l
 echo "== agent commands: the skills run the script =="
 check "kind-register registers" 'scripts/kind.sh" register <name> --schema <schema>' "$(cat "$PLUGIN/skills/kind-register/SKILL.md")"
 check "kind-unregister unregisters" 'scripts/kind.sh" unregister <name>' "$(cat "$PLUGIN/skills/kind-unregister/SKILL.md")"
+for f in skills/kind-register/SKILL.md docs/agents.md; do
+    check "$f: a shell alias is not found" "is not found" "$(grep -F .zshrc "$PLUGIN/$f")"
+    # shellcheck disable=SC2016  # literal text of the script
+    check "$f: it shows the script that works" 'exec claude "$@"' "$(cat "$PLUGIN/$f")"
+done
 declare -F stop_loops >/dev/null 2>&1 && stop_loops
 rm -rf "${AC_TMP:?}"
