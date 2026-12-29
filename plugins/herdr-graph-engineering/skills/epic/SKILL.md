@@ -1,6 +1,6 @@
 ---
 name: epic
-description: Makes, changes, shows and closes the epics and initiatives of the graph engineering lanes - an epic is one result that two or more lanes make, with a "done when" sentence, an initiative is the reason for several epics - puts a lane in an epic, and takes the last change back. Use for 'epic - faster checkout, done when a checkout takes under 2 seconds', 'initiative - sell more', '/herdr-graph-engineering:epic', 'move lane X to epic E', 'plan the epic E', 'park epic E', 'resume epic E', 'close epic E', 'merge epic A into B', 'epic E first', 'show the epics', 'which tasks belong together', 'undo the epic change'. Requires jq, yq and git.
+description: Makes, changes, shows and closes epics (one result two or more lanes make, with a done-when sentence) and initiatives (the reason for several epics).
 allowed-tools: Bash, AskUserQuestion
 ---
 

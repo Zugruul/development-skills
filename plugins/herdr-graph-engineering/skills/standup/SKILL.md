@@ -1,6 +1,6 @@
 ---
 name: standup
-description: Prints the standup note of the graph engineering work, ready to paste into Slack - grouped by ticket, day first: Still going with one status line each (In progress, In review, Blocked), then the done tickets day by day, then Next, each by project, from the updates not shared yet; the full timeline on request. Read-only. Use for '/herdr-graph-engineering:standup', 'standup', 'write my standup', 'what do I say at standup', 'what changed since the last standup', 'standup for lane X'. Requires jq and yq.
+description: Prints the standup note for Slack - Still going with one status line each, then the done tickets day by day, then Next by project. Read-only.
 allowed-tools: Bash
 ---
 

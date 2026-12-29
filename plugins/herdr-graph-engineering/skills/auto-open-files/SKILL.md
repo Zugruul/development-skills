@@ -1,6 +1,6 @@
 ---
 name: auto-open-files
-description: Turns auto-open-files on or off for the graph engineering orchestrator (on by default), for this session, one repository or one lane - while it is on, the files a question is about open on your screen right before the orchestrator asks it, at most 4 by themselves, never while AFK is on. Use for '/herdr-graph-engineering:auto-open-files on', '/herdr-graph-engineering:auto-open-files off', '/herdr-graph-engineering:auto-open-files status', 'do not open files by yourself', 'show me the files before you ask'. Requires jq, yq and git.
+description: Opens the files a question is about right before the orchestrator asks it (on by default, at most 4, never under AFK). Use for 'show me the files'.
 allowed-tools: Bash, AskUserQuestion
 ---
 

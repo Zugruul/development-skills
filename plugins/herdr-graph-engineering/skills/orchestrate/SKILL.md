@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: The one chat for graph engineering in Herdr - you give ideas, each becomes a lane (its own Herdr worktree running a small graph of agent, gate and person steps from a pattern), and this agent runs every lane until its definition of done, coming to you only when a lane needs you. Use for '/herdr-graph-engineering:orchestrate', 'start the graph', 'run this idea as a lane', 'start task X', 'investigate Y'. Requires running inside Herdr, with jq, yq and git.
+description: The one chat for graph engineering in Herdr - each idea becomes a lane, run to its definition of done, with you asked only when a lane needs you.
 allowed-tools: Bash, AskUserQuestion
 ---
 

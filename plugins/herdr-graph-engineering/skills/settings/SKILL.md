@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, wait-guard, auto-merge, auto-done, auto-close, auto-open-plans, auto-open-files, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep, pr-abbrev, artifact-proofs, auto-resolve-conflicts - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
+description: Shows or turns a graph engineering setting on or off - auto-ask, afk, auto-compact, auto-merge, gate-policy, session-monitor, closed-keep, pr-abbrev.
 allowed-tools: Bash, AskUserQuestion
 ---
 

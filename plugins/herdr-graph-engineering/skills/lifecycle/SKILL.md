@@ -1,6 +1,6 @@
 ---
 name: lifecycle
-description: Makes, checks, shares and applies your own lifecycle for graph engineering lanes - the stages a task goes through from its start to production (started, review, pull request, a preview check, your validations, merge, deploy), the tracker status each stage sets, which steps are yours, and lanes kept open after the merge until the last stage - per repository or group of repositories. Use for '/herdr-graph-engineering:lifecycle', 'this is how I work: todo, in progress, in review, ...', 'set the task status in clickup as the lane moves', 'keep lanes open until deployed', 'mark this lane validated', 'show my lifecycle'. Requires jq, yq and git.
+description: Makes, checks, shares and applies your own lane lifecycle - the stages from start to production, the tracker status each sets, which steps are yours.
 allowed-tools: Bash, Read, Write, AskUserQuestion
 ---
 

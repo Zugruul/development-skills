@@ -1,6 +1,6 @@
 ---
 name: data-rules
-description: Sets up and shows the data rules of this computer for graph engineering - whether agents here may handle PHI, PII or BAA-only data, which agent profiles may, and which sources and vendors hold it; the setup runs in a terminal with a typed confirmation, and the answer none may come from a chat question. Use for '/herdr-graph-engineering:data-rules', 'set the data rules', 'we handle PHI', 'no PHI on this computer', 'show the data rules', 'mark Datadog as protected'. Requires jq and yq.
+description: Sets and shows this computer's data rules - whether agents may handle PHI, PII or BAA-only data, which profiles may, which sources hold it.
 allowed-tools: Bash
 ---
 

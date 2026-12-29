@@ -1,6 +1,6 @@
 ---
 name: force-close-lane
-description: Force-closes one graph engineering lane from any state (queued, planning, working, reviewing, landable, merged, done, paused, with open questions or running agents), only on the user's explicit word - stops and disposes of its agents, closes its gate and agent tabs, withdraws its open questions, records the user's words and moves it to CLOSED; the branch stays, a checkout with changes stays. Use for '/herdr-graph-engineering:force-close-lane L', 'force close lane L', 'kill this lane', 'close it anyway'. Requires jq, yq and git.
+description: Force-closes one lane from any state, only on the user's explicit word - stops its agents, closes its tabs, withdraws its questions, then CLOSED.
 allowed-tools: Bash, AskUserQuestion
 ---
 

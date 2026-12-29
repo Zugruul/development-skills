@@ -1,6 +1,6 @@
 ---
 name: auto-resolve-conflicts
-description: Turns auto-resolve-conflicts on or off for the graph engineering orchestrator (off by default), for this session, one repository, one lane type or one lane, with a method (merge, the default, or rebase) and optional extra instructions - while it is on, when another pull request merges and a lane's open pull request conflicts with its base, the agent that owns that pull request gets one brief to merge or rebase the latest base, resolve, run the gate and push. Use for '/herdr-graph-engineering:auto-resolve-conflicts on', '/herdr-graph-engineering:auto-resolve-conflicts on --method rebase', '/herdr-graph-engineering:auto-resolve-conflicts off', '/herdr-graph-engineering:auto-resolve-conflicts status', 'fix PR conflicts by themselves'. Requires jq, yq and git.
+description: On a conflict with a merged base, the lane's agent gets one brief to merge or rebase, resolve, run the gate and push (off by default).
 allowed-tools: Bash, AskUserQuestion
 ---
 
