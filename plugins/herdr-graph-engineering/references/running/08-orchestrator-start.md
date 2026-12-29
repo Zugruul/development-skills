@@ -10,7 +10,7 @@ Detail the orchestrate skill points to.
 
 **Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, for either key, name once what its `Fix:` lines say: one `--write` adds or labels each key that is free; a key that something else already uses is never written: offer its hand-binding `Fix:` line. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
 
-**The startup questions.** One dialog, one question per setting that is still open, recommended first; what each yes runs is in the orchestrate skill's table, and the skills behind them (`auto-compact`, `feedback-loop`, `session-monitor`) are for configuring a setting by hand. Do not ask a question another answer already holds:
+**The startup questions.** One dialog, one question per setting that is still open, recommended first; the command each yes runs is in the orchestrate skill, and the skills behind them (`auto-compact`, `feedback-loop`, `session-monitor`) are for configuring a setting by hand. Do not ask a question another answer already holds:
 
 - **Auto-compact** (40% of the context): not when `bash "../../scripts/autocompact.sh" check` says `ON`, and not after a compaction.
 - **Feedback loop**: off by default, recorded with `bash "../../scripts/session.sh" set --key feedback --value on|off`. Do not ask when `bash "../../scripts/feedback.sh" state` already shows `on`, nor after a compaction: the `RESUME` block's `FEEDBACK LOOP:` line holds the answer.
