@@ -52,7 +52,7 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 ## 1. Pick up where things are
 
-**After a compaction (or a new session)**, first run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane with its `next:` action, then the queued lanes and your session file (`running/08-orchestrator-start.md`). The hooks bring it after a compaction; with no block, run it yourself. Then:
+**After a compaction (or a new session)**, run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user). The hooks bring it: a SessionStart or PreCompact hook runs `resume.sh` and puts the block in this chat, `RESUME` to `END RESUME` — every open lane with its `next:` action, then the queued lanes and your session file (`running/08-orchestrator-start.md`). Read it there; run `bash "../../scripts/resume.sh"` by hand only when no block arrived (no hooks, or a client the user has not trusted: Codex `/hooks`). Then:
 
 1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user. Show the user its `SETTINGS` lines as they are.
 2. Do not start `herdr:listen` for the live agents: the plugin wakes you (running/03-listen-and-check.md). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.

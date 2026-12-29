@@ -152,7 +152,7 @@ To compact by hand, give the summary a focus:
 - `experimental.session.compacting` writes the snapshot.
 - After `session.created` (a new orchestrator chat, not a subagent) and after `session.compacted`, the block goes back into the chat with every setting. It comes as a message that starts no turn.
 
-Where no hook or plugin runs, run `bash <plugin>/scripts/resume.sh` after a compaction or in a new session. You can also start the orchestrate skill again: it runs `resume.sh` first.
+Where no hook or plugin runs, run `bash <plugin>/scripts/resume.sh` after a compaction or in a new session; starting the orchestrate skill again does the same when its chat holds no block.
 
 ### Compacting at 40%
 
