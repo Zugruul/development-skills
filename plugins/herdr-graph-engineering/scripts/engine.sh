@@ -3702,13 +3702,42 @@ data_need() {
     bash "$HERE/session.sh" add --session "$1" --list needs --person access --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
 # data_need_done SESSION LANE NODE: the node runs, so its start items are done ("No allowed profile",
-# "Profile not verified", "agy is not signed in" and "Brief not sent" of that lane and node; the lane's other needs stay)
+# "Profile not verified", "Plugin not enabled", "agy is not signed in" and "Brief not sent" of that lane and node; the lane's other needs stay)
 data_need_done() {
     local id
-    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" --arg d "Brief not sent: $2 $3" \
-        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c or .title == $d) | .id // empty' 2>/dev/null); do
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" --arg d "Brief not sent: $2 $3" --arg e "Plugin not enabled: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c or .title == $d or .title == $e) | .id // empty' 2>/dev/null); do
         bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
     done
+}
+# plugin_missing CHECKOUT [KEY=VALUE...]: 0 when Claude Code, in a profile's env, says that this plugin is
+# not installed or is disabled; prints which and the command that fixes it. The verify check runs without
+# the plugin (inline_hooks), but the tool guard and the report hooks of a marked lane's agent are the
+# plugin's. 1: it is enabled. 2: no readable answer (the agent gets the tool guard inline too).
+plugin_missing() {
+    local id=herdr-graph-engineering@development-skills cwd="${1:-.}" list found pre="" kv
+    shift
+    list="$(cd "$cwd" 2>/dev/null && run_limit 20 env -u CLAUDE_CONFIG_DIR "$@" claude plugin list --json 2>/dev/null </dev/null)"
+    found="$(jq -r 'if type != "array" then "unknown" else [.[] | select((.id // "") | startswith("herdr-graph-engineering@"))]
+        | if length == 0 then "missing" elif any(.[]; .enabled != false) then "enabled" else .[0].id end end' 2>/dev/null <<<"$list")"
+    case "$found" in enabled) return 1 ;; '' | unknown) return 2 ;; esac
+    for kv in "$@"; do case "$kv" in CLAUDE_CONFIG_DIR=*) pre="CLAUDE_CONFIG_DIR=$(printf '%q' "${kv#*=}") " ;; esac; done
+    if [ "$found" = missing ]; then
+        printf 'is not installed; fix: %sclaude plugin marketplace add Zugruul/development-skills && %sclaude plugin install %s\n' "$pre" "$pre" "$id"
+    else printf 'is disabled; fix: %sclaude plugin enable %s\n' "$pre" "$found"; fi
+}
+# inline_hooks SETTINGS EVENT...: prints the settings (one JSON object, claude --settings) with the data
+# rules hooks of these events added, as hooks/hooks.json has them, with the path of this copy of the
+# plugin: they run also in a profile where the plugin is not installed or is disabled. Beside the
+# plugin's own hook the check runs twice, with the same result.
+inline_hooks() {
+    local set="$1"
+    shift
+    jq -c --arg s "bash $(printf '%q' "$HERE/data-rules.sh")" --slurpfile h "$PLUGIN_ROOT/hooks/hooks.json" '
+        "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/data-rules.sh\"" as $own
+        | reduce $ARGS.positional[] as $e (.; .hooks[$e] = ((.hooks[$e] // []) + [$h[0].hooks[$e][]
+            | .hooks |= map(select(.command | startswith($own)) | .command |= $s + ltrimstr($own))
+            | select(.hooks | length > 0)]))' --args "$@" <<<"$set" 2>/dev/null
 }
 # verify_wait FILE PROFILE: waits for a started agent's own verify file (data-rules.sh verify --self) for
 # HERDR_GRAPH_VERIFY_WAIT seconds (30); prints what it found. 0 only for VERIFIED of PROFILE.
@@ -3997,7 +4026,7 @@ start_node() {
     lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
     [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     # a start that goes on keeps the agent it has: no kind is picked, no agent is made
-    local rule tgt profile="" vfile="" tenv=() kv mine=""
+    local rule tgt profile="" vfile="" tenv=() penvs="" kv mine=""
     if [ -n "$pend" ]; then name="$pname" mine="$ppane"; else
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
@@ -4031,7 +4060,8 @@ start_node() {
     # the profile (kind.sh PROFILE, ENV): its env and the session's profile go to herdr tab create --env;
     # the started agent verifies the profile itself into its verify file (data-rules.sh verify --self)
     profile="$(awk '$1 == "PROFILE" {print $2; exit}' <<<"$out")"
-    while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done < <(sed -n 's/^ENV //p' <<<"$out")
+    penvs="$(sed -n 's/^ENV //p' <<<"$out")"
+    while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done <<<"$penvs"
     if [ -n "$profile" ]; then
         vfile="$(lane_dir "$r")/protected/verify/$name.json"
         tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
@@ -4211,6 +4241,20 @@ start_node() {
             { start_halted; return 1; }
     else
     start_ok || { start_halted; return 1; }
+    # a marked lane on a Claude profile without this plugin: its agent would have no tool guard, so none
+    # starts; where the plugin is not known to be enabled, the guard is passed inline (ihooks)
+    local ihooks=(SessionStart)
+    if [ -n "$dtags" ] && [ "$kind" = claude ]; then
+        local penv=() pmiss="" prc=2
+        while IFS= read -r kv; do [ -z "$kv" ] || penv+=("$kv"); done <<<"$penvs"
+        if [[ "$args" != *--plugin-dir* ]]; then pmiss="$(plugin_missing "$co" ${penv[@]+"${penv[@]}"})"; prc=$?; fi
+        [ "$prc" -ne 2 ] || ihooks+=(PreToolUse)
+        if [ "$prc" -eq 0 ]; then
+            data_need "$(lane_session "" "$kowner")" "Plugin not enabled: $n $node" \
+                "Lane $n is marked $dtags, and its node $node runs on profile $profile. In that profile the plugin herdr-graph-engineering $pmiss. No agent was started. Run that command, then: engine.sh start --lane $n --node $node." "$r" "$n"
+            fail_start "data rules: in profile $profile the plugin herdr-graph-engineering $pmiss"; return 1
+        fi
+    fi
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     if [ -n "$vfile" ]; then
@@ -4234,6 +4278,16 @@ start_node() {
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
+    # a Claude agent on a profile gets the verify hook on its command line, in the lane settings of kind.sh.
+    # A --settings in the profile's args wins over them (Claude Code uses only the last one): the check then
+    # needs the plugin's own hook, and with neither the start of a marked lane fails (verify_wait)
+    if [ -n "$profile" ] && [ "$kind" = claude ]; then
+        local ai iset
+        iset="$(inline_hooks "$LANE_CLAUDE_SETTINGS" ${ihooks[@]+"${ihooks[@]}"})"
+        for ((ai = 0; ai < ${#aargs[@]}; ai++)); do
+            [ -z "$iset" ] || [ "${aargs[ai]}" != "$LANE_CLAUDE_SETTINGS" ] || aargs[ai]="$iset"
+        done
+    fi
     until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
         if [[ "$err" == *agent_not_ready* ]]; then
             # it started, but waits on its client's folder trust dialog, or on another dialog

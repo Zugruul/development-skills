@@ -146,6 +146,93 @@ check_rc "no verify file: the start fails" 1 "$rc"
 check "no verify file: it says so" "no verify file" "$out"
 check "no verify file: the agent is disposed of" "pane close" "$(cat "$D_TMP/calls.log")"
 
+echo "-- the plugin is disabled or not installed in the profile: no agent, NEEDS YOU with the command that fixes it"
+cp "$D_BIN/claude" "$D_TMP/claude.verify"
+cat >"$D_BIN/claude" <<STUB
+#!/usr/bin/env bash
+[ "\$1 \$2" = "plugin list" ] || exec bash "$D_TMP/claude.verify" "\$@"
+case "\${CLAUDE_CONFIG_DIR:-}" in
+    */.claude-enterprise) cat "$D_TMP/plugins.json" ;;
+    *) printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' ;;
+esac
+STUB
+ntext() { de session show --session graph --json 2>/dev/null | jq -r --arg t "$1" '(.needs // [])[] | select(.title == $t) | .text'; }
+D_ENT="CLAUDE_CONFIG_DIR=$D_HOME/.claude-enterprise"
+dlane g1
+dq mark --repo "$D_REPO" --lane g1 --tags pii >/dev/null
+dst '{}'
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":false}]\n' >"$D_TMP/plugins.json"
+out="$(de engine start --repo "$D_REPO" --lane g1 --node impl 2>&1)"; rc=$?
+check_rc "plugin disabled: the start fails" 1 "$rc"
+check "plugin disabled: the DO line says so" "herdr-graph-engineering is disabled" "$out"
+check_absent "plugin disabled: no tab, no agent" "tab create" "$(cat "$D_TMP/calls.log")"
+check_eq "plugin disabled: the node waits" "waiting" "$(dl g1 .nodes.impl.status)"
+check "plugin disabled: the item names the profile" "profile claude-enterprise" "$(ntext "Plugin not enabled: g1 impl")"
+check "plugin disabled: and the exact command" "$D_ENT claude plugin enable herdr-graph-engineering@development-skills" "$(ntext "Plugin not enabled: g1 impl")"
+de engine start --repo "$D_REPO" --lane g1 --node impl >/dev/null 2>&1
+check_eq "plugin disabled: a second start adds no second item" "1" "$(needs "Plugin not enabled: g1")"
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' >"$D_TMP/plugins.json"
+out="$(de engine start --repo "$D_REPO" --lane g1 --node impl 2>&1)"
+check "plugin enabled again: the next start runs the node" "STARTED g1 impl claude-g1-impl" "$out"
+check_eq "plugin enabled again: the item is withdrawn" "0" "$(needs "Plugin not enabled: g1")"
+dlane g2
+dq mark --repo "$D_REPO" --lane g2 --tags pii >/dev/null
+dst '{}'
+printf '[]\n' >"$D_TMP/plugins.json"
+de engine start --repo "$D_REPO" --lane g2 --node impl >/dev/null 2>&1
+check_absent "plugin not installed: no tab, no agent" "tab create" "$(cat "$D_TMP/calls.log")"
+check "plugin not installed: the item gives the install command" "$D_ENT claude plugin install herdr-graph-engineering@development-skills" "$(ntext "Plugin not enabled: g2 impl")"
+dst '{}'
+printf '[{"id":"herdr-graph-engineering@development-skills","enabled":true}]\n' >"$D_TMP/plugins.json"
+out="$(HERDR_STUB_ON_START="" HERDR_GRAPH_VERIFY_WAIT=1 de engine start --repo "$D_REPO" --lane g2 --node impl 2>&1)"
+check "plugin enabled: the verify check still decides" "no verify file" "$out"
+
+echo "-- the verify hook is passed inline (claude --settings): it runs with no plugin hook in the profile"
+# the started agent of this stub runs only the SessionStart hooks of its last --settings, as Claude Code
+# does without the plugin (of two --settings, the last one wins)
+cat >"$D_TMP/inline.sh" <<'STUB'
+s=""
+while [ $# -gt 0 ]; do [ "$1" != --settings ] || s="${2:-}"; shift; done
+printf '%s\n' "$s" >"$HERDR_STUB_DIR/settings.json"
+jq -r '.hooks.SessionStart[]?.hooks[]?.command' <<<"$s" | while IFS= read -r c; do bash -c "$c"; done
+STUB
+D_INLINE="bash '$D_TMP/inline.sh' \"\$@\""
+dset() { jq -r "$1" "$D_TMP/settings.json" 2>/dev/null; }
+istart() { HERDR_STUB_ON_START="$D_INLINE" HERDR_GRAPH_VERIFY_WAIT=2 de engine start --repo "$D_REPO" --lane "$1" --node impl 2>&1; }
+dlane i1
+dq mark --repo "$D_REPO" --lane i1 --tags pii >/dev/null
+dst '{}'
+out="$(istart i1)"
+check "inline hook: the agent verifies with no plugin hook" "STARTED i1 impl claude-i1-impl" "$out"
+check "inline hook: the entry says when" "T" "$(dl i1 '.owned[] | select(.kind == "agent") | .verified_at')"
+check_eq "inline hook: the lane settings stay" "false" "$(dset .idleCompaction)"
+check_eq "inline hook: the matcher and the limit of hooks.json" "startup|resume 60" "$(dset '.hooks.SessionStart[] | "\(.matcher) \(.hooks[0].timeout)"')"
+check_eq "plugin enabled: its own tool guard runs, so none is passed" "null" "$(dset .hooks.PreToolUse)"
+dlane i2
+dq mark --repo "$D_REPO" --lane i2 --tags pii >/dev/null
+dst "$(jq -cn --arg d "$D_HOME/.claude-other" '{shell_env: {CLAUDE_CONFIG_DIR: $d}}')"
+out="$(istart i2)"; rc=$?
+check_rc "inline hook: a wrong account still fails the start" 1 "$rc"
+check "inline hook: and says MISMATCH" "MISMATCH" "$out"
+# the plugin list cannot be read: the agent may run without the plugin, so the tool guard is passed too
+printf 'no json\n' >"$D_TMP/plugins.json"
+dst '{}'
+out="$(istart i2)"
+check "plugin list unreadable: the agent verifies and starts" "STARTED i2 impl claude-i2-impl" "$out"
+check "plugin list unreadable: the tool guard is passed inline" "data-rules.sh guard" "$(dset '.hooks.PreToolUse[].hooks[].command')"
+check_eq "plugin list unreadable: with the matcher of hooks.json" "$(jq -r '.hooks.PreToolUse[0].matcher' "$PLUGIN/hooks/hooks.json")" "$(dset '.hooks.PreToolUse[].matcher')"
+# a profile with a settings file of its own: it wins over the lane's settings, so without the plugin's
+# hook nothing verifies and the start fails (never a start with no check)
+yq -i '.profiles.claude-enterprise.args = ["--settings", "/no/such/settings.json"]' "$D_FILE"; d_confirm
+dlane i3
+dq mark --repo "$D_REPO" --lane i3 --tags pii >/dev/null
+dst '{}'
+out="$(istart i3)"; rc=$?
+check_rc "settings file of the profile, no plugin hook: the start fails" 1 "$rc"
+check "settings file of the profile, no plugin hook: it says so" "no verify file" "$out"
+d_rules
+cp "$D_TMP/claude.verify" "$D_BIN/claude"
+
 echo "-- no allowed profile: NEEDS YOU, no agent"
 dlane p4
 dq mark --repo "$D_REPO" --lane p4 --tags pii >/dev/null
