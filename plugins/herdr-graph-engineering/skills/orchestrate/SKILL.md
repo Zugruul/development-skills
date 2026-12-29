@@ -43,6 +43,7 @@ Scripts:
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's word `run --words` (also DONE) or `--bypass-checks` (running/06-merge-on-the-user-s-word.md) |
 | `kind.sh --role R [--not KIND] [--without KIND] [--lane L] --list / --kind K / --remember K` | a role's installed kinds that `preferred-agents` allows (recommended first), the chosen one's arguments, the standing choice |
+| `kind.sh register / commands` | the user's own agent commands (skill `kind-register`) |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; from the live agents too: an agent finished, blocked or gone gives an attention line (asking or blocked: NEEDS YOU) before you record anything |
 | `check-pattern.sh --name P --repo R` | validate a pattern |

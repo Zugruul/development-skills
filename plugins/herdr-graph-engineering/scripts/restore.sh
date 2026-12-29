@@ -26,6 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/agy.sh
 . "$HERE/src/agy.sh"
+# shellcheck source=src/agentcmd.sh
+. "$HERE/src/agentcmd.sh"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -126,6 +128,9 @@ rec="$(jq -r '(.agents // {}) as $a | [(.graph | keys_unsorted[]) as $n | .nodes
 [ -n "$rec" ] || no_agent "no agent was recorded"
 IFS=$'\t' read -r name kind sid <<<"$rec"
 [ -n "$kind" ] && [ -n "$sid" ] || no_agent "no kind and session id recorded for $name"
+# the registered command it ran (src/agentcmd.sh): its chat resumes only there
+acmd="$(agentcmd_of "$lj" "$name")"
+[ -z "$acmd" ] || agentcmd_run "$acmd" >/dev/null || no_agent "$(agentcmd_missing "$acmd")"
 case "$kind" in
     claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
@@ -151,8 +156,9 @@ made tab --id "$tab" --workspace "$ws"
 [ -n "$pane" ] || no_agent "herdr gave no pane for tab $tab"
 wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
+intent agent --id "$name" ${acmd:+--agent-command "$acmd"}
+if [ -n "$acmd" ] && ! out="$(agentcmd_pane "$pane" "$acmd" "$kind" "$wait_s")"; then not_made agent "$out"; no_agent "$out"; fi
 deadline=$((SECONDS + wait_s))
-intent agent --id "$name"
 until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- ${args[@]+"${args[@]}"} 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         not_made agent "$err"

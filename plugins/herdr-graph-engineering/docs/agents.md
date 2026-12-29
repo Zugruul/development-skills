@@ -18,6 +18,28 @@ Rules for the choice:
 - You can make a choice **standing** for the session, for example "use opencode for reviews from now on". `kind.sh --remember` records it. Later lanes use it and do not ask, unless that kind is gone.
 - An agent can fail to start or to work, for example with an expired provider login or a dialog it cannot pass. Then you get every other installed kind (`--without` the failed one).
 
+### Your own agent commands
+
+You may run a client through a command of your own, for example `claude-enterprise` (another account) or `claude-unsloth` (a local model in Claude Code). Register it on each computer that has it, with the CLI schema it follows (`claude`, `codex` or `opencode`):
+
+```bash
+bash scripts/kind.sh register claude-unsloth --schema claude
+bash scripts/kind.sh register codex-work --schema codex --command /opt/tools/codex-work
+bash scripts/kind.sh commands
+bash scripts/kind.sh unregister claude-unsloth
+```
+
+In a chat: `/herdr-graph-engineering:kind-register claude-unsloth claude` and `/herdr-graph-engineering:kind-unregister claude-unsloth` (OpenCode: `kind-register`, `kind-unregister`).
+
+Then use the name where a kind goes: `engine.sh start --kind claude-unsloth`, `/herdr-graph-engineering:preferred-agents claude-unsloth only`, a role's `kind:` list. The agent gets the arguments, the brief, the hooks and the resume of its schema's kind. As for every kind, `--kind` counts for one start: for a retry too, name it in `preferred-agents`.
+
+- **The command** is an executable on PATH or an absolute path that passes its arguments on (`exec claude "$@"`). An alias in your shell's start file does not count: make it a script. When it is missing, the start is refused (`NOT INSTALLED`); the plain client never runs in its place.
+- **How it starts.** Herdr starts only its own kinds. So the engine first sets an alias in the new pane (`alias claude=<your command>`), and Herdr then starts `claude` there. This needs bash, zsh or fish. An agent that Herdr itself brings back after a restart of its server runs the plain client: use `reopen.sh` or a new start for it.
+- **It runs only when you name it.** The list shows it as `on-request`. In a review it counts as its schema's kind. The agent's name, the lane's `kind` and the panel show the schema's kind; the lane's history and its agent entry name the command.
+- **Protected data.** No data-rules profile covers a registered command, so work with a data mark never runs on it. A [profile](../references/data-rules.md) is the other way to use a second account: the same client with another environment.
+- **Where it is stored:** `~/.config/herdr-graph/agent-commands.json`, names and commands only. After `unregister`, a setting that still names it gives a `WARNING`, as for a kind that is not installed.
+- Extra parameters for a command are not supported yet; they may come later.
+
 ### Model, effort and folders
 
 - `model:` in the front matter of a role reaches claude, codex, opencode and agy.
