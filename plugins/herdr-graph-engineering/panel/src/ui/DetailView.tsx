@@ -14,7 +14,7 @@ import type {PanelState} from '../state/update.js';
 import {ButtonText} from './ButtonText.js';
 import {LinesView} from './LinesView.js';
 import {ConflictMark} from './PrLink.js';
-import {sectionColor, theme} from './theme.js';
+import {color, sectionColor, theme} from './theme.js';
 import {type AuditFilter, type ObsTab} from '../model/observe.js';
 import {obsSegments} from '../model/observe-cells.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
@@ -101,7 +101,7 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
   const line = actionBarLine(actionButtons(lane, narrow, pending, outcomes, width), width);
   return (
     <Text wrap="truncate-end">
-      {line.map((s, i) => (s.star ? <ConflictMark key={i} /> : s.button ? <ButtonText key={i} text={s.text} off={s.button.off !== undefined} /> : <Text key={i}>{s.text}</Text>))}
+      {line.map((s, i) => (s.star ? <ConflictMark key={i} /> : s.button ? <ButtonText key={i} text={s.text} of={s.button.text} off={s.button.off !== undefined} color={color(s.color)} /> : <Text key={i}>{s.text}</Text>))}
     </Text>
   );
 }

@@ -261,8 +261,8 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
   return items;
 }
 
-/** The number in a PR button: its PR's state colour; a draft's grey would read as a button that does nothing, so it keeps the button colour. */
-const prNumColor = (tone: PrTone): Partial<CardSeg> => (tone === 'draft' || tone === 'unknown' ? {} : {color: PR_COLOR[tone]});
+/** The number in a PR button: the colour of its merge status; one that is not known keeps the button colour. */
+const prNumColor = (tone: PrTone): Partial<CardSeg> => (tone === 'unknown' ? {} : {color: PR_COLOR[tone]});
 
 function buttonIntent(m: Move, b: CardButton): Intent {
   return {type: 'card', move: m.ref, act: b.act, ...(b.option !== undefined ? {label: b.option} : {}), ...(b.pr ? {url: b.pr.url} : {})};

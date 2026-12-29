@@ -29,8 +29,8 @@ const frame = (lane: Lane, width: number): string =>
   render(<LaneHead lane={lane} folded selected={false} width={width} />).lastFrame() ?? '';
 const repo = BASE.repo.split('/').at(-1) ?? '';
 
-test('a lane with one pull request shows "#N" after the repository, in the link colour, linked to its URL', () => {
-  const lane = make('one-pr', [pr(3627)]);
+test('a lane with one pull request shows "#N" after the repository, a state that is not known in the link colour, linked to its URL', () => {
+  const lane = make('one-pr', [{...pr(3627), isDraft: false, merge_status: null}]);
   const out = frame(lane, 100);
   assert.ok(strip(out).includes(`pair · ${repo} #3627`), strip(out));
   assert.ok(out.includes(`\x1b]8;;${lane.prs[0]?.url}\x07`), 'an OSC 8 link to the pull request');

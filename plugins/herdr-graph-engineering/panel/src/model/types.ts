@@ -307,6 +307,9 @@ export interface Check {
   readonly targetUrl?: string | null;
 }
 
+/** What a pull request waits for (view.json merge_status, src/prconflict.sh pr_status): ready is open, no draft and mergeable now; blocked is open, no draft, with a conflict, checks or a review in the way. */
+export type MergeStatus = 'ready' | 'blocked' | 'draft' | 'merged' | 'closed';
+
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -316,6 +319,8 @@ export interface PullRequest {
   readonly mergedAt: string | null;
   /** It is open and conflicts with its base (view.json): a red * after its number (model/pr-mark.ts). */
   readonly conflict?: boolean;
+  /** Null: not known. Missing: an older engine, or the summary of a closed lane. */
+  readonly merge_status?: MergeStatus | null;
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
@@ -425,6 +430,8 @@ export interface Standup {
 /** view-standup.json (src/standup.sh su_summary): the standup summary of every lane of a repository. */
 export type StandupStatus = 'in_progress' | 'in_review' | 'blocked' | 'needs_you';
 export interface StandupPr {
+  /** Missing: not known. */
+  readonly merge_status?: MergeStatus;
   /** It is open and conflicts with its base. */
   readonly conflict?: true;
   readonly n: number;

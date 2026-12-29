@@ -1157,7 +1157,10 @@ view_build() {
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($shown_history[-10:]),
              # conflict: the mark after its number (pr_conflict, src/prconflict.sh); none in a closed lane
-             prs: [($l.prs // [])[] | .conflict = (($l | lstatus) == "open" and pr_conflict)],
+             # merge_status: the colour of its number (pr_status). The facts of a closed lane are not read again:
+             # of an open pull request in it nobody knows whether it can be merged now
+             prs: [($l.prs // [])[] | (pr_status | if ($l | lstatus) == "closed" and IN("ready", "blocked") then null else . end) as $ms
+                 | .conflict = (($l | lstatus) == "open" and pr_conflict) | .merge_status = $ms],
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),

@@ -13,6 +13,7 @@ import {keepLast} from './keep.js';
 import {fitSegs, MARK_SEG, seg, type Line, type Seg} from './lines.js';
 import {withMarks} from './pr-mark.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
+import {PR_NUM_COLOR} from './tones.js';
 import type {Screen, StandupPr, StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
@@ -61,7 +62,7 @@ export const standupScreen = keepLast(3, (summary: StandupSummary | undefined, w
   const lines: Line[] = [];
   const itemLines: number[] = [];
   const itemLast: number[] = [];
-  const prSeg = (pr: StandupPr | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url, ...(pr.conflict ? {conflict: true} : {})}] : []);
+  const prSeg = (pr: StandupPr | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: PR_NUM_COLOR[pr.merge_status ?? 'unknown'], open: pr.url, ...(pr.conflict ? {conflict: true} : {})}] : []);
   // [share] at the right of a change or a day with updates not shared yet: one click shares them all
   const shareSeg = (id: string, at: number): Seg[] => (wide && shareable.has(id) ? [{text: SHARE, color: 'blue', share: at}, seg(' ')] : []);
   let i = 0;

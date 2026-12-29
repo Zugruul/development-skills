@@ -26,7 +26,7 @@ test('osc8 wraps the text in an OSC 8 hyperlink to the URL', () => {
   assert.equal(osc8('', '#696'), '#696', 'no URL: plain text');
 });
 
-test('the PR number is bold, underlined, in the link colour, inside an OSC 8 link; the state word keeps its tone', () => {
+test('the PR number is bold, underlined, in the grey of a draft, inside an OSC 8 link; the state words have the same colour', () => {
   const app = render(<PrLink label="#696 draft · checks fail" tone="draft" url={URL} hovered={false} />);
   const frame = app.lastFrame() ?? '';
   // Ink may put SGR codes inside the link; the link opens before #696 and closes after it
@@ -36,14 +36,14 @@ test('the PR number is bold, underlined, in the link colour, inside an OSC 8 lin
   const before = frame.slice(0, frame.indexOf('#696'));
   assert.match(before, /\x1b\[1m/, 'bold');
   assert.match(before, /\x1b\[4m/, 'underline');
-  if (theme.link) assert.ok(before.includes(rgb(theme.link)), 'link colour');
-  if (theme.grey) assert.ok(frame.slice(frame.indexOf('#696')).includes(rgb(theme.grey)), 'draft keeps its grey');
+  if (theme.grey) assert.ok(before.includes(rgb(theme.grey)), 'the grey of a draft');
+  if (theme.grey) assert.ok(!frame.includes(rgb(theme.blue)), 'the words of a draft have the grey of its number');
   assert.match(frame.replace(/\x1b\]8;;[^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, ''), /^● #696 draft · checks fail/);
   app.unmount();
 });
 
 test('hovered: the number turns near white (theme.linkHover), not inverse', () => {
-  const app = render(<PrLink label="#696 open" tone="open" url={URL} hovered />);
+  const app = render(<PrLink label="#696 open" tone="unknown" url={URL} hovered />);
   const frame = app.lastFrame() ?? '';
   if (theme.linkHover) assert.ok(frame.includes(rgb(theme.linkHover)), 'hover colour');
   assert.doesNotMatch(frame, /\x1b\[7m/, 'no inverse');

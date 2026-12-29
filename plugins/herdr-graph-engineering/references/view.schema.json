@@ -914,12 +914,17 @@
       }
     },
     "standupPr": {"type": "object", "required": ["n", "url"], "properties": {"n": {"type": "integer"}, "url": {"type": "string"},
+      "merge_status": {"$ref": "#/$defs/mergeStatus"},
       "conflict": {"description": "True: it is open and conflicts with its base (the red * after its number). Missing: no.", "type": "boolean"}}},
     "standupLane": {
       "description": "A lane of the item, in a fixed order: open lanes first, then CLOSED, then cleared, each newest first. where is the folder only.",
       "type": "object",
       "required": ["lane", "where"],
       "properties": {"lane": {"type": "string"}, "where": {"enum": ["open", "closed", "cleared"]}}
+    },
+    "mergeStatus": {
+      "description": "What a pull request waits for (src/prconflict.sh pr_status), the colour of its number: ready (open, no draft, GitHub can merge it now), blocked (open, no draft: a conflict, checks that failed or still run, a review that is required or asks for changes), draft, merged, closed. Null or missing: not known, the number keeps the colour of a link.",
+      "enum": ["ready", "blocked", "draft", "merged", "closed", null]
     },
     "pullRequest": {
       "description": "A pull request of the lane, from the facts cache. The panel never calls gh: these facts are the only source.",
@@ -933,6 +938,7 @@
         "reviewDecision": {"type": ["string", "null"]},
         "mergedAt": {"$ref": "#/$defs/time"},
         "conflict": {"description": "It is open and conflicts with its base: a front end shows a red * after its number. A known conflict stays while GitHub works out the state of the same head commit. False or missing: no conflict, or not known.", "type": "boolean"},
+        "merge_status": {"$ref": "#/$defs/mergeStatus"},
         "headRefOid": {"description": "The head commit; not on a mentioned pull request.", "type": "string"},
         "checks": {"description": "A roll-up text, the list of checks, or null.", "anyOf": [{"type": "null"}, {"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/check"}}]},
         "error": {"type": "string"}

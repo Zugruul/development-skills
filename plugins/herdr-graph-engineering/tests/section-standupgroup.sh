@@ -96,12 +96,12 @@ out="$(sg standup summary --now "$SG_NOW")"
 # the lines of one top block (Still going or a day): from its heading to the next blank line
 block() { awk -v h="$1" '$0 == h { on = 1; next } on && $0 == "" { exit } on { print }' <<<"$2"; }
 check_eq "text: the top blocks, Still going first, then the days, newest first" \
-    "Still going (started earlier, not finished)|Today · Wed Dec 9|Yesterday · Tue Dec 8" "$(grep -E '^[A-Z]' <<<"$out" | grep -vE '^(Standup since|[0-9]+ change|Nothing)' | paste -sd '|')"
+    "Still going (started earlier, not finished)|Today · Wed Dec 9|Yesterday · Tue Dec 8" "$(grep -E '^[A-Z]' <<<"$out" | grep -vE '^(Standup since|[0-9]+ change|Nothing)' | paste -sd '|' -)"
 g="$(block "Still going (started earlier, not finished)" "$out")"
 check_eq "text: Still going holds one heading per repository, in order" "mono|repo|single" \
-    "$(grep -E '^  [^ ]' <<<"$g" | sed 's/^  //' | paste -sd '|')"
+    "$(grep -E '^  [^ ]' <<<"$g" | sed 's/^  //' | paste -sd '|' -)"
 check_eq "text: Still going: a repository's items by project, no project last" "The cache|Retries|Plan the release|Gamma work|Both folders|Single thing" \
-    "$(grep -E '^   [^ ]' <<<"$g" | sed -E 's/^   . //; s/  [0-9]+ days?$//; s/  today$//' | paste -sd '|')"
+    "$(grep -E '^   [^ ]' <<<"$g" | sed -E 's/^   . //; s/  [0-9]+ days?$//; s/  today$//' | paste -sd '|' -)"
 check "text: Still going: alpha's going item first under mono" "$(printf '  mono\n   ◐ The cache  1 day\n     writing the cache  #2')" "$g"
 t="$(block "Today · Wed Dec 9" "$out")"
 check_eq "text: a day holds several repositories, in order, each with its items" \
@@ -116,13 +116,13 @@ out="$(sg standup summary --note --now "$SG_NOW")"
 check "note: Still going first, one italic heading per repository, its items by project" "$(printf '**Still going**\n_mono_\n- **The cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache\n- **Retries**: [#3](https://github.com/o/mono/pull/3)\n  - **In progress:** adding retries\n- **Plan the release**\n  - **In progress:** started\n_repo_')" "$out"
 check "note: today, its repositories in order" "$(printf '**Today · Wed Dec 9**\n_mono_\n- **Ship the parser**: [#1](https://github.com/o/mono/pull/1)\n_single_\n- **Single fix**: [#6](https://github.com/o/single/pull/6)')" "$out"
 check "note: yesterday after today" "$(printf '\n\n**Yesterday · Tue Dec 8**\n_mono_\n- **Logs**: [#4](https://github.com/o/mono/pull/4)')" "$out"
-check_eq "note: the block order" "**Still going**|**Today · Wed Dec 9**|**Yesterday · Tue Dec 8**" "$(grep -E '^\*\*(Still|Today|Yesterday)' <<<"$out" | paste -sd '|')"
+check_eq "note: the block order" "**Still going**|**Today · Wed Dec 9**|**Yesterday · Tue Dec 8**" "$(grep -E '^\*\*(Still|Today|Yesterday)' <<<"$out" | paste -sd '|' -)"
 
 echo "== standup group: the copy note, day first =="
 out="$(sg standup copy)"
 check "copy: alpha's working item first under mono, in Still going" "$(printf '**Still going**\n_mono_\n- **feat(alpha): the cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache')" "$out"
 check "copy: a no-ticket, no-PR item is Next in its group" "$(printf '**Next**\n_mono_\n- Plan the release')" "$out"
-check_eq "copy: Still going before Next" "**Still going**|**Next**" "$(grep -E '^\*\*(Still|Next|Today|Yesterday)' <<<"$out" | paste -sd '|')"
+check_eq "copy: Still going before Next" "**Still going**|**Next**" "$(grep -E '^\*\*(Still|Next|Today|Yesterday)' <<<"$out" | paste -sd '|' -)"
 
 echo "== standup group: one day (--day) =="
 out="$(sg standup copy --day 2026-12-09 --now "$SG_NOW")"

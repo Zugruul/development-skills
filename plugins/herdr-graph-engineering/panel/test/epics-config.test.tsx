@@ -9,7 +9,7 @@ import {after, test} from 'node:test';
 import type {Key} from 'ink';
 import {keyToIntent} from '../src/input/keys.js';
 import {EPICS_CONFIG, EPICS_CONFIG_ROWS, epicsConfigOf, filterText, onlyState, type EpicsConfig} from '../src/model/epics-config.js';
-import {CONFIGURE_MARK, PULL_COLOR, pullCells, pullCount} from '../src/model/epics-cells.js';
+import {CONFIGURE_MARK, pullCells, pullCount} from '../src/model/epics-cells.js';
 import {lanePulls, type EpicPull} from '../src/model/epics.js';
 import {lineText, type Line} from '../src/model/lines.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
@@ -28,7 +28,7 @@ const URL = (n: number): string => `https://github.com/acme/garden/pull/${n}`;
 
 // paint-fence: a merged, a closed and a draft one; post-holes (in the same epic): an open one and the merged one again
 const FENCE_PRS = [pr(44, {isDraft: true}), pr(32, {state: 'MERGED'}), pr(42, {state: 'CLOSED'})];
-const HOLES_PRS = [pr(50, {reviewDecision: 'APPROVED'}), pr(32, {state: 'MERGED', headRefOid: undefined})];
+const HOLES_PRS = [pr(50, {reviewDecision: 'APPROVED', merge_status: 'ready'}), pr(32, {state: 'MERGED', headRefOid: undefined})];
 const RICH: ViewSnapshot = snapOf(GARDEN, LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs: FENCE_PRS} : l.lane === 'post-holes' ? {...l, prs: HOLES_PRS} : l)));
 
 const ctxOf = (state: PanelState, snap = RICH, columns = 110, rows = 50): FullContext =>
@@ -55,9 +55,7 @@ const withConfig = (config: EpicsConfig): PanelState => ({...ON, epicsConfig: co
 
 // ---- the PRs column ----
 
-test('the PRs column: the four states in the colours of GitHub, each number a link to its pull request', () => {
-  assert.deepEqual([PULL_COLOR.merged, PULL_COLOR.closed, PULL_COLOR.draft, PULL_COLOR.open], ['purple', 'red', 'grey', 'green']);
-  assert.deepEqual([PULL_COLOR.approved, PULL_COLOR.changes], ['green', 'green'], 'open and ready, also with a review');
+test('the PRs column: each number in the colour of its state, a link to its pull request', () => {
   const {line} = drawnOf(ON, '! paint-fence');
   const nums = line.filter((s) => /^#\d+$/.test(s.text));
   assert.deepEqual(nums.map((s) => [s.text, s.color, s.open]), [
@@ -87,13 +85,13 @@ test('a lane with no pull request: a dim "-" in the column; in a narrow pane not
 });
 
 test('the order: open, then draft, merged and closed, the newest first in each', () => {
-  const mixed = [pr(10, {state: 'MERGED'}), pr(11, {isDraft: true}), pr(12, {state: 'CLOSED'}), pr(13), pr(14, {state: 'MERGED'}), pr(15, {isDraft: true}), pr(16, {reviewDecision: 'APPROVED'}), pr(17, {state: 'CLOSED'})];
+  const mixed = [pr(10, {state: 'MERGED'}), pr(11, {isDraft: true}), pr(12, {state: 'CLOSED'}), pr(13), pr(14, {state: 'MERGED'}), pr(15, {isDraft: true}), pr(16, {reviewDecision: 'APPROVED', merge_status: 'ready'}), pr(17, {state: 'CLOSED'})];
   const pulls = lanePulls([lane('mixed', 'working', {prs: mixed})]);
-  assert.deepEqual(pulls.map((p) => [p.number, p.tone]), [[16, 'approved'], [13, 'open'], [15, 'draft'], [11, 'draft'], [14, 'merged'], [10, 'merged'], [17, 'closed'], [12, 'closed']]);
+  assert.deepEqual(pulls.map((p) => [p.number, p.tone]), [[16, 'ready'], [13, 'unknown'], [15, 'draft'], [11, 'draft'], [14, 'merged'], [10, 'merged'], [17, 'closed'], [12, 'closed']]);
 });
 
 test('the numbers do not fit: the first ones, then +N for the rest that is cut from the end; never wider than the room', () => {
-  const pulls: EpicPull[] = [32, 42, 44, 50, 51].map((n) => ({text: `#${n}`, number: n, tone: 'open', url: URL(n)}));
+  const pulls: EpicPull[] = [32, 42, 44, 50, 51].map((n) => ({text: `#${n}`, number: n, tone: 'ready', url: URL(n)}));
   const text = (room: number): string => pullCells(pulls, room).map((s) => s.text).join('');
   assert.equal(text(20), '#32 #42 #44 #50 #51');
   assert.equal(text(14), '#32 #42 #44 +2');
