@@ -179,7 +179,7 @@ for f in references/gate-policy.md skills/gate-policy/SKILL.md skills/settings/S
     check "$f names the preset ci-browser" "\`ci-browser\`" "$(cat "$PLUGIN/$f")"
 done
 check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$ref"
-check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate skill points to the reference" "\`gate-policy.md\`" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the README names the skill" "gate-policy" "$(plugin_docs)"
 check "the reference: solo has the focused local gate" "| \`solo\` | focused: the tests of the changed parts + the lint of the changed files |" "$ref"
 check "the reference: pair, preview, atomic and improve keep the full suite" "| \`pair\`, \`preview\`, \`atomic\`, \`improve\` | full suite + shellcheck |" "$ref"

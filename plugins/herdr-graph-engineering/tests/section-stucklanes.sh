@@ -133,7 +133,7 @@ for f in roles/reviewer.md roles/pr-reviewer.md references/review-brief.md; do
     check "$f: a moved main is a note" "NOTE" "$(cat "$PLUGIN/$f")"
     check "$f: a conflict or broken code is a finding" "is a finding" "$(grep NOTE -A1 "$PLUGIN/$f")"
 done
-check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 
 echo "== stuck lanes: a review loop that does not converge says what to do =="
 kx lane new --repo "$K_REPO" --lane kp --pattern preview --idea x --gate true >/dev/null
@@ -159,7 +159,7 @@ for r in investigator planner implementer fast-implementer; do
     check "$r: a retry fixes the class, not only the instance" "**On a retry, fix the class.**" "$(cat "$PLUGIN/roles/$r.md")"
     check "$r: and lists what was swept" "list what you swept" "$(cat "$PLUGIN/roles/$r.md")"
 done
-check "running.md: a stuck review loop gets a full sweep" "ask the reviewer for one full sweep" "$(cat "$PLUGIN/references/running.md")"
+check "running.md: a stuck review loop gets a full sweep" "ask the reviewer for one full sweep" "$(cat "$PLUGIN"/references/running/*.md)"
 
 rm -rf "$K_TMP"
 unset -f kx kagent klane kall kworking kround kold

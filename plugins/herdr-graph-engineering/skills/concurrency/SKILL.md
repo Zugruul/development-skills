@@ -22,4 +22,4 @@ The user may say "keep at most N agents" (or N lanes). Then, for the rest of the
 - When an agent finishes, the next queued lane starts (by the engine, or by you as above); say so. A lane that must wait for another lane's merge is queued with `--after merged:<lane>`.
 - The cap holds until the user lifts or changes it. Do not invent a cap yourself; you may suggest one when cost or attention calls for it.
 
-The engine honours a cap set as `HERDR_GRAPH_CAP` (the `cap` row of the `settings` skill): `engine.sh start` waits with "agent cap N reached". Overlapping lanes, merge order, merging main in, version bumps and one writer per checkout: `../../references/concurrency.md`.
+The engine honours a cap set as `HERDR_GRAPH_CAP` (the `cap` row of the `settings` skill): `engine.sh start` waits with "agent cap N reached". Overlapping lanes, merge order, merging main in, version bumps and one writer per checkout: `concurrency.md`.

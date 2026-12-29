@@ -5,13 +5,16 @@
 #   doclint.sh [PLUGIN-DIR]
 #
 # A POINTER is a ".md" mention that instructs a read: one carrying a section hint (`running.md`,
-# "Listen and check") or one written as a path into the plugin (references/... roles/... patterns/...
-# skills/... docs/...). A bare generated name (a lane's notes.md, a brief's bf.brief.md) is not a
-# pointer: it names a runtime artifact, so it is counted as info, never a failure.
+# "Listen and check"), one written as a path into the plugin (references/... roles/... patterns/...
+# skills/... docs/...), or one naming a section file by its own folder (`running/03-listen-and-check.md`
+# -- no hint, the file is the section). A bare generated name (a lane's notes.md, a brief's bf.brief.md)
+# is not a pointer: it names a runtime artifact, so it is counted as info, never a failure.
 #
 # Checks:
 #   POINTER      a pointer's file exists
-#   HEADING      a hinted pointer's section matches a heading in that file (case- and markup-insensitive)
+#   HEADING      a hinted pointer's section matches a heading in that file (case- and markup-insensitive).
+#                A bolded name at the head of a line or list item (`**Question dialogs.** ...`) is a
+#                heading too: these documents mark a sub-section that way and pointers name it.
 #   ORPHAN       a references/**.md no model-context source names -- nothing loads it
 #   DESCRIPTION  a skill description is present, has no angle brackets, and is at most 150 characters
 #
@@ -87,6 +90,14 @@ is_pointer() {
         references/* | roles/* | patterns/* | docs/* | skills/*) return 0 ;;
         */references/* | ./*) return 0 ;;
     esac
+    # a section file named by its own folder (`running/03-listen-and-check.md`): that folder is one of
+    # the split documents, so the mention sends a read and its file must exist. One level only, and a
+    # name that starts with a word character: `/x/r.md` and `~/.config/herdr-graph/reports/a.md` are a
+    # runtime path, not a reference.
+    case "$1" in
+        */*/*) ;;
+        [A-Za-z0-9_]*/[A-Za-z0-9_]*.md) [ -d "$PLUGIN/references/${1%%/*}" ] && return 0 ;;
+    esac
     [ -n "$2" ]
 }
 
@@ -111,7 +122,11 @@ while IFS=$'\t' read -r _kind src line target hint; do
         [Ss]ection\ * | \#*) continue ;;   # "section 6" style hints count as a number, not a heading
     esac
     h="$(lower "$hint")"
-    grep '^#' "$PLUGIN/$found" | while IFS= read -r hl; do lower "$hl"; done >"$TMP/headings"
+    {
+        grep '^#' "$PLUGIN/$found" || true
+        # a bolded name leading a line or list item is how these documents mark a sub-section
+        sed -nE -e 's/^([-*][[:space:]]+)?\*\*([^*]+)\*\*.*/\2/p' "$PLUGIN/$found"
+    } | while IFS= read -r hl; do lower "$hl"; done >"$TMP/headings"
     if ! grep -qF -- "$h" "$TMP/headings"; then
         fail "HEADING $src:$line points at $target, \"$hint\" -- no heading of $found matches it"
     fi

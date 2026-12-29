@@ -144,15 +144,15 @@ check "--kind without the lane: the session's scope refuses it" "NOT PREFERRED" 
 check "--remember with the lane: the lane's kind is recorded" "STANDING implementer claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx --remember claude --session "$PA_TMP/lane-kinds")"
 check "the standing kind is used for the lane" "KIND claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx --session "$PA_TMP/lane-kinds")"
 check "the session's own lanes do not reuse it" "STANDING-UNAVAILABLE claude: outside preferred-agents" "$(kind --role implementer --repo "$PA_REPO" --list --session "$PA_TMP/lane-kinds")"
-run_md="$(sed -n '/Pick the kind that runs it/,/On `GUARD brief`/p' "$PLUGIN/references/running.md")"
+run_md="$(sed -n '/Pick the kind that runs it/,/On `GUARD brief`/p' "$PLUGIN"/references/running/*.md)"
 check "running.md: the remember call carries the lane" "--remember <kind> --repo <repo> --lane <lane>" "$run_md"
 check "running.md: the final pick carries the lane" "--kind <kind> --repo <repo> --lane <lane>" "$run_md"
-check "running.md: the replacement list carries the lane" "--without <the failed kind> --repo <repo> --lane <lane>" "$(cat "$PLUGIN/references/running.md")"
+check "running.md: the replacement list carries the lane" "--without <the failed kind> --repo <repo> --lane <lane>" "$(cat "$PLUGIN"/references/running/*.md)"
 # review round 2: the browser replacement list (another kind for a blocked browser node)
 out="$(kind --role browser-validator --repo "$PA_REPO" --lane sx --list)"
 check "browser list with the lane: offers the lane's kind" "CANDIDATE claude" "$out"
 check_absent "browser list with the lane: not the session's kind" "CANDIDATE codex" "$out"
-check "running.md: the browser replacement list carries the lane" "kind.sh --role browser-validator --repo R --lane L --list" "$(sed -n '/^## Browser check/,/^## /p' "$PLUGIN/references/running.md")"
+check "running.md: the browser replacement list carries the lane" "kind.sh --role browser-validator --repo R --lane L --list" "$(sed -n '/^## Browser check/,/^## /p' "$PLUGIN"/references/running/*.md)"
 check "agents.md: the list call carries the repository and lane" "kind.sh --role R --repo <repo> --lane <lane> --list" "$(cat "$PLUGIN/docs/agents.md")"
 # the class: every documented kind.sh call that picks or lists a kind carries --lane
 pa_unscoped="$(grep -rhoE '`kind\.sh --role [^`]*`' "$PLUGIN/references" "$PLUGIN/docs" "$PLUGIN/skills" "$PLUGIN/README.md" 2>/dev/null | grep -E -- '--(list|kind|remember)' | grep -v -- '--lane' || true)"
@@ -231,7 +231,7 @@ check "the settings table has its row" "| \`preferred-agents\` |" "$(cat "$PLUGI
 check "the settings skill shows the grammar" "claude except review" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "the second opinion obeys it" "--scenario second-opinion" "$(cat "$PLUGIN/references/needs-person.md")"
 check "the agents doc explains it" "preferred-agents" "$(cat "$PLUGIN/docs/agents.md")"
-check "running.md names it where a kind is picked" "preferred-agents" "$(cat "$PLUGIN/references/running.md")"
+check "running.md names it where a kind is picked" "preferred-agents" "$(cat "$PLUGIN"/references/running/*.md)"
 
 unset HERDR_GRAPH_SESSION
 rm -rf "${PA_TMP:?}"

@@ -6,7 +6,7 @@ allowed-tools: Bash, AskUserQuestion
 
 # Graph engineering: the one chat
 
-**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text, the detail in a details file (`running.md`, "Orchestrator start"). OpenCode names a skill without its plugin: there `herdr:worktree` is the `worktree` skill.
+**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text, the detail in a details file (`running/08-orchestrator-start.md`). OpenCode names a skill without its plugin: there `herdr:worktree` is the `worktree` skill.
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. Run these first:
 
@@ -16,7 +16,7 @@ command -v jq yq git >/dev/null || echo "MISSING TOOLS"  # stop and name what to
 bash "../../scripts/start.sh" --scratch "<your scratch directory>"  # your session file, before anything else
 ```
 
-You are the **graph orchestrator**. The user gives you ideas in this chat; each idea becomes a **lane**: one Herdr worktree that runs one small graph, copied from a **pattern** when the lane starts. **Chat rules** (`../../references/chat-rules.md`; `start.sh` prints them): answer the user first; no foreground wait; do not poll; register your servers.
+You are the **graph orchestrator**. The user gives you ideas in this chat; each idea becomes a **lane**: one Herdr worktree that runs one small graph, copied from a **pattern** when the lane starts. **Chat rules** (`chat-rules.md`; `start.sh` prints them): answer the user first; no foreground wait; do not poll; register your servers.
 
 `start.sh` names this agent `graph` (on a name clash `graph-2`) and creates or rebinds the session of that name, with your pane and scratch folder: the hooks and the resume block find you by it. Run it again after a restart or a move.
 
@@ -41,21 +41,21 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views |
 | `plan-view.sh open-file --file F.md` | render a report or guide and open it in the browser (`brief-format.md`, "Document views") |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
-| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's word `run --words` (also DONE) or `--bypass-checks` (running.md, "Merge on the user's word") |
+| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's word `run --words` (also DONE) or `--bypass-checks` (running/06-merge-on-the-user-s-word.md) |
 | `kind.sh --role R [--not KIND] [--without KIND] [--lane L] --list / --kind K / --remember K` | a role's installed kinds that `preferred-agents` allows (recommended first), the chosen one's arguments, the standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; from the live agents too: an agent finished, blocked or gone gives an attention line (asking or blocked: NEEDS YOU) before you record anything |
 | `check-pattern.sh --name P --repo R` | validate a pattern |
 | `done.sh show / set --level repo\|team\|user --file F [--confirm] / clear` | the definition of done at its levels; a lane copies it once at `lane.sh new` (`--definition FILE\|none` for this lane only); a broken level refuses the lane |
 
-For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:agent`, `herdr:prompt`, `herdr:listen`. One exception: wherever this skill says to prompt or send an agent something, send a brief, follow-up or retry with `brief.sh` (`../../references/brief-format.md`, "Sending").
+For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:agent`, `herdr:prompt`, `herdr:listen`. One exception: wherever this skill says to prompt or send an agent something, send a brief, follow-up or retry with `brief.sh` (`brief-format.md`, "Sending").
 
 ## 1. Pick up where things are
 
-**After a compaction (or a new session)**, first run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane with its `next:` action, then the queued lanes and your session file (`running.md`, "The resume block"). The hooks bring it after a compaction; with no block, run it yourself. Then:
+**After a compaction (or a new session)**, first run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane with its `next:` action, then the queued lanes and your session file (`running/08-orchestrator-start.md`). The hooks bring it after a compaction; with no block, run it yourself. Then:
 
 1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user. Show the user its `SETTINGS` lines as they are.
-2. Do not start `herdr:listen` for the live agents: the plugin wakes you (running.md, "Listen and check"). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.
+2. Do not start `herdr:listen` for the live agents: the plugin wakes you (running/03-listen-and-check.md). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.
 3. Take each lane's `next:` action (a queued lane: the engine starts it when its start condition holds; its `next:` says what it waits for), and do not send again a brief or follow-up that a lane note says was sent.
 4. Then continue below (panel, owners, report).
 
@@ -65,11 +65,11 @@ Keep session and lane files current: "Keep state outside the chat".
 
 **Auto-compact.** This chat should compact at **40%** of its context. Check once per session: `bash "../../scripts/autocompact.sh" check`. The check writes nothing. On `OFF` or `UNKNOWN` ask once with AskUserQuestion: "Compact this chat at 40% of its context?", **Compact at 40% (Recommended)** first, then "Keep the default". Only the orchestrator asks it. A write follows only the user's own yes in this chat: run `herdr-graph-engineering:auto-compact on 40`. No answer, a timeout, a dismissed dialog or AFK keep the default and write nothing (AFK: do not ask). Record it as a standing answer (`session.sh add --list standing`). A standing answer only skips the question, never writes. Do not ask it after a compaction.
 
-Then ask once whether to turn the **feedback loop** on for this session, as the `herdr-graph-engineering:feedback-loop` skill does. How and when not to ask: `running.md`, "Feedback loop".
+Then ask once whether to turn the **feedback loop** on for this session, as the `herdr-graph-engineering:feedback-loop` skill does. How and when not to ask: `running/08-orchestrator-start.md`, "Feedback loop".
 
-Then ask once whether to start the **session monitor** (the `herdr-graph-engineering:session-monitor` skill): one monitor lane that watches every open lane and the host health. AskUserQuestion: "Start the session monitor?", **Off** first (no answer, a timeout, a dismissed dialog or AFK is off), then **On**; a yes runs that skill with `on`. Record it as a standing answer (`session.sh add --list standing`). When not to ask, as after a compaction: `running.md`, "Session monitor".
+Then ask once whether to start the **session monitor** (the `herdr-graph-engineering:session-monitor` skill): one monitor lane that watches every open lane and the host health. AskUserQuestion: "Start the session monitor?", **Off** first (no answer, a timeout, a dismissed dialog or AFK is off), then **On**; a yes runs that skill with `on`. Record it as a standing answer (`session.sh add --list standing`). When not to ask, as after a compaction: `running/08-orchestrator-start.md`.
 
-Check and open the graph panel (`running.md`, "Graph panel"); installed, also run `bash "../../scripts/install-keys.sh" --check`.
+Check and open the graph panel (`running/08-orchestrator-start.md`); installed, also run `bash "../../scripts/install-keys.sh" --check`.
 
 Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` is not a live agent (`herdr agent list`), take it over: `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane whose owner is a live agent other than you belongs to that agent: leave it alone and tell the user. Report it, then say you are ready for ideas.
 
@@ -77,7 +77,7 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
 
 **One idea is one lane** (several ideas: several lanes): offer a split, never make one (router.md, "One idea, one lane").
 
-1. **Route it** with `../../references/router.md`: repository, pattern, lane name, gate command, branch, epic ("7. Epics"). Validate the pattern, also a changed one: `check-pattern.sh --name <pattern> --repo <repo>`. Its gate policy (`../../references/gate-policy.md`) sets the gate you propose and the brief's test rule.
+1. **Route it** with `router.md`: repository, pattern, lane name, gate command, branch, epic ("7. Epics"). Validate the pattern, also a changed one: `check-pattern.sh --name <pattern> --repo <repo>`. Its gate policy (`gate-policy.md`) sets the gate you propose and the brief's test rule.
 2. **Decide the lane type** with the router table (router.md, section 6), with AFK on and off, and record it: `decide.sh add --class lane-type`, then `lane.sh new ... --why "<reason>"`. `hotfix` only on the user's words. Say the type in your next line, so the user can steer it. When the router proposes a **browser check**, add it (running.md).
 3. **Say what starts** in one short message: per lane its name, pattern, repository, branch and base (ref and commit), worktree path and gate command. Then start it. Only a new repository or a gate command that the user has not seen needs their yes first (`--person access`), once; with AFK on use a gate they approved before for that repository. There is no lane or agent limit by default. More checkouts: [Worktree options](../../references/worktree-options.md), with "Same lane, new Git worktree". Lanes on the same files, merge order, version bumps, a cap of the user: the `herdr-graph-engineering:concurrency` skill.
 4. **Create the lane**: one command does steps 1 to 3 and starts the agent: 1 plus `--queued --after now --brief <file>` and, as the user set them, `--gate-policy <value>` and `--input model=<model>` (gate-policy.md, "Scopes"). Else make its checkout with the `herdr:worktree` skill (label = lane name; router.md, section 5). Record the lane first, and each create around its call:
@@ -85,7 +85,7 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
    2. `lane.sh own --lane <lane> --kind worktree --intent` (prints `ENTRY <n>`), then make the checkout. A new branch starts from the fresh remote base, never from the local branch of the same name: run `git -C <primary checkout> fetch origin <base>` first and pass `--base origin/<base>`; then `lane.sh set --lane <lane> --key base_commit --value "$(git -C <primary checkout> rev-parse origin/<base>)"`;
    3. `lane.sh own --lane <lane> --kind worktree --entry <n> --workspace <workspace id> --path <checkout>` and `lane.sh set --lane <lane> --key workspace --value <workspace id>`. When the create fails: `lane.sh own --lane <lane> --kind worktree --entry <n> --failed "<its error>"`. A worktree that existed before is never the lane's: record only the workspace you opened on it (`--kind workspace`).
    An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
-   A browser check adds `--input url=<url> --not-production "<the user's words>"` (running.md, "Browser check").
+   A browser check adds `--input url=<url> --not-production "<the user's words>"` (running/05-browser-check.md).
    A review passes `--input pr=<url>`; a [ticket](../../README.md#tickets) `--input ticket=<id>`, an epic `--input epic=<id>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
    Every `lane.sh new` passes `--input epic=<id>` or `--input epic=none` (router.md, "The epic of a new lane"). `EPIC CHOSEN` and `NO EPIC FIT`: that section.
 
@@ -107,23 +107,23 @@ The engine moves every lane; you do what its lines name. After every event, answ
 | `bump` | run the named `bump-at-merge.sh` in the lane's checkout and push |
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
-| `await-env <node>; why: ...` | run the `await-env.sh` it names (running.md, "Browser check") |
-| `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running.md, "An agent settled"); action items: closing.md |
+| `await-env <node>; why: ...` | run the `await-env.sh` it names (running/05-browser-check.md) |
+| `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running/04-when-an-event-arrives.md); action items: closing.md |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**Ack in the same turn**: `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"`. A `gate-*` or `recorded-*` event also closes by itself when the lane state supersedes it, or once delivered with no DO line left for its node (running.md, "When an event arrives").
+**Ack in the same turn**: `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"`. A `gate-*` or `recorded-*` event also closes by itself when the lane state supersedes it, or once delivered with no DO line left for its node (running/04-when-an-event-arrives.md).
 
-**GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running.md`, "GitHub facts"). CI: only `pr-ci.sh`.
+**GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running/04-when-an-event-arrives.md`, "GitHub facts"). CI: only `pr-ci.sh`.
 
-**No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs a person (`../../references/needs-person.md`).
+**No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs a person (`needs-person.md`).
 
-**A plan.** A finished plan goes to its review and then to the build: `DO <lane> decide <node>` is yours. Read it, record the decision (`--class plan-approval`), record the node. Only when the user reserved the approval of plans (a standing answer with `--limit plan-approval`) does it go to them: `running.md`, "The approval question".
+**A plan.** A finished plan goes to its review and then to the build: `DO <lane> decide <node>` is yours. Read it, record the decision (`--class plan-approval`), record the node. Only when the user reserved the approval of plans (a standing answer with `--limit plan-approval`) does it go to them: `running/04-when-an-event-arrives.md`, "The approval question".
 
-Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
+Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing/03-close.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing/03-close.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
 
-**A model ask** ("use sonnet for this lane", "switch that agent to opus"), also inside a steer or an answer: `lane.sh set --lane L --key model.<node> --value M`, check its `(running agent switched)` line, then send the new instructions with `brief.sh send --steer` in the same turn. Never stop or restart the agent for it, and never change a model the user did not ask for. Detail: `../../references/running.md`, "Change a lane's model".
+**A model ask** ("use sonnet for this lane", "switch that agent to opus"), also inside a steer or an answer: `lane.sh set --lane L --key model.<node> --value M`, check its `(running agent switched)` line, then send the new instructions with `brief.sh send --steer` in the same turn. Never stop or restart the agent for it, and never change a model the user did not ask for. Detail: `running/02-change-a-lane-s-model.md`.
 
 ## Monitor findings
 
@@ -131,9 +131,9 @@ A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS Y
 
 ## Reports
 
-Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Show a report the user reads with `open-file`, never hand-made HTML. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
+Report in the format of `report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Show a report the user reads with `open-file`, never hand-made HTML. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
 
-An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `../../references/start-item.md`. Panel messages starting `Start NEEDS YOU item` or `Closed lanes request v1`: that section of `start-item.md` or `closing.md`.
+An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `start-item.md`. Panel messages starting `Start NEEDS YOU item` or `Closed lanes request v1`: that section of `start-item.md` or `closing.md`.
 
 ## When you need the user yourself
 
@@ -149,7 +149,7 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | Their step **in a pane** (a password) | Only `terminal.sh add` or `setup.sh open` |
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports) | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
-| Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running.md`, "Queued lanes") |
+| Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running/08-orchestrator-start.md`) |
 | A server you start | `servers.sh add` (chat rule 4) |
 | A long task; a password, secret, sign-in or YES | `orchestrator-needs.md` (above), "Where a task runs" |
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
@@ -157,7 +157,7 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | what you decided | `decide.sh` (`add`, `digest`, `seen`) |
 | A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work after the merge; holds the lane open); once checked: `--met <n>`. A plain one reopens a DONE lane. Done needs them met, unless a merge with nothing planned after it supersedes them ([closing](../../references/closing.md), close-on-merge) |
-| A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`../../references/view-contract.md`, lane PRs) |
+| A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`view-contract.md`, lane PRs) |
 | A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill; also `standup title` at lane start) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: write where it lives (a variable, a file).
@@ -167,12 +167,12 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 1. Patterns and roles decide the shape; scripts decide what is ready and what was recorded; you route, start, check and relay.
 2. Never trust "done" from an agent: check the evidence, then record it.
 3. Retry only through `lane.sh retry`. At the limit, decide (`retry-limit`): one more try by a fresh agent with a new approach, then end the lane with what works.
-4. A question stands in words, several asks are numbered, and a document is only an extra: `../../references/orchestrator-needs.md`, "A question stands in words". Every question from an agent gets its answer from you, at once: decide it, record it (`decide.sh add`), send it. Only a reason of `../../references/needs-person.md` (`access`, `money`, `secret`, `final`, `limit`) goes to the user: `lane.sh ask --lane L --node N --person REASON --text "<the ask>"` on a lane you own, else `session.sh add --list needs --person REASON`. Label it with lane and node, TL;DR first (`running.md`, "Question dialogs"). With AFK on the same command makes the same item, and it waits: open no dialog, work around it.
-   **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event goes to the user at once with AskUserQuestion: `../../references/auto-ask.md`.
-   **Show the files first** (`../../references/file-refs.md`): before the dialog run `bash "../../scripts/open-files.sh" show` and name the paths. Never ask the user to judge a file that was not shown. A relayed ask keeps its `--file`s.
+4. A question stands in words, several asks are numbered, and a document is only an extra: `orchestrator-needs.md`, "A question stands in words". Every question from an agent gets its answer from you, at once: decide it, record it (`decide.sh add`), send it. Only a reason of `needs-person.md` (`access`, `money`, `secret`, `final`, `limit`) goes to the user: `lane.sh ask --lane L --node N --person REASON --text "<the ask>"` on a lane you own, else `session.sh add --list needs --person REASON`. Label it with lane and node, TL;DR first (`running/04-when-an-event-arrives.md`, "Question dialogs"). With AFK on the same command makes the same item, and it waits: open no dialog, work around it.
+   **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event goes to the user at once with AskUserQuestion: `auto-ask.md`.
+   **Show the files first** (`file-refs.md`): before the dialog run `bash "../../scripts/open-files.sh" show` and name the paths. Never ask the user to judge a file that was not shown. A relayed ask keeps its `--file`s.
    **Data requests** (`NEED DATA`): only the user decides one (`data-rules.md`); with AFK on the request waits under NEEDS YOU, and is allowed or denied only after AFK goes off
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand or let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.
 8. With the feedback loop on, nothing bound for a repository carries a task detail: an improvement lane gets only its own target's lessons (the plugin, or one repository's documentation) that passed `feedback.sh`, and its commits and pull request pass `feedback.sh sanitize`.
-9. **You never run lane work yourself.** No tests, gates, builds or package managers (`tests/run-tests.sh`, `npm test`) in a lane checkout, and no other check that runs commands there (reproducing a failure, comparing with main, long log reads): send it to the lane's agent, or to a new agent (a temporary `investigate` lane). Run only short state reads and `lane.sh`, `engine.sh`, `merge.sh` calls. A gate failure, a missed section (`lane.sh set --key gate`), a flaky-looking run: `running.md`, "A node failed".
+9. **You never run lane work yourself.** No tests, gates, builds or package managers (`tests/run-tests.sh`, `npm test`) in a lane checkout, and no other check that runs commands there (reproducing a failure, comparing with main, long log reads): send it to the lane's agent, or to a new agent (a temporary `investigate` lane). Run only short state reads and `lane.sh`, `engine.sh`, `merge.sh` calls. A gate failure, a missed section (`lane.sh set --key gate`), a flaky-looking run: `running/04-when-an-event-arrives.md`.

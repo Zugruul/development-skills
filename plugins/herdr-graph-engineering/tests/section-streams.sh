@@ -852,7 +852,7 @@ check_eq "a monitor row counts its streams by the stream id rule (stray entries 
 check_eq "a lane that is no monitor has no stream count" "null" "$(jq -r '.[] | select(.lane == "work") | .monitor.streams // null' "$ST_VIEW")"
 
 echo "== streams: the docs =="
-ST_REF="$(cat "$PLUGIN/references/monitor.md")"
+ST_REF="$(cat "$PLUGIN"/references/monitor/*.md)"
 check "the reference has the data streams section" "## Data streams (the data pane)" "$ST_REF"
 check "the reference names push and the record classes" "monitor.sh push --monitor M --stream S" "$ST_REF"
 check "the reference states the lane budget" "min(16 MiB, 128 MiB" "$ST_REF"

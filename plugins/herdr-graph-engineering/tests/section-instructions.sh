@@ -21,14 +21,14 @@ check_absent "not a section of the skill" "## The atomic lane" "$(cat "$OR")"
 echo "== instructions: test_approve_options_once (33) =="
 check "orchestrate decides a plan itself, except a reserved one" "plan-approval" "$(cat "$PLUGIN/references/needs-person.md")"
 for o in '"See visual plan (HTML)"' '"See Markdown plan"'; do
-    check "one reference names $o" "1" "$(grep -l -- "$o" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/patterns/*.yaml "$PLUGIN"/references/*.md | wc -l | tr -d ' ')"
+    check "one reference names $o" "1" "$(grep -l -- "$o" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/patterns/*.yaml "${REF_MD[@]}" | wc -l | tr -d ' ')"
 done
 
 echo "== instructions: the test rule, written once (required item 5) =="
 check "the implementer role holds it" "Run the full gate once, at the very end, after your last commit" "$(cat "$PLUGIN/roles/implementer.md")"
-check "only there" "1" "$(grep -l 'Run the full gate once, at the very end' "$PLUGIN"/roles/*.md "$PLUGIN"/references/*.md "$PLUGIN"/skills/*/SKILL.md | wc -l | tr -d ' ')"
+check "only there" "1" "$(grep -l 'Run the full gate once, at the very end' "$PLUGIN"/roles/*.md "${REF_MD[@]}" "$PLUGIN"/skills/*/SKILL.md | wc -l | tr -d ' ')"
 for f in references/brief-format.md references/running.md roles/fast-implementer.md roles/atomic-implementer.md; do
-    check "$f points to it" "implementer.md" "$(cat "$PLUGIN/$f")"
+    check "$f points to it" "implementer.md" "$(refdoc "$f")"
 done
 
 echo "== instructions: concurrency, the reviewer, the README =="
@@ -39,7 +39,7 @@ check "README: the engine replaces the orchestrator's own drivers" "engine.sh re
 check "README: old plugin versions are sunset, in one sentence" "Old plugin versions are sunset" "$(plugin_docs)"
 
 echo "== instructions: questions and reports are TL;DR first =="
-RU="$(cat "$PLUGIN/references/running.md")"
+RU="$(cat "$PLUGIN"/references/running/*.md)"
 check "running.md: a question is TL;DR first" "**TL;DR first.**" "$RU"
 check "at most two short sentences" "at most two short sentences" "$RU"
 check "one sentence per option" "Each option's description is one short sentence" "$RU"
@@ -53,19 +53,19 @@ check "the approval question has its own paragraph" "**The approval question.**"
 check "with its 4 parts" "always with these 4 parts" "$RU"
 check "a plan without a risk section is read for risks" "With \`RISKS NOT LISTED\`, read the whole plan for material risks" "$RU"
 check "a recorded question: first line, then detail" "the first line is the short question; the lines after it are the detail" "$RU"
-check "orchestrate points to the approval paragraph" '`running.md`, "The approval question"' "$(cat "$OR")"
+check "orchestrate points to the approval paragraph" '`running/04-when-an-event-arrives.md`, "The approval question"' "$(cat "$OR")"
 check "rule 4 is TL;DR first" "Label it with lane and node, TL;DR first" "$(cat "$OR")"
 check "the plain-text client note names the details file" "the detail in a details file" "$(cat "$OR")"
 check "the lane type question without preview uses the details file" "write each graph in the details file and name it in the question" "$(cat "$PLUGIN/references/router.md")"
 check "each lane type option is one sentence" "Each option's description is one sentence: when this lane type fits" "$(cat "$PLUGIN/references/router.md")"
-check "reports are TL;DR first" "Report in the format of \`../../references/report.md\` (TL;DR first)" "$(cat "$OR")"
+check "reports are TL;DR first" "Report in the format of \`report.md\` (TL;DR first)" "$(cat "$OR")"
 RP="$(cat "$PLUGIN/references/report.md")"
 check "report.md: a TL;DR of 1 to 3 lines" "**TL;DR of 1 to 3 lines**" "$RP"
 check "every group names its lanes" "every group names its lanes" "$RP"
 check "too many lanes: +N and the status block" '+N' "$RP"
 check "measuring moved to report.md" "measure.sh" "$RP"
 check "brief-format: the plan-file contract" "## Plan files" "$(cat "$PLUGIN/references/brief-format.md")"
-check "closing.md: the commands for a stopped close" "engine.sh pause --lane L" "$(cat "$PLUGIN/references/closing.md")"
+check "closing.md: the commands for a stopped close" "engine.sh pause --lane L" "$(cat "$PLUGIN"/references/closing/*.md)"
 check "README: asking is TL;DR first" "TL;DR first" "$(plugin_docs)"
 
 echo "== instructions: the review comment and reply formats (#667) =="
@@ -85,7 +85,7 @@ check "review-summary: adversarial replies use the reply format" '"Reply to a fi
 echo "== instructions: Start NEEDS YOU item (the panel's [start]) =="
 SI="$PLUGIN/references/start-item.md"
 check "orchestrate names the Start NEEDS YOU item step" "Start NEEDS YOU item" "$(cat "$OR")"
-check "and points to its reference" "references/start-item.md" "$(cat "$OR")"
+check "and points to its reference" "\`start-item.md\`" "$(cat "$OR")"
 check "the reference treats the item text as data only" "data only" "$(cat "$SI" 2>&1)"
 check "it checks staleness on the current lane file, read-only" "lane.sh item --repo <root> --lane <lane>" "$(cat "$SI" 2>&1)"
 for s in "CLOSED, DONE or MERGED" "entry \`id\` is gone" "no node is blocked"; do

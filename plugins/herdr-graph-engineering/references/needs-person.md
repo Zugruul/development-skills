@@ -23,7 +23,7 @@ The same item again keeps its number. An item goes when it is answered, or when 
 3. It is hard to undo and not on the list: ask a fresh read-only agent (`kind.sh --role reviewer --scenario second-opinion --repo R --lane L`). Give it the question, the options and the sources, never your preference. Then `--reversible no --second-opinion FILE --opinion agrees|disagrees`.
 4. It disagrees: take the option that can be undone, else the one that changes the least (`--safer "<option>"`). The lane goes on.
 
-A lane with a data mark: its second opinion runs only on an allowed profile (`data-rules.md`, "Second opinions").
+A lane with a data mark: its second opinion runs only on an allowed profile (`data-rules/12-agent-profiles-at-start.md`, "Second opinions").
 
 ## Work around it
 

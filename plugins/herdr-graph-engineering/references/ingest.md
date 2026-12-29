@@ -7,7 +7,7 @@ An ingest lane is a persistent lane, like a monitor lane. It keeps a buffer of u
 - Its open state is `monitoring` (`src/state.sh`, `monitor_lane`). It moves only between MONITORING, DONE and CLOSED, never merged.
 - It never ends or closes by itself, also with auto-close on. The user stops it (`ingest.sh stop`) and closes it (`engine.sh close`).
 - Writeback upstream (comments, labels) is off and not built. Each source needs the user's permission first.
-- Until the data rules of this computer are set, no ingest lane is made, fetches or starts an item: `DATA RULES NOT SET`, and the tick waits ([Data rules](data-rules.md#the-block-before-setup)).
+- Until the data rules of this computer are set, no ingest lane is made, fetches or starts an item: `DATA RULES NOT SET`, and the tick waits ([Data rules](data-rules/05-the-block-before-setup.md#the-block-before-setup)).
 - On a computer that handles protected data, each item of a marked source is sanitized before it enters the buffer (section "Sanitized items"). With the rules `none`, items pass as they are.
 
 ## Start one
@@ -105,7 +105,7 @@ The `monitors-extended` plugin renders this command for GitHub (`gh`), Jira and 
 
 ### Sanitized items
 
-The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <source>/<instance>` and its stderr through `data-rules.sh sanitize --text`, before the `out` and `err` files of the fetch folder. So the raw item is never written raw to any file: not to the fetch folder, the buffer, the item files, `proposal.json`, `status.json`, the briefs, the questions, the ideas, the lane files or the logs. It stays in a pipe only. The rules are in [Data rules](data-rules.md#the-intake-sanitizer): the allow-list, the placeholders (`[email]`, `[phone]`, `[person]`, ...), the refusal and the limit.
+The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <source>/<instance>` and its stderr through `data-rules.sh sanitize --text`, before the `out` and `err` files of the fetch folder. So the raw item is never written raw to any file: not to the fetch folder, the buffer, the item files, `proposal.json`, `status.json`, the briefs, the questions, the ideas, the lane files or the logs. It stays in a pipe only. The rules are in [Data rules](data-rules/07-the-intake-sanitizer.md#the-intake-sanitizer): the allow-list, the placeholders (`[email]`, `[phone]`, `[person]`, ...), the refusal and the limit.
 
 | State of the data rules | What the fetch keeps |
 | --- | --- |
@@ -144,7 +144,7 @@ profile: claude
 
 ### An adapter on a profile
 
-Some sources are reached only by one account: for example ClickUp through the connector of an enterprise Claude account covered by a BAA, while the engineering account may not read it. The setting `profile` (an agent kind: `claude`, `codex` or `opencode`; default `off`) runs the adapter on the allowed profile of that kind, the way the engine starts an agent on it ([Data rules](data-rules.md#agent-profiles-at-start)):
+Some sources are reached only by one account: for example ClickUp through the connector of an enterprise Claude account covered by a BAA, while the engineering account may not read it. The setting `profile` (an agent kind: `claude`, `codex` or `opencode`; default `off`) runs the adapter on the allowed profile of that kind, the way the engine starts an agent on it ([Data rules](data-rules/12-agent-profiles-at-start.md#agent-profiles-at-start)):
 
 1. The tags are the marks of the source (`<source>/<instance>` and the names it is under) and, for a declared command source, of the system it reads. A source with no mark has no profile to pick: the fetch fails (`profile K needs a marked source ...`).
 2. `data-rules.sh pick --kind K --tags T` picks the profile. `NO ALLOWED PROFILE`: the fetch fails at once, and the adapter never runs.
@@ -233,4 +233,4 @@ The board shows only in the detail of the ingest lane (its graph tab, above the 
 
 `ingest.sh` is bash and jq, and the engine tick runs it, so it works the same under Claude Code, Codex and OpenCode. The proposal is a lane question, so each client shows it the way it shows any NEEDS YOU item.
 
-The setting `profile` takes any of the three kinds. The client the adapter starts must verify itself as a lane agent does ([The agent's own check](data-rules.md#the-agents-own-check)); a headless `claude -p` does, in its `SessionStart` hook (seen with a real enterprise login). A headless Codex or OpenCode run was not tried: when it writes no verify file, each fetch fails and keeps nothing. The connector preset `plugin-ingest-clickup-connector` is Claude Code only, because the connectors of a claude.ai account are Claude Code's. With Codex or OpenCode as the only allowed kind, use `plugin-ingest-clickup` (a ClickUp token in the environment) or a command source of your own.
+The setting `profile` takes any of the three kinds. The client the adapter starts must verify itself as a lane agent does ([The agent's own check](data-rules/12-agent-profiles-at-start.md#the-agents-own-check)); a headless `claude -p` does, in its `SessionStart` hook (seen with a real enterprise login). A headless Codex or OpenCode run was not tried: when it writes no verify file, each fetch fails and keeps nothing. The connector preset `plugin-ingest-clickup-connector` is Claude Code only, because the connectors of a claude.ai account are Claude Code's. With Codex or OpenCode as the only allowed kind, use `plugin-ingest-clickup` (a ClickUp token in the environment) or a command source of your own.

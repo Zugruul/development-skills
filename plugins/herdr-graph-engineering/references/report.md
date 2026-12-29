@@ -25,7 +25,7 @@ WORKING (1)
   - `DONE`: finished and its agent disposed of. `CLOSED` (names only): its worktree was removed.
 - One entry per lane: name, pattern, the lane's goal (`goal: <node>: <text>`, or `last goal <node>: <text> · <result>` when none is open after a failure or a stop; none for a done lane), the node chain (`✓` done, `⟳` running, `✗` failed, `?` waiting on a person, `·` waiting), retries as `retry n/max`, the open question, file references, and the last history line.
 - A running gate: its `status.sh` progress line; a finished one: its failed tests and checkout changes.
-- The exact question and its detail stay in the dialog and the details file (running.md, "Question dialogs"), not in the report.
+- The exact question and its detail stay in the dialog and the details file (running/04-when-an-event-arrives.md, "Question dialogs"), not in the report.
 - Facts come from the lane files and Herdr. A lane is finished only after its done checks passed, never because an agent said so. Say "claimed" for anything you did not check.
 
 ## Measuring

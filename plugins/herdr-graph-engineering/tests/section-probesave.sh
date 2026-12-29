@@ -103,7 +103,7 @@ check "saved.sha256 is the file's hash" "$(s_sha "$(jq -r .saved.path <<<"$S_OUT
 S_OUT="$(sp --name graph-read --read "graph: health" --save)"
 check "a graph: read keeps its JSON object as the value" '"version"' "$(jq -r .value <<<"$S_OUT")"
 check "and saves it" '"version"' "$(cat "$(jq -r .saved.path <<<"$S_OUT")" 2>/dev/null)"
-check "the docs name graph: among the reads that keep their value" 'An `http:`, `lane:`, `pr:` or `graph:` read keeps its own value' "$(cat "$PLUGIN/references/monitor.md")"
+check "the docs name graph: among the reads that keep their value" 'An `http:`, `lane:`, `pr:` or `graph:` read keeps its own value' "$(cat "$PLUGIN"/references/monitor/*.md)"
 check "the usage header too" 'http:, lane:, pr: and graph:' "$(cat "$PLUGIN/scripts/monitor.sh")"
 
 echo "== probe save: the guard still refuses, and nothing is written outside =="

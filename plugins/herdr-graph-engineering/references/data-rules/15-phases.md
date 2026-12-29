@@ -1,0 +1,13 @@
+## Phases
+
+The plan builds the data rules in small pull requests:
+
+1. **Rule file and status (read only).** Released: `status`, `profiles --detect`, `check`, `hash --read`, the four states, the content hash, the built-in list, declarations keyed by content.
+2. **Setup with the typed confirmation.** Released: `setup` (a terminal dialog, typed line), weakening changes, `declare` (it writes `cmd_sha256` or `read_sha256` of the command it declares), the skill, the state at orchestrator start, the block of ingest lanes and outside-vendor reads before setup, and the first rules of the tool guard.
+3. **Profiles at agent start.** Released: a lane's mark (`lane.sh mark`), `pick`, `kind.sh --data`, `--env` on the tab with `~` and `$HOME` expanded, the started agent verifies its own profile (`verify --self`), `owned[].profile`, the profile check on reuse and adopt, a mark added to a running lane, NEEDS YOU on no allowed profile, reviewers and second opinions.
+4. **Ingest marks and the intake sanitizer.** This release: each item of a marked source is sanitized in a pipe before the buffer (`sanitize`, the allow-list `sources.<name>.keep` and `keep`, the placeholders, the refusal), so no raw item is stored and any agent can work from the buffer; `declared.sources` for command sources; retention of sanitized items, `purge` and `new-lane` (section "The intake sanitizer"). The user's decision of 2026-12-08 replaced the plan's raw item store under `protected/`.
+5. **Monitor marks.** This release: the match of probe and feeder reads (`check --match`), the lane marked before the read, the profile check of a probe, scrubbed reads and findings, protected and released streams (`class.json`, `declared.releases`), the lock and reveal of the data pane, and the watchers that skip marked lanes (section "Monitor marks").
+6. **Tool guard and leak guards.** This release: guard rules 1 and 2 (the protected folder, the panes of a marked lane), the read tools in the guard's hooks, the leak guards (protected questions, no AFK answer, scrubbed RESULT refs, review summary and action items, feedback off, the commit and GitHub scrub, `orchestrator: strict`), and the limits of the shell-text rules (sections "The tool guard" and "Leak guards").
+7. **(Later) repository marks**, which can only add.
+
+The rule file follows `XDG_CONFIG_HOME`, and `HOME` when `XDG_CONFIG_HOME` is not set. The tool guard reads the rule file of the session's own environment. So the engine starts agents with its own `XDG_CONFIG_HOME` and `HOME` (`herdr tab create --env`): then every lane agent's guard reads the engine's rule file. A shell start file of the agent can still change them; the agent's verify check then reads that file.

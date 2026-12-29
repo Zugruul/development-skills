@@ -11,12 +11,17 @@
 # of the original must appear, whitespace-normalized, in the replacement set. ZERO missing lines
 # allowed; a rewrite that drops or rewords a line is reported.
 #
+# One difference is expected and allowed: a pointer's target. A line whose only change is where its
+# pointers point (redact.awk takes the targets out on both sides) counts as present and is printed as
+# POINTER-ONLY for review. Any other word still has to match exactly.
+#
 # Before the split there is no references/<stem>/ folder: then the tool compares the original against
 # itself (a sanity run that proves the checker works) and says NOT-SPLIT-YET.
 #
 # Read-only. bash 3.2 safe. Not run by run-tests.sh. Exit 0 lossless, 1 missing lines.
 set -eu
 PLUGIN="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${2:?usage: content-preserve.sh [PLUGIN-DIR] <source.md>}"
 
 stem="${SRC%.md}"
@@ -53,16 +58,32 @@ fi
 
 norm <"$TMP/orig.raw" >"$TMP/orig.norm"
 norm <"$TMP/new.raw"  >"$TMP/new.norm"
+awk -f "$HERE/redact.awk" "$TMP/new.norm" >"$TMP/new.red"
 
 : >"$TMP/missing"
-# each normalized original line must be a full line of the normalized replacement (grep -Fx)
+: >"$TMP/moved"
+# each normalized original line must be a full line of the normalized replacement (grep -Fx); when it is
+# not, allow only a pointer move and keep both versions for review
 while IFS= read -r line; do
-    grep -Fxq -- "$line" "$TMP/new.norm" || printf '%s\n' "$line" >>"$TMP/missing"
+    grep -Fxq -- "$line" "$TMP/new.norm" && continue
+    red="$(printf '%s\n' "$line" | awk -f "$HERE/redact.awk")"
+    hit="$(grep -nFx -- "$red" "$TMP/new.red" | head -1 | cut -d: -f1 || true)"
+    if [ -n "$hit" ]; then
+        printf '%s\n%s\n' "$line" "$(awk -v n="$hit" 'NR == n { print; exit }' "$TMP/new.norm")" \
+            >>"$TMP/moved"
+        continue
+    fi
+    printf '%s\n' "$line" >>"$TMP/missing"
 done <"$TMP/orig.norm"
 
 n_orig="$(wc -l <"$TMP/orig.norm" | tr -d ' ')"
 n_missing="$(wc -l <"$TMP/missing" | tr -d ' ')"
+n_moved="$(( $(wc -l <"$TMP/moved" | tr -d ' ') / 2 ))"
 
+if [ "$n_moved" -ne 0 ]; then
+    echo "POINTER-ONLY $SRC: $n_moved line(s) changed only where their pointers point (review each):"
+    awk 'NR % 2 { print "   old|" $0; next } { print "   new|" $0 }' "$TMP/moved"
+fi
 if [ "$n_missing" -ne 0 ]; then
     echo "LOSSY $SRC: $n_missing of $n_orig content lines are not in the replacement set:"
     sed 's/^/   |/' "$TMP/missing"
@@ -85,6 +106,6 @@ if [ "$mode" = "split" ]; then
     echo "       bytes: source $ob -> $nf section files, $nb total ($((nb - ob)) difference)"
 fi
 case "$mode" in
-    split) echo "SPLIT $SRC: lossless ($n_orig/$n_orig content lines present)" ;;
+    split) echo "SPLIT $SRC: lossless ($n_orig/$n_orig content lines present, $n_moved pointer-only)" ;;
     *)     echo "NOT-SPLIT-YET $SRC: lossless against itself ($n_orig lines, checker sanity pass)" ;;
 esac

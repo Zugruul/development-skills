@@ -180,8 +180,8 @@ check_rc "a merged lane takes no plan item" 6 "$rc"
 echo "== plan waits: the docs name the command =="
 check "the planner's role brief records it" "lane.sh plan" "$(cat "$PLUGIN/roles/planner.md")"
 check "the investigator's role brief records it" "lane.sh plan" "$(cat "$PLUGIN/roles/investigator.md")"
-check "running.md names lane.sh plan" "lane.sh plan" "$(cat "$PLUGIN/references/running.md")"
-check "running.md names the ask-plan event" "ask-plan" "$(cat "$PLUGIN/references/running.md")"
+check "running.md names lane.sh plan" "lane.sh plan" "$(cat "$PLUGIN"/references/running/*.md)"
+check "running.md names the ask-plan event" "ask-plan" "$(cat "$PLUGIN"/references/running/*.md)"
 
 stop_loops 2>/dev/null || true
 export XDG_STATE_HOME="$W_STATE_OLD"

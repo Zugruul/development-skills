@@ -155,7 +155,7 @@ for r in "$PLUGIN"/roles/*.md "$PLUGIN/references/review-brief.md"; do
     check "${r##*/}: asks in words, in the shared wording" "$W_RULE" "$(cat "$r")"
 done
 for d in skills/orchestrate/SKILL.md references/running.md references/brief-format.md references/auto-ask.md references/file-refs.md; do
-    check "$d points to the rule" '"A question stands in words"' "$(cat "$PLUGIN/$d")"
+    check "$d points to the rule" '"A question stands in words"' "$(refdoc "$d")"
 done
 
 export XDG_STATE_HOME="$W_STATE_OLD"

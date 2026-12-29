@@ -103,7 +103,7 @@ check "the pre-compact hook fires on automatic and manual compaction" "any" "$(j
 check "the session-start hook fires after any compaction" "compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"
 
 echo "== autocompact: the skill and the docs =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 check "orchestrate: checks auto-compaction at the start" 'autocompact.sh" check' "$orch"
 check "orchestrate: compacts at 40%" "40%" "$orch"
 check "auto-compact: on writes after a backup" "backup" "$(cat "$PLUGIN/skills/auto-compact/SKILL.md" 2>/dev/null)"
