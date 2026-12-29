@@ -30,7 +30,7 @@ You are the **graph orchestrator**. The user gives you ideas in this chat; each 
 | Node | One step of a lane: an agent in a tab, a gate command in a tab, or a question to the user | a tab labelled with the node name |
 | Lane file | The facts Herdr and git cannot show: idea, graph copy, gate command, results, retries, open question, owner, history | `<git common dir>/herdr-graph/<lane>.yaml`, written **only** by `lane.sh` |
 
-Scripts (all `bash "../../scripts/<name>"`):
+Scripts:
 
 | Script | For |
 | --- | --- |
@@ -67,7 +67,7 @@ Keep session and lane files current: "Keep state outside the chat".
 
 Check and open the graph panel (`running/08-orchestrator-start.md`); installed, also run `bash "../../scripts/install-keys.sh" --check`.
 
-Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` is not a live agent (`herdr agent list`), take it over: `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane whose owner is a live agent other than you belongs to that agent: leave it alone and tell the user. Report it, then say you are ready for ideas.
+Run `bash "../../scripts/status.sh" --text`. Take over every open lane whose `owner` is not a live agent (`herdr agent list`): `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane another live agent owns is theirs: leave it and tell the user. Report it, then say you are ready for ideas.
 
 ## 2. An idea arrives
 
@@ -89,7 +89,7 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
 
 The engine moves every lane; you do what its lines name. After every event, answer and lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane (none if another runs): `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `tick --act` now.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come) and starts what it can itself, then prints one line per lane (none if another runs): `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `tick --act` now.
 2. Do every `DO` line, in order. Each wakes you once as an event `do-<action>`:
 
 | DO line | What you do |
@@ -109,7 +109,7 @@ The engine moves every lane; you do what its lines name. After every event, answ
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**Ack in the same turn**: `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"`. A `gate-*` or `recorded-*` event also closes by itself when the lane state supersedes it, or once delivered with no DO line left for its node (running/04-when-an-event-arrives.md).
+**Ack in the same turn**: `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] --note "<what you did>"`. Which events close by themselves, and when: `running/04-when-an-event-arrives.md`.
 
 **GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running/04-when-an-event-arrives.md`, "GitHub facts"). CI: only `pr-ci.sh`.
 
@@ -137,24 +137,7 @@ For what only the user can do, **record it as well as saying it** (`session.sh a
 
 ## Keep state outside the chat
 
-This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and lane files do not show:
-
-| Fact | Write it with |
-| --- | --- |
-| Something **only the user** can do: a slash command (`/reload-plugins`, `/compact`), a restart | `session.sh add --list needs --person access --title "<a few words>" --text "<what, and why>" [--prompt "<exact text>"]...` |
-| Their step **in a pane** (a password) | Only `terminal.sh add` or `setup.sh open` |
-| A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
-| A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports) | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
-| Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running/08-orchestrator-start.md`) |
-| A server you start | `servers.sh add` (chat rule 4) |
-| A long task; a password, secret, sign-in or YES | `orchestrator-needs.md` (above), "Where a task runs" |
-| A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
-| AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`) |
-| what you decided | `decide.sh` (`add`, `digest`, `seen`) |
-| A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
-| A done criterion beyond the pattern's ("merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work after the merge; holds the lane open); once checked: `--met <n>`. A plain one reopens a DONE lane. Done needs them met, unless a merge with nothing planned after it supersedes them ([closing](../../references/closing.md), close-on-merge) |
-| A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`view-contract/07-the-standup-archive.md`) |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill; also `standup title` at lane start) |
+This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and lane files do not show: a need only the user can do, their step in a pane, a standing answer or a standing kind, work that waits as a queued lane with its brief, a server you start (`servers.sh add`, chat rule 4), a long task or a secret, a rename, AFK and auto-merge, a decision, a done criterion beyond the pattern's, a pull request of the lane in another repository, and every follow-up or new scope you send (`lane.sh note`, with `standup add --type scope --by orchestrator` for new scope). What to write each with: [Keep state outside the chat](../../references/keep-state.md).
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: write where it lives (a variable, a file).
 
