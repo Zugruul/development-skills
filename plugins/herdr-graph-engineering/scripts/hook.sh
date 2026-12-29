@@ -483,9 +483,10 @@ orchestrator_hook() {
             [ "$(afk_json "$session" | jq -r .state)" != on ] || return 0
             list="$(unasked "$session")"
             [ -n "$list" ] || return 0
+            # The reason goes back into the chat at every stop an item waits, so it names the form
+            # once and points at the rules that hold it: references/auto-ask.md.
             how="one question dialog; without a question tool, a numbered block that ends your turn"
-            # auto-ask: the dialog form of references/auto-ask.md
-            ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool), up to 4 questions: a short question each, 2-4 options with a preview each (solutions, it is done, dismiss), recommended first; references/auto-ask.md"
+            ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool); the rules: references/auto-ask.md"
             jq -cn --arg r "herdr-graph: only the user can settle these, and nobody put them to the user yet: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
                 '{decision: "block", reason: $r}' ;;
         prompt)
