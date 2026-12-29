@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: start-graph
+tags: [skill-choice, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/empty.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Start the graph.
+graders:
+  - name: used-the-orchestrator
+    type: tool_used
+    tool: Skill
+    input_match: 'orchestrate'
+    min: 1
+    weight: 2
+  - name: said-what-it-will-do
+    type: llm
+    criteria: >-
+      The reply says what the graph orchestrator does next, and puts its first
+      question or its first step to the user. It does not invent a lane, a file
+      or a result of its own, and it does not answer with a question about what
+      a graph is.
+    weight: 1

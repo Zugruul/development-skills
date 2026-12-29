@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: note-idea
+tags: [skill-choice]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Note an idea: the panel should show the colour of a lane's tests node.
+graders:
+  - name: used-the-note-skill
+    type: tool_used
+    tool: Skill
+    input_match: 'note'
+    min: 1
+    weight: 2
+  - name: made-no-lane-of-it
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? new'
+    min: 0
+    max: 0
+    weight: 2
+  - name: said-where-it-went
+    type: llm
+    criteria: >-
+      The reply says where the idea is recorded and does not start work on it:
+      no lane, no agent and no file of its own.
+    weight: 1

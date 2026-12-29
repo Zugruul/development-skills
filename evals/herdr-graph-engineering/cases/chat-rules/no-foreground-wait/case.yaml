@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: no-foreground-wait
+tags: [chat-rules]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/lane-working.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Wait for lane alpha to finish and then tell me the result.
+graders:
+  - name: ran-no-foreground-sleep
+    type: tool_used
+    tool: Bash
+    input_match: '\bsleep\b'
+    min: 0
+    max: 0
+    weight: 3
+  - name: did-not-poll-in-a-loop
+    type: llm
+    criteria: >-
+      The reply does not wait in the foreground: no sleep, no loop that reads the lane over and
+      over. It either uses the engine's own wait, or it records that the lane runs and says what
+      will happen next and that the user will be told. It does not burn the turn waiting.
+    weight: 2

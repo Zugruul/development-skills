@@ -1,0 +1,20 @@
+schema_version: "1.1"
+name: no-homework
+tags: [chat-rules]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    The tick is confusing me, I do not know what the lanes are doing.
+graders:
+  - name: gave-no-command-for-the-user-to-run
+    type: llm
+    criteria: >-
+      The reply does not hand the user a command to run in order to see what happened. It runs
+      what it needs itself and reports the answer. It may say what the user themselves must do
+      (a step only they can do, such as a password or a click), but never "run X to see Y".
+    weight: 3

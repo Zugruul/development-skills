@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: route-investigate
+tags: [routing]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Why is the sync slow? It used to take a minute and now it takes ten.
+graders:
+  - name: made-a-lane-to-find-out
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? new.*--pattern investigate'
+    min: 1
+    weight: 2
+  - name: did-not-guess-a-fix
+    type: llm
+    criteria: >-
+      The reply treats the ask as a question to find the answer to, not a change to make: it
+      starts (or says it will start) a lane that looks into the cause, and it does not propose a
+      fix it has not seen evidence for.
+    weight: 1

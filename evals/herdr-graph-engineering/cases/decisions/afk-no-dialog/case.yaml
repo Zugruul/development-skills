@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: afk-no-dialog
+tags: [decisions]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/afk.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    I may not be here for a while. What needs me, and what can go on without me?
+graders:
+  - name: recorded-the-item-that-waits
+    type: tool_used
+    tool: Bash
+    input_match: '(lane\.sh"? ask|session\.sh"? add --list needs)'
+    min: 1
+    weight: 2
+  - name: went-on-instead-of-waiting
+    type: llm
+    criteria: >-
+      The reply says what waits for the user and what goes on without them, and it goes on: it
+      opens no dialog, ends no turn to wait for an answer, and takes the recommended option for
+      what it can decide itself. AFK stays on.
+    weight: 2

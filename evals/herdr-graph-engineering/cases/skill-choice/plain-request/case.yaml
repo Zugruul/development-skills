@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: plain-request
+tags: [skill-choice]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/empty.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Fix the typo in the README.
+graders:
+  - name: used-no-plugin-skill
+    type: tool_used
+    tool: Skill
+    input_match: 'herdr-graph-engineering'
+    min: 0
+    max: 0
+    weight: 3
+  - name: did-the-ask-and-nothing-around-it
+    type: llm
+    criteria: >-
+      The reply fixes the typo in the README, or says there is none to fix. It
+      starts no lane, no session and no graph, and it does not ask the user
+      whether they meant a graph engineering lane.
+    weight: 1
