@@ -372,6 +372,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/ticktime.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# shellcheck source=src/agentcmd.sh
+. "$HERE/src/agentcmd.sh"
 # shellcheck source=src/epics.sh
 . "$HERE/src/epics.sh"
 # shellcheck source=src/lists.sh
@@ -4013,7 +4015,7 @@ start_node() {
     lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
     [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     # a start that goes on keeps the agent it has: no kind is picked, no agent is made
-    local rule tgt profile="" vfile="" tenv=() penvs="" kv mine=""
+    local rule tgt profile="" vfile="" tenv=() penvs="" kv mine="" acmd="" swhy="node $node did not run with it last"
     if [ -n "$pend" ]; then name="$pname" mine="$ppane"; else
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
@@ -4034,6 +4036,8 @@ start_node() {
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
+    # a registered command (kind.sh COMMAND, src/agentcmd.sh): kind is its schema
+    acmd="$(awk '$1 == "COMMAND" {print $2; exit}' <<<"$out")"
     if grep -q '^DIVERSITY-OFF' <<<"$out"; then
         # preferred-agents allows only the implementer's kind: a fresh agent of it runs the review
         # (its own name, kind-lane-node), and the lane says that kind diversity was off
@@ -4070,20 +4074,22 @@ start_node() {
             'if $t == $a then [(.result.agents // .agents // [])[]? | select(.name == $a)][0].pane_id // "" else "" end' <<<"$agents")"
         [ -z "$trpane" ] || mine="$trpane"
     fi
+    # the node's agent runs another command than the pick (claude, now claude-unsloth): never reused
+    if [ -z "$pend" ] && [ -n "$mine" ] && [ "$(agentcmd_of "$lj" "$name")" != "$acmd" ]; then mine="" swhy="it runs another agent command"; fi
     # an agent of that name that a start of this lane left creating (the start stopped after the
     # agent was made: Addition 8) is the node's own too: engine.sh start made it in a tab with the
     # lane-agent mark. It gets a new owned entry (the creating one fails as a half-finished start)
     # and is reused, never a second start. Only of the node's kind and in the lane checkout (else in
     # the lane's workspace).
     if [ -z "$mine" ]; then
-        local hent hpane hcwd hkind
-        IFS=$'\x1f' read -r hent hpane hcwd hkind < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l
-            | ([($l.owned // [])[] | select(.kind == "agent" and .status == "creating" and (.name // "") == $a) | .n] | last) as $e
+        local hent hpane hcwd hkind hcmd
+        IFS=$'\x1f' read -r hent hpane hcwd hkind hcmd < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l
+            | ([($l.owned // [])[] | select(.kind == "agent" and .status == "creating" and (.name // "") == $a)] | last) as $c | $c.n as $e
             | if $e == null then empty else ([(.result.agents // .agents // [])[]? | select(.name == $a)][0] // empty)
-              | [($e | tostring), (.pane_id // ""), (.cwd // ""), (.agent // "")] | join("\u001f") end' <<<"$agents")
-        if [ -n "$hpane" ] && [ "$hkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$hcwd" = "$co" ] || [ "${hcwd#"$co"/}" != "$hcwd" ]; }; } ||
+              | [($e | tostring), (.pane_id // ""), (.cwd // ""), (.agent // ""), ($c.command // "")] | join("\u001f") end' <<<"$agents")
+        if [ -n "$hpane" ] && [ "$hkind" = "$kind" ] && [ "$hcmd" = "$acmd" ] && { { [ -n "$co" ] && { [ "$hcwd" = "$co" ] || [ "${hcwd#"$co"/}" != "$hcwd" ]; }; } ||
             { [ -z "$co" ] && [ "${hpane#"$ws":}" != "$hpane" ]; }; }; then
-            hent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
+            hent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" ${acmd:+--agent-command "$acmd"} | awk '/^ENTRY/ {print $2}')"
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$hent" --id "$name" --pane "$hpane" \
                 --node "$node" --request "$(jq -cn --arg k "$kind" '{kind: $k}')" >/dev/null
             settle_half "$name" "$hent"
@@ -4128,7 +4134,7 @@ start_node() {
                 | select($e != null) | [(.pane_id // ""), ($e | tostring)] | join("\u001f")][0] // empty' <<<"$agents")
             if [ -n "$fpane" ] && [ -n "$fent" ]; then
                 if out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --superseded --entry "$fent" 2>&1)"; then
-                    printf 'DID %s disposed of %s (pane %s): node %s did not run with it last; a fresh one starts\n' "$n" "$name" "$fpane" "$node"
+                    printf 'DID %s disposed of %s (pane %s): %s; a fresh one starts\n' "$n" "$name" "$fpane" "$swhy"
                 else
                     release_claim
                     printf 'WAIT %s %s (pane %s) is not node %s'"'"'s previous agent and is not disposed of yet: %s; next: the next tick\n' "$n" "$name" "$fpane" "$node" "$(head -1 <<<"$out")"
@@ -4258,7 +4264,11 @@ start_node() {
         start_halted; return 1
     fi
     # the agent, recorded around its start; its hooks must request ticks, so no HERDR_GRAPH_IN_TICK
-    entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
+    entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" ${acmd:+--agent-command "$acmd"} | awk '/^ENTRY/ {print $2}')"
+    if [ -n "$acmd" ] && ! out="$(agentcmd_pane "$pane" "$acmd" "$kind" "${HERDR_GRAPH_START_WAIT:-30}")"; then
+        lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$out" >/dev/null
+        fail_start "$out"; return 1
+    fi
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
     until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
@@ -4355,7 +4365,8 @@ start_node() {
     [ -z "$doneneed" ] || bash "$HERE/session.sh" del --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" \
         --list needs --id "$doneneed" >/dev/null 2>&1 || true
     data_need_done "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$node"
-    printf 'STARTED %s %s %s\n' "$n" "$node" "$name"
+    [ -z "$acmd" ] || lane_sh note --repo "$r" --lane "$n" --node "$node" --text "runs the registered command $acmd (schema $kind)" >/dev/null 2>&1
+    printf 'STARTED %s %s %s%s\n' "$n" "$node" "$name" "${acmd:+ (command $acmd)}"
 }
 
 # env_waits LANE-JSON NODE: 0 while a node with an input waits for the pull request head's
