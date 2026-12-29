@@ -68,10 +68,11 @@ test('each line is drawn with the pieces of the epics screen, only the indent di
   assert.match(lineText(linesOf(l, 108)[2] ?? []), /● shed#3 /, 'the name of another repository');
 });
 
-test('only merged and closed ones: one grey line; no pull request: nothing', () => {
+test('only merged and closed ones: one grey line, each number in its colour; no pull request: nothing', () => {
   const lines = linesOf(fence([MERGED, CLOSED]), 46);
   assert.deepEqual(lines.slice(0, 3).map(lineText), ['PULL REQUESTS', '  #709 merged · #710 closed', '']);
-  assert.ok(lines[1]?.every((s) => !s.text.trim() || s.color === 'grey'));
+  assert.ok(lines[1]?.every((s) => !s.text.trim() || s.open || s.color === 'grey'));
+  assert.deepEqual(lines[1]?.filter((s) => s.open).map((s) => s.color), ['purple', 'red']);
   assert.ok(!text(fence([])).some((x) => x.includes('PULL REQUESTS')));
   assert.notEqual(text(fence([]))[0], '');
 });

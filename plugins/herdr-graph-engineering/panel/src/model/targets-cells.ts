@@ -15,9 +15,10 @@ import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} 
 import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import {isTextPopup, type Extent, type Popup} from '../state/update.js';
-import type {Line, Seg} from './lines.js';
+import type {ColorName, Line, Seg} from './lines.js';
 import {CONFLICT_MARK, flagNumbers, withMarks} from './pr-mark.js';
 import {START_MARK, type Row} from './row-model.js';
+import {PR_COLOR} from './tones.js';
 import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
 import type {MapLayout} from '../source/ui-state.js';
@@ -70,12 +71,22 @@ export interface BarSeg {
   readonly button?: Button;
   readonly conflict?: true;
   readonly star?: true;
-  readonly color?: 'red';
+  /** Of the red *, or of the number of a pull request. */
+  readonly color?: ColorName;
 }
 
-/** The buttons of the action bar (actionButtons) as one line of at most `width` columns, with the conflict mark of the pull request. */
+/** A button as drawn: the number of a pull request whose merge status is known is a piece of its own. */
+function barSegs(button: Button): BarSeg[] {
+  const {text, pr} = button;
+  const at = pr && pr.tone !== 'unknown' ? text.indexOf(pr.num) : -1;
+  if (!pr || at < 0) return [{text, button}];
+  const end = at + pr.num.length;
+  return [{text: text.slice(0, at), button}, {text: pr.num, button, color: PR_COLOR[pr.tone]}, {text: text.slice(end), button}];
+}
+
+/** The buttons of the action bar (actionButtons) as one line of at most `width` columns, with the number of the pull request in the colour of its merge status, and its conflict mark. */
 export function actionBarLine(buttons: readonly Button[], width: number): readonly BarSeg[] {
-  const segs = buttons.flatMap((button, i): BarSeg[] => [...(i ? [{text: ' '}] : []), ...flagNumbers<BarSeg>([{text: button.text, button}], button.conflict ? [button.conflict] : [])]);
+  const segs = buttons.flatMap((button, i): BarSeg[] => [...(i ? [{text: ' '}] : []), ...flagNumbers<BarSeg>(barSegs(button), button.conflict ? [button.conflict] : [])]);
   return withMarks<BarSeg>(segs, width, {text: CONFLICT_MARK, star: true, color: 'red'});
 }
 

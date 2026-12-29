@@ -250,7 +250,7 @@ const NO_SHORT: ShortName = () => '';
 export const prSlug = (lane: Lane, p: PullRequest): string => slugOf(p.url) || lane.repo;
 
 /** The order of the PRs column: open, then draft, merged and closed; the newest (the highest number) first in each. */
-const TONE_RANK: Readonly<Record<PrTone, number>> = {open: 0, approved: 0, changes: 0, unknown: 0, draft: 1, merged: 2, closed: 3};
+const TONE_RANK: Readonly<Record<PrTone, number>> = {ready: 0, blocked: 0, unknown: 0, draft: 1, merged: 2, closed: 3};
 
 /** The pull requests of the PRs column of these lanes: each one once, as "ds#12" (short), open ones first (TONE_RANK). */
 export function lanePulls(lanes: readonly (Lane | null)[], short: ShortName = NO_SHORT): EpicPull[] {

@@ -68,7 +68,7 @@ check "its open state is monitoring" "monitoring" "$(il ingest-devskills-bugs .s
 I_LY="$I_ING/github/devskills-bugs/lane.yaml"
 check "lane.yaml names the lane" "ingest-devskills-bugs" "$(yq -r .lane "$I_LY")"
 check "lane.yaml keeps the scope" "zugruul/development-skills" "$(yq -r .scope "$I_LY")"
-check_eq "the spec defaults" '10 3 15m priority 1 2 off idle propose on 30d on off' "$(yq -r '.settings | [."buffer-size", ."refill-below", ."poll-every", .order, ."max-active", ."max-starts-per-hour", ."max-active-per-source", ."idle-trigger", .mode, ."epic-expand", ."archive-retain", ."archive-compact", .writeback] | join(" ")' "$I_LY")"
+check_eq "the spec defaults" '10 3 15m priority 1 2 off idle propose on 30d on lifecycle' "$(yq -r '.settings | [."buffer-size", ."refill-below", ."poll-every", .order, ."max-active", ."max-starts-per-hour", ."max-active-per-source", ."idle-trigger", .mode, ."epic-expand", ."archive-retain", ."archive-compact", .writeback] | join(" ")' "$I_LY")"
 for sub in buffer consumed archive; do
     check "folder $sub exists" "yes" "$([ -d "$I_ING/github/devskills-bugs/$sub" ] && echo yes)"
 done
@@ -82,7 +82,7 @@ check "a lane name clash after the trim asks for an override" "NAME CLASH: inges
 check "an override passes" "INGEST ingest-q1-pay-us jira/q1-checkout-payments-us" "$(is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payments-us --lane ingest-q1-pay-us --command "$I_CMD" --gate "$I_GATE" 2>&1)"
 check "a gated lane-pattern needs the approved gate" "MISSING GATE: lane-pattern pair runs a gate" "$(is ingest new --repo "$I_REPO" --source x --instance ng --command "$I_CMD" 2>&1)"
 check "a pattern with no gate needs none" "INGEST ingest-no-gate y/no-gate" "$(is ingest new --repo "$I_REPO" --source y --instance no-gate --command "$I_CMD" --set lane-pattern=investigate 2>&1)"
-check "writeback on is refused" "writeback stays off" "$(is ingest new --repo "$I_REPO" --source x --instance wb --command "$I_CMD" --gate "$I_GATE" --set writeback=on 2>&1)"
+check "writeback on is refused: lifecycle or none" "lifecycle (the repository's lifecycle sets the statuses) or none" "$(is ingest new --repo "$I_REPO" --source x --instance wb --command "$I_CMD" --gate "$I_GATE" --set writeback=on 2>&1)"
 check "an unknown setting is refused" "UNKNOWN SETTING colour" "$(is ingest new --repo "$I_REPO" --source x --instance us --command "$I_CMD" --gate "$I_GATE" --set colour=red 2>&1)"
 check "a bad value is refused" "BAD VALUE mode" "$(is ingest new --repo "$I_REPO" --source x --instance bv --command "$I_CMD" --gate "$I_GATE" --set mode=sometimes 2>&1)"
 check "a secret in the command is refused" "SECRET" "$(is ingest new --repo "$I_REPO" --source x --instance sc --command "TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 $I_CMD" 2>&1)"

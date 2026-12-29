@@ -176,7 +176,7 @@ reset_calls
 out="$(gx merge run --repo "$M" --lane c 2>&1)"
 check "run merges" "MERGED c" "$out"
 check "after one fresh read and the merge, nothing else" "pr view https://github.com/o/m/pull/9|pr merge https://github.com/o/m/pull/9" \
-    "$(cut -f2 "$G_TMP/stub/gh.log" | awk '{print $1, $2, $3}' | paste -sd'|')"
+    "$(cut -f2 "$G_TMP/stub/gh.log" | awk '{print $1, $2, $3}' | paste -sd'|' -)"
 
 echo "== ghscale: a fresh read that disagrees updates the cache =="
 lane_reopen() { yq -i '.state = "landable" | del(.facts.pr) | .history += ["test: reopened"]' "$M/.git/herdr-graph/c.yaml"; }

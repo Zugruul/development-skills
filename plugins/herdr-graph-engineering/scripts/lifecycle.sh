@@ -142,6 +142,8 @@ lc_items() {
     [ -d "$root" ] || return 0
     for d in "$root"/*/*/; do
         [ -d "$d" ] || continue
+        # an ingest lane with writeback none: its tasks are read only
+        [ "$(yq -r '.settings.writeback // ""' "$d/lane.yaml" 2>/dev/null)" != none ] || continue
         src="$(path_base "$(dirname "$d")")"
         { cat "$d"consumed/*.json 2>/dev/null | jq -r --arg l "$2" 'select(.lane == $l) | .id // empty'
           [ ! -f "$d/links.json" ] || jq -r --arg l "$2" 'to_entries[] | select(.value | index($l)) | .key' "$d/links.json"

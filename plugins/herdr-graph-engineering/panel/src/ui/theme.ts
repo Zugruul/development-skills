@@ -65,14 +65,15 @@ export const statusColor: Readonly<Record<NodeStatus, string | undefined>> = {
 };
 
 export const prColor: Readonly<Record<PrTone, string | undefined>> = {
+  ready: theme.green,
+  blocked: theme.amber,
   draft: theme.grey,
-  open: theme.blue,
-  approved: theme.green,
-  changes: theme.amber,
   merged: theme.purple,
   closed: theme.red,
   unknown: theme.dim,
 };
+/** The number of a pull request, a link: one that is not known keeps the link colour. */
+export const prNumColor: Readonly<Record<PrTone, string | undefined>> = {...prColor, unknown: theme.link};
 
 /** The panel background the Look's mixes fade to (the area fill, the heatmap ramp), and the one test/contrast.test.tsx measures on. */
 export const PANEL_BG = '#282c34';

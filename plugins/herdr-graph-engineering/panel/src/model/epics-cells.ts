@@ -13,7 +13,7 @@ import {DONE_DAYS, type EpicEntry, type EpicPull, type EpicTableItem, type Epics
 import {MARK_SEG, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {withMarks} from './pr-mark.js';
 import {windowFor} from './scroll.js';
-import {SECTION_COLOR} from './tones.js';
+import {PR_NUM_COLOR, SECTION_COLOR} from './tones.js';
 import type {Epic, EpicWork, Section} from './types.js';
 
 /** From this width (the pane without its padding) an epic is one line, under column heads. */
@@ -74,9 +74,6 @@ function taskCells(i: Extract<EpicTableItem, {kind: 'task'}>, now: string): {mar
   return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now)};
 }
 
-/** The colour of a pull request number in the PRs column, as GitHub colours its state: merged purple, closed red, draft grey, open green. */
-export const PULL_COLOR: Readonly<Record<PrTone, ColorName>> = {merged: 'purple', closed: 'red', draft: 'grey', open: 'green', approved: 'green', changes: 'green', unknown: 'dim'};
-
 /**
  * The PRs cell in `room` columns: the numbers in their order (model/epics.ts lanePulls: open first), one space
  * apart, each a link (Seg open) in the colour of its state. When they do not fit, the first ones that fit, then
@@ -85,7 +82,7 @@ export const PULL_COLOR: Readonly<Record<PrTone, ColorName>> = {merged: 'purple'
 export function pullCells(pulls: readonly EpicPull[], room: number, dash = true): Seg[] {
   if (room <= 0) return [];
   if (!pulls.length) return dash ? [seg('-', 'dim')] : [];
-  const cell = (p: EpicPull): Seg => ({text: p.text, color: PULL_COLOR[p.tone], ...(p.url ? {open: p.url} : {}), ...(p.conflict ? {conflict: true} : {})});
+  const cell = (p: EpicPull): Seg => ({text: p.text, color: PR_NUM_COLOR[p.tone], ...(p.url ? {open: p.url} : {}), ...(p.conflict ? {conflict: true} : {})});
   const spaced = (ps: readonly EpicPull[]): Seg[] => ps.flatMap((p, i) => (i ? [seg(' '), cell(p)] : [cell(p)]));
   const len = (ps: readonly EpicPull[]): number => ps.reduce((n, p) => n + p.text.length, 0) + Math.max(0, ps.length - 1);
   if (len(pulls) <= room) return spaced(pulls);
