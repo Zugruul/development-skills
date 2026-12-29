@@ -5,7 +5,7 @@
 import {serverCount, serverMatches, serverRowId, serverState} from './servers.js';
 import {listedTerminals, terminalMatches, terminalRowId} from './terminals.js';
 import {lifecycleRowText} from './lifecycle.js';
-import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
+import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {MARK_SEG, seg, type Line, type Seg} from './lines.js';
 import {withMarks} from './pr-mark.js';
 import {SECTION_COLOR} from './tones.js';
@@ -51,6 +51,8 @@ export interface HeadPr {
   readonly url: string;
   readonly from: number;
   readonly to: number;
+  /** The merge status that colours the number. */
+  readonly tone: PrTone;
   readonly conflict?: true;
 }
 
@@ -75,7 +77,7 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
   for (const p of ordered) {
     const text = `#${p.number}`;
     if (at + 1 + text.length > end) break;
-    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length, ...(p.conflict ? {conflict: true} : {})});
+    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length, tone: prTone(p), ...(p.conflict ? {conflict: true} : {})});
     at += 1 + text.length;
   }
   const hidden = ordered.length - prs.length;
@@ -99,7 +101,7 @@ export interface HeadLook {
 
 /**
  * The left part of a lane head, up to its [start] and badges: chevron, name, pattern, repository, its pull request
- * numbers (links, a red * after one that conflicts), "<node> failing", the note, the Look, and the spaces to the
+ * numbers (links in the colour of their merge status, a red * after one that conflicts), "<node> failing", the note, the Look, and the spaces to the
  * right part. ui/LaneHead.tsx draws it; state/hit.ts finds the number under a click in it.
  */
 export function laneHeadLine(lane: Lane, {folded, width, changed = false, start, look = '', cursor = 0}: HeadLook): Line {
@@ -109,7 +111,7 @@ export function laneHeadLine(lane: Lane, {folded, width, changed = false, start,
   const tail = (right ? right.length + 1 : 0) + cursor + (start ? start.length + 1 : 0);
   const {prs, more} = laneHeadPrs(lane, width, changed, start);
   const base: Seg[] = [seg(`${folded ? '▸' : '▾'} `, SECTION_COLOR[lane.section]), ...(changed ? [seg('• ', 'cyan')] : []), seg(lane.lane, 'fg', true), seg(`  ${lane.pattern_name} · ${repo}`, 'grey'),
-    ...prs.flatMap((p): Seg[] => [seg(' '), {text: p.text, pr: 'open', open: p.url, ...(p.conflict ? {conflict: true} : {})}]), seg(more, 'dim')];
+    ...prs.flatMap((p): Seg[] => [seg(' '), {text: p.text, pr: p.tone, open: p.url, ...(p.conflict ? {conflict: true} : {})}]), seg(more, 'dim')];
   const len = (segs: readonly Seg[]): number => segs.reduce((n, s) => n + s.text.length, 0);
   const tag = failingTag(lane, width - len(base) - note.length - tail - 4);
   const left = [...base, ...(tag ? [seg(' · ', 'grey'), seg(tag, 'red')] : []), seg(note, 'dim')];
@@ -330,7 +332,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     };
     // the facts the folded row left out (option C of docs/ui-options/ingest-row-compact.html): mode, today, fed, next fetch
     const fed = g.fed.length === 0 ? 'none' : g.fed[0]!.lane + (g.fed.length > 1 ? ` +${g.fed.length - 1}` : '');
-    leaf(`L${key}${ID_SEP}mode`, `${g.mode} · today ${g.today} · fed ${fed} · next ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}`);
+    // who writes its tasks back: the repository's lifecycle, or nobody (read only)
+    const writes = g.writes ? (g.writes.mode === 'lifecycle' ? ` · writes: lifecycle ${g.writes.lifecycle ?? ''}` : ' · read only') : '';
+    leaf(`L${key}${ID_SEP}mode`, `${g.mode} · today ${g.today} · fed ${fed} · next ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}${writes}`);
     for (const r of openRequests(l)) {
       const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
       wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));

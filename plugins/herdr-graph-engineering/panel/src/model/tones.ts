@@ -13,6 +13,10 @@ export const STATUS_COLOR: Readonly<Record<NodeStatus, ColorName>> = {
   done: 'green', starting: 'amber', running: 'amber', paused: 'amber', failed: 'red', blocked: 'red', skipped: 'dim', waiting: 'grey',
 };
 
+/** A pull request: green can be merged now, amber is blocked, grey is a draft, purple merged, red closed. */
 export const PR_COLOR: Readonly<Record<PrTone, ColorName>> = {
-  draft: 'grey', open: 'blue', approved: 'green', changes: 'amber', merged: 'purple', closed: 'red', unknown: 'dim',
+  ready: 'green', blocked: 'amber', draft: 'grey', merged: 'purple', closed: 'red', unknown: 'dim',
 };
+
+/** The number of a pull request, a link: one that is not known keeps the colour of a link (ui/theme.ts link). */
+export const PR_NUM_COLOR: Readonly<Record<PrTone, ColorName>> = {...PR_COLOR, unknown: 'blue'};

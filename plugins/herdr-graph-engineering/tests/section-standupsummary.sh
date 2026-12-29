@@ -211,7 +211,7 @@ check_eq "a tick with no change does not write it again" "2000" "$(date -r "$SS_
 echo "== view-standup.json: built incrementally, by each lane file's stamp (review round 1) =="
 check_rc "the engine keeps each lane's part in view-standup.lanes" 0 "$(grep -q "/tka.yaml" "$SS_DIR/view-standup.lanes"; echo $?)"
 # an unchanged lane's part is not built again: mark its cached part, change other lanes, tick
-sed -i.bak '/\/tka\.yaml/!{/"has":true/{s/"name":"[^"]*"/"name":"CACHED PART KEPT"/;}}' "$SS_DIR/view-standup.lanes" && rm -f "$SS_DIR/view-standup.lanes.bak"
+sed -i.bak '/\/tka\.yaml/!{/"has":true/{s/"name":"[^"]*"/"name":"CACHED PART KEPT"/;};}' "$SS_DIR/view-standup.lanes" && rm -f "$SS_DIR/view-standup.lanes.bak"
 ss standup title --lane tka --text "Renamed change for the summary" >/dev/null
 # a CLOSED lane file older than the period (14 days and one) is never read
 ssnew oldclosed closed '{"state":"closed","facts":{"pr":{"number":77,"url":"https://github.com/o/r/pull/77","state":"MERGED","mergedAt":"2026-11-01T10:00:00Z"}}}'

@@ -31,7 +31,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
     <Box backgroundColor={selected ? theme.selectBg : undefined} width={width} height={1}>
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
         <Text wrap="truncate-end">
-          {line.map((s, i) => (s.open ? <PrNumber key={i} text={s.text} url={s.open} hovered={false} /> : <Text key={i} color={color(s.color)} bold={s.bold}>{s.text}</Text>))}
+          {line.map((s, i) => (s.open ? <PrNumber key={i} text={s.text} url={s.open} hovered={false} tone={s.pr ?? 'unknown'} /> : <Text key={i} color={color(s.color)} bold={s.bold}>{s.text}</Text>))}
         </Text>
       </Box>
       <Box flexShrink={0}>

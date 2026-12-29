@@ -69,6 +69,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.167.0 — 2026-12-29
+
+- feat(herdr-graph-engineering): the number of a pull request has the colour of its status (#1138) (`1b80a210`)
+
+### v0.166.1 — 2026-12-29
+
+- fix(herdr-graph-engineering): the profile check of a Claude agent no longer needs the plugin in that account (#1139) (`274751f3`)
+
+### v0.166.0 — 2026-12-29
+
+- feat(herdr-graph-engineering): an ingest lane's writeback is the repository's lifecycle, or none (#1032) (`4993a55f`)
+
 ### v0.165.2 — 2026-12-28
 
 - fix(herdr-graph-engineering): no agent starts on a Claude profile where this plugin is missing or disabled (#1137) (`4947ae39`)

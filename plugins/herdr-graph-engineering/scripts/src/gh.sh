@@ -446,7 +446,7 @@ gh_cache_update() {
 # ready), so the next check reads it from the cache and does not call gh again
 gh_cache_patch() {
     # shellcheck disable=SC2016  # a jq program: $u and $m are jq variables
-    gh_cache_update "$1" --arg u "$2" --argjson p "$3" "$PR_CONFLICT_JQ"'def patched: . as $o | (. + $p) | .conflict = conflict_next($o);
+    gh_cache_update "$1" --arg u "$2" --argjson p "$3" "$PR_CONFLICT_JQ"'def patched: . as $o | (. + $p) | .conflict = conflict_next($o) | .merge_status = status_next($o);
         ($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
         | if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then .prs[$m.k] = ((.prs // {})[$m.k] // {} | patched)
           else .foreign[$u] = ((.foreign // {})[$u] // {} | patched) end'

@@ -1157,7 +1157,10 @@ view_build() {
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($shown_history[-10:]),
              # conflict: the mark after its number (pr_conflict, src/prconflict.sh); none in a closed lane
-             prs: [($l.prs // [])[] | .conflict = (($l | lstatus) == "open" and pr_conflict)],
+             # merge_status: the colour of its number (pr_status). The facts of a closed lane are not read again:
+             # of an open pull request in it nobody knows whether it can be merged now
+             prs: [($l.prs // [])[] | (pr_status | if ($l | lstatus) == "closed" and IN("ready", "blocked") then null else . end) as $ms
+                 | .conflict = (($l | lstatus) == "open" and pr_conflict) | .merge_status = $ms],
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
@@ -1420,7 +1423,7 @@ INGEST_STATUS_JQ='map(. as $l
     | ([$isf[] | select(.root == $l.root and .s.lane == $l.lane) | .s][0]) as $st
     | ([$isf[] | select(.root == $l.root) | .s as $s | ($s.fed // [])[] | select(.lane == $l.lane) | {lane: $s.lane, id}][0]) as $from
     | (if $st != null and (($l.pattern_name // $l.pattern // "") == "ingest")
-       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal, board: (.board // null),
+       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal, board: (.board // null), writes: (.writes // null),
                               last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
        else . end)
     | (if $from != null then .ingest_from = $from else . end))'

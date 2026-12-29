@@ -1,12 +1,12 @@
-// A pull request reference on a lane row: "#696" bold, underlined, in the link
-// colour, and an OSC 8 hyperlink to its URL (terminals that know OSC 8 show their
-// own link cursor). The state words keep their PR tone colour beside it.
+// A pull request reference on a lane row: "#696" bold, underlined, in the colour of
+// its merge status (the link colour while that is not known), and an OSC 8 hyperlink
+// to its URL (terminals that know OSC 8 show their own link cursor).
 // Under the mouse pointer the number turns near-white (theme.linkHover).
 
 import {Text} from 'ink';
 import {prParts, type PrTone} from '../model/derive.js';
 import {CONFLICT_MARK, withMarks, type Markable} from '../model/pr-mark.js';
-import {prColor, theme} from './theme.js';
+import {prColor, prNumColor, theme} from './theme.js';
 
 /** The OSC 8 hyperlink escape around `text`. */
 export function osc8(url: string, text: string): string {
@@ -28,8 +28,8 @@ interface Props {
 export const ConflictMark = () => <Text color={theme.red}>{CONFLICT_MARK}</Text>;
 
 /** The number of a pull request: the link itself. */
-export function PrNumber({text, url, hovered}: {readonly text: string; readonly url: string; readonly hovered: boolean}) {
-  return <Text bold underline color={hovered ? theme.linkHover : theme.link}>{osc8(url, text)}</Text>;
+export function PrNumber({text, url, hovered, tone}: {readonly text: string; readonly url: string; readonly hovered: boolean; readonly tone: PrTone}) {
+  return <Text bold underline color={hovered ? theme.linkHover : prNumColor[tone]}>{osc8(url, text)}</Text>;
 }
 
 export function PrLink({label, tone, url, hovered, conflict = false, width = Number.POSITIVE_INFINITY}: Props) {
@@ -39,7 +39,7 @@ export function PrLink({label, tone, url, hovered, conflict = false, width = Num
   return (
     <Text wrap="truncate-end">
       <Text color={prColor[tone]}>● </Text>
-      <PrNumber text={num} url={url} hovered={hovered} />
+      <PrNumber text={num} url={url} hovered={hovered} tone={tone} />
       {line.map((s, i) => (s.star ? <ConflictMark key={i} /> : <Text key={i} color={prColor[tone]}>{s.text}</Text>))}
     </Text>
   );
