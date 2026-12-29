@@ -564,7 +564,7 @@ A lane has a mark, `.data: {tags, from}`, with tags from `phi`, `pii` and `baa`.
 
 1. `engine.sh start` reads the lane's mark and runs `kind.sh --data`.
 2. `NO ALLOWED PROFILE`: no tab and no agent start. The node waits with its start error, and the user gets one NEEDS YOU item, `No allowed profile: <lane> <node>`.
-   On a Claude Code profile, a marked lane also needs this plugin there: the engine runs `claude plugin list --json` with the profile's env. Not installed or disabled: no tab and no agent start, and one NEEDS YOU item, `Plugin not enabled: <lane> <node>`, names the profile and the command that fixes it. An answer it cannot read stops nothing: the verify check of step 5 always runs. Codex and OpenCode have only that check.
+   On a Claude Code profile, a marked lane also needs this plugin there: the engine runs `claude plugin list --json` with the profile's env. Not installed or disabled: no tab and no agent start, and one NEEDS YOU item, `Plugin not enabled: <lane> <node>`, names the profile and the command that fixes it. The verify check does not need the plugin there, but the tool guard does. An answer it cannot read, or a profile with `--plugin-dir` in its args, stops nothing: the agent then gets the tool guard inline too, and the verify check of step 5 always runs. Codex and OpenCode have only that check.
 3. It creates the tab with `herdr tab create --env` for each `ENV` line, `HERDR_GRAPH_PROFILE=<profile>`, `HERDR_GRAPH_VERIFY_FILE=<git common dir>/herdr-graph/protected/verify/<agent>.json`, and the engine's own `XDG_CONFIG_HOME` and `HOME`. So the agent's guard and its verify check read the engine's rule file.
 4. The owned agent entry records its profile (`owned[].profile`).
 5. For a marked lane, the engine waits for the verify file (`HERDR_GRAPH_VERIFY_WAIT` seconds, 30 by default). Only `VERIFIED` for that profile sends the brief, and the entry records `verified_at` (`lane.sh own --entry N --verified`).
@@ -579,7 +579,7 @@ A lane with no mark starts as before, on the kind's default profile when the rul
 
 | Client | Where it runs |
 | --- | --- |
-| Claude Code | a `SessionStart` hook (`hooks/hooks.json`, matcher `startup|resume`) |
+| Claude Code | a `SessionStart` hook (matcher `startup|resume`). `engine.sh start` passes it inline (`claude --settings`) to each agent it starts on a profile, so it runs whether or not the plugin is installed or enabled in that account. The plugin has the same hook (`hooks/hooks.json`); with both, the check runs twice, with the same result. Claude Code uses only its last `--settings`: with a `--settings` in the profile's `args`, only the plugin's own hook runs. The agent of a data request (`fetch.sh`) gets no inline hook: it needs the plugin |
 | Codex | the same `SessionStart` hook, after the user trusts the hooks. Until then there is no file and a marked node waits |
 | OpenCode | the plugin (`opencode/herdr-graph.js`) runs it once when it loads, before the session starts |
 
