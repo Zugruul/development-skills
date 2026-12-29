@@ -459,12 +459,12 @@ afk_context() {
     fi
     # a close or a done confirmed in the graph panel: the confirm was the user's yes
     if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
-        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away.'
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. '"$(afk_stays)"
         return 0
     fi
     # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
     if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
-        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog.'
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. '"$(afk_stays)"' Open no other dialog.'
         return 0
     fi
     printf '%s\n' 'herdr-graph: AFK is on: nobody is here. Do what the message asks. Decide each question now: take the recommended option, record it (decide.sh add), go on. Open no dialog, and never make a decision an item. Only what the user must do (access, money, secret, final or limit: references/needs-person.md) goes under NEEDS YOU, with --person REASON (lane.sh ask, session.sh add --list needs): it waits there for the user, and you work around it. Only /herdr-graph-engineering:afk off turns AFK off.'
