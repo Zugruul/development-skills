@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.168.0 — 2026-12-29
+
+- feat(herdr-graph-engineering): register your own agent command, such as claude-unsloth, as an agent kind (#1141) (`ede14b04`)
+
 ### v0.167.0 — 2026-12-29
 
 - feat(herdr-graph-engineering): the number of a pull request has the colour of its status (#1138) (`1b80a210`)
