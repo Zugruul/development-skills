@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # src/tickskip.sh -- sourced by engine.sh (drift.sh and status.sh take idle_due from it): a tick skips the work of a lane whose inputs did not
-# change since its last full run, and prints that run's lines again. Bash 3.2.
+# change since its last full run, and prints that run's lines again. Bash 3.2. Those repeated lines reach a reader once: a pass with no --lane
+# hides the ones it already showed (skip_seen), names them in one SAME line (engine.sh tick_unchanged_line) and keeps their DO lines for
+# notify.sh, so an action the engine waits for is said on every tick whether it is printed again or not. --full, HERDR_GRAPH_TICK_FULL=1, a run
+# with no reader (tick_output_read) and a run with --lane show everything, as before; only a pass that hides may record what it hid, so a silent
+# background run costs the next reader nothing.
 #
 # A lane's step (own_pr before the view, lane_tick after it) is skipped only when all of these hold:
 # - no file the step may read changed since the start of the last tick of the folder (its stamp
@@ -31,7 +35,11 @@
 #   lane file.
 # - the lane is settled (skip_settled): no running or starting node, no start claim, no owned
 #   entry, no node output file changed. A lane with live parts runs every tick.
-# Each entry is <lane folder>/.tick-skip/<lane>.<step>: the key, the time of the run, its lines.
+# Each entry is <lane folder>/.tick-skip/<lane>.<step>: the key, the time of the run, its lines. The
+# reader sees those repeated lines only once: <lane>.<step>.seen holds the key of the lines a hiding pass
+# printed (skip_seen, skip_shown), and engine.sh tick hides a lane whose entry still holds that key. Only
+# a pass that hides records (engine.sh TICK_QUIET): a run with no reader (tick_output_read) or with --lane
+# neither hides anything nor records, so it cannot hide a line from the reader that comes after it.
 
 # skip_newer STAMP DIR COMMON STATE CONFIG: the first watched file newer than STAMP, if any. The places
 # are walked at once, one find each (the lane folder's own files, each of its subfolders, the git
@@ -149,6 +157,41 @@ skip_hit() {
     } <"$e"
 }
 
+# tick_output_read: 0 when this run's lines go where someone may read them: a terminal, or a pipe (the
+# orchestrator's own call, one that captures them). It is not a proof — a pipe can also carry the lines to
+# a jq that drops most of them — so only a pass that hides repeats itself may record what was seen
+# (engine.sh TICK_QUIET around skip_shown), and a lane-scoped or --full run never records anything.
+# A script that starts a tick as background work throws its lines away, to /dev/null (drift.sh, merge.sh,
+# report.sh, resume.sh, status.sh) or to the log its loop detaches to: such a run shows every lane as it
+# always did and records nothing, so its silent pass hides no line from the reader that comes after it.
+tick_output_read() {
+    [ -t 1 ] && return 0              # a terminal, in front of a person
+    # a pipe: whoever called this captures the lines or forwards them. /dev/fd/1 and /dev/stdout are this
+    # run's own first descriptor, so the test needs no readlink: a readlink in a command substitution
+    # reports the pipe of that substitution, not where this run's lines go, and would call every run a
+    # reader -- also the ones that throw their lines away. A file, /dev/null and a socket are no reader.
+    [ -p /dev/fd/1 ] && return 0
+    [ -p /dev/stdout ] && return 0
+    return 1
+}
+
+# skip_seen NAME KEY: 0 when a pass that reached a reader showed it exactly these lines of NAME under
+# KEY (<lane folder>/.tick-skip/<NAME>.seen). It is what makes a repeat worth hiding: lines no earlier
+# pass printed for a reader are printed again, also when an earlier silent pass had already computed them
+skip_seen() {
+    local v=""
+    [ "$SKIP_MAX" -gt 0 ] || return 1
+    { read -r v <"$SKIP_DIR/$1.seen"; } 2>/dev/null || return 1
+    [ "$v" = "$2" ]
+}
+
+# skip_shown NAME KEY: this pass printed these lines of NAME, so the next one compares with KEY. Only a
+# hiding pass calls it (engine.sh TICK_QUIET): what no reader was offered is never recorded as seen
+skip_shown() {
+    [ "$SKIP_MAX" -gt 0 ] || return 0
+    printf '%s\n' "$2" >"$SKIP_DIR/$1.seen" 2>/dev/null || :
+}
+
 # skip_store NAME KEY [LINES-FILE]: keep this run's lines for NAME under KEY (no file: no lines)
 skip_store() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
@@ -191,8 +234,9 @@ idle_end() { [ ! -f "$1/.tick-idle.new" ] || mv -f "$1/.tick-idle.new" "$1/.tick
 skip_forget() {
     local f n open="/" gone=()
     for f in "$1"/*.yaml; do n="${f##*/}"; open="$open${n%.yaml}/"; done
-    for f in "$1"/.tick-skip/*.tick "$1"/.tick-skip/*.pr "$1"/.tick-skip/*.prune; do
-        n="${f##*/}" n="${n%.*}"
+    for f in "$1"/.tick-skip/*.tick "$1"/.tick-skip/*.pr "$1"/.tick-skip/*.prune "$1"/.tick-skip/*.seen; do
+        # <lane>.<step>, and the <lane>.<step>.seen marker of what a reader last saw (skip_seen)
+        n="${f##*/}" n="${n%.seen}" n="${n%.*}"
         case "$n" in '*') continue ;; esac
         case "$open" in *"/$n/"*) ;; *) gone+=("$f") ;; esac
     done

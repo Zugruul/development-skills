@@ -80,7 +80,7 @@ check "display: toggles the Herdr panel" "herdr plugin action invoke herdr-graph
 check "display: falls back to text" 'bash "../../scripts/status.sh" --text' "$dsp"
 check "display: never edits the user's Herdr config" "never edit the user's Herdr config yourself" "$dsp"
 check "orchestrate: offers the panel install and asks first" "run it only if the user says yes" "$orch"
-check "orchestrate: keeps the sidebar tokens current" 'status.sh" --tokens' "$orch"
+check "orchestrate: keeps the sidebar tokens current, in the report's own call" 'status.sh" --text --tokens' "$orch"
 check "orchestrate: panel answers count as chat answers" "Answer for lane <lane>" "$orch"
 check "orchestrate: lane.sh answer only for a recorded question (review round 4)" 'A `recorded question <id>`: record it (`lane.sh answer --id <id>`)' "$orch"
 check "orchestrate: a live ask or a legacy item is never lane.sh answer" 'A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`' "$orch"

@@ -131,7 +131,7 @@ A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS Y
 
 ## Reports
 
-Report in the format of `report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Show a report the user reads with `open-file`, never hand-made HTML. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
+Report in the format of `report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Show a report the user reads with `open-file`, never hand-made HTML. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --text --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
 
 An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `start-item.md`. Panel messages starting `Start NEEDS YOU item` or `Closed lanes request v1`: that section of `start-item.md` or `closing.md`.
 

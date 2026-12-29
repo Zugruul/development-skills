@@ -5,12 +5,21 @@
 # decides a state move; lane.sh transition writes it (src/state.sh holds the table).
 #
 # Usage:
-#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act]
+#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] [--full]
 #       For each open lane (and each closed lane file not yet migrated): migrate a file without
 #       .state, then apply every move the facts prove (at most 6 per lane), then print one line:
 #         OK <lane> <shown>               nothing to do
 #         DID <lane> <action>             the engine did it
 #         WAIT <lane> <reason>            nothing it may do now
+#       A pass that a reader runs with no --lane prints each lane's lines once: the lines of a lane whose
+#       step was skipped (below) come back only when they differ from what the last printed pass showed,
+#       and one line names the lanes that stayed:
+#         SAME <n> lanes unchanged since their last tick: <names> (--full prints their lines)
+#       --full (or HERDR_GRAPH_TICK_FULL=1) prints every lane's lines again, as before. A lane-scoped
+#       tick always prints its lane whole: it answers a question about that one lane. A run whose lines go
+#       where no one reads them — a script calling it with >/dev/null, the loop's own run into its log —
+#       shows every lane too. Only a pass that hides records what it showed (src/tickskip.sh skip_shown),
+#       so a silent run costs the reader that comes after it nothing.
 #       Last, it writes <lane folder>/view.json (src/view.sh view_build): one entry per lane, open
 #       or closed, with its stored state and its shown section; the only file the readers read.
 #       Only the open lanes and the closed lanes not in the closed-lane cache are built; the cache
@@ -56,6 +65,11 @@
 #       tick: the lane folder's other files, the git refs, the state and config folders) is skipped
 #       and its last lines are printed again, for at most HERDR_GRAPH_TICK_SKIP_MAX seconds (300;
 #       0 turns it off): a rule that waits for time fires at most that much later (src/tickskip.sh).
+#       --full (HERDR_GRAPH_TICK_FULL=1) prints those repeated lines again; without it a pass that reaches
+#       a reader drops the ones it showed that reader already (tick_repo's TICK_QUIET, src/tickskip.sh
+#       skip_seen) and says SAME <n> lanes unchanged since their last tick: <names> for them. A run with no
+#       reader (tick_output_read), or one with --lane, shows every lane as before; only a hiding pass keeps
+#       the record of what it showed, so a silent run hides no line from the pass after it.
 #       With no --repo and no --lane, a repository with no open and no queued lane is ticked only when
 #       something in it changed since its last full tick, else when that tick is HERDR_GRAPH_IDLE_TICK
 #       seconds old (540; 0: every pass; src/tickskip.sh idle_due).
@@ -384,7 +398,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L [--node N [--kind K] [--force]] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | view [--repo DIR]... | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L [--node N [--kind K] [--force]] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] [--full] | view [--repo DIR]... | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 # always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
@@ -398,7 +412,7 @@ ENGINE_ARGS=("$@")
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-last=100 as_json=0 TICK_ALL=0 lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt=""
+last=100 as_json=0 TICK_ALL=0 lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt="" tick_full=0
 while [ $# -gt 0 ]; do
     case "$1" in
         # task is the word of the user for a lane
@@ -411,6 +425,8 @@ $(repo_or_home "$2")"; shift 2 ;;
         --json) as_json=1; shift ;;
         --no-gh) no_gh=1; shift ;;
         --act) act=1; shift ;;
+        # tick: the lines of every lane again, also those of the lanes whose step was skipped
+        --full) tick_full=1; shift ;;
         --refresh) refresh=1; shift ;;
         --wait) wait=1; shift ;;
         --node) need_value "$1" $#; node="$2"; shift 2 ;;
@@ -426,6 +442,18 @@ $(repo_or_home "$2")"; shift 2 ;;
 done
 require_tools jq yq git
 export HERDR_GRAPH_IN_TICK=1
+# what a tick prints: only the lines its reader has not seen yet, or every lane's lines again (--full,
+# or HERDR_GRAPH_TICK_FULL=1 for a loop, a timer, a whole checkout). A lane-scoped run always prints its
+# lane whole (tick_repo's TICK_QUIET).
+TICK_LINES=changed
+if [ "$tick_full" -eq 1 ] || [ "${HERDR_GRAPH_TICK_FULL:-0}" = 1 ]; then TICK_LINES=full; fi
+# and whether anyone could read this run at all: a terminal, or a pipe the caller captures. A script that
+# starts a tick as background work throws its lines away (drift.sh, merge.sh, report.sh, resume.sh,
+# status.sh: each >/dev/null), and the loop's own run writes to its log; such a run prints every lane as it
+# always did. It hides nothing either, because only a hiding pass keeps the seen record (TICK_QUIET around
+# skip_shown) — a pipe can also carry lines to a consumer that drops them (report.sh pipes a lane tick).
+TICK_READ=1
+tick_output_read || TICK_READ=0
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
 
@@ -2723,7 +2751,7 @@ tick_trap() {
     [ -n "$(trap -p INT)" ] || trap 'exit 130' INT
 }
 tick_sweep() { # dir
-    find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.lane-tick.*' -o -name '.tick-calls.*' -o -name '.start-out.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.tick-replay.*' -o -name '.lane-tick.*' -o -name '.tick-calls.*' -o -name '.start-out.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
     [ ! -d "$1/.tick-skip" ] || { skip_forget "$1"; find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null; }
     return 0
 }
@@ -2747,6 +2775,17 @@ tick_repo() { # repo dir
     fi
     # what the last tick saw: a lane whose inputs did not change is skipped (src/tickskip.sh)
     skip_init "$d"
+    # what this pass shows: only the lines the reader has not seen yet. A repeated lane goes to the run's
+    # replay file, and the run names those lanes in one SAME line at its end (tick_unchanged_line); --full
+    # or HERDR_GRAPH_TICK_FULL=1 prints them again. A lane-scoped run prints its lane whole: it answers a
+    # question about that one lane. The replayed lines still reach notify.sh (its DO lines are kept while
+    # the tick says them), so they go to the replay file rather than to /dev/null.
+    TICK_QUIET=0 TICK_UNCHANGED="" TICK_REPLAY="" TICK_REPLAY_TO=/dev/null
+    if [ "${TICK_LINES:-changed}" = changed ] && [ -z "$lane" ] && [ "${TICK_READ:-1}" -eq 1 ]; then
+        TICK_QUIET=1
+        TICK_REPLAY="$(mktemp "$d/.tick-replay.XXXXXX" 2>/dev/null)" || TICK_REPLAY=""
+        [ -z "$TICK_REPLAY" ] || { tick_tmp "$TICK_REPLAY"; TICK_REPLAY_TO="$TICK_REPLAY"; }
+    fi
     # each session's orchestrator, read once for every lane_session of this run (src/afk.sh)
     lane_session_cache
     stuck_lim
@@ -2801,6 +2840,7 @@ tick_repo() { # repo dir
             # a lane whose inputs did not change: its last run's lines again, no budget spent
             tt_ms; lt=$TT_MS
             ln="${f##*/}"; ln="${ln%.yaml}"
+            SKIP_LAST_KEY=""
             if lane_skip "$f"; then ticked="$ticked$ln"$'\n'; tt_ms; tt_lane "$ln" $((TT_MS - lt)) 1; continue; fi
             # the lane has a state (jq -e .state): lane_fields reads it, and lane_tick reads the same text again
             lj="$(read_json "$f" 2>/dev/null)" || lj=""
@@ -2811,6 +2851,10 @@ tick_repo() { # repo dir
             ticked="$ticked$ln"$'\n'
             TT_WHERE="$ln"
             lane_tick "$r" "$d" "$f"
+            # a hiding pass printed this lane's lines to its output, so the next one may hide their repeat.
+            # Only it records: with --lane, --full or an unread run every lane shows again, and what nobody
+            # read is never called seen. Nor when the budget left this lane for the next run: no one saw it
+            if [ "${TICK_QUIET:-0}" -eq 1 ] && [ -n "${SKIP_LAST_KEY:-}" ]; then skip_shown "$ln.tick" "$SKIP_LAST_KEY"; fi
             tt_ms; tt_lane "$TT_WHERE" $((TT_MS - lt)) 0
             TT_WHERE=lanes
         done <<<"$lanes"
@@ -2849,6 +2893,7 @@ tick_repo() { # repo dir
             bash "$HERE/notify.sh" recorded --repo "$r" --lane "${x%%:*}" --node "$(cut -d: -f2 <<<"$x")" --reason "$(cut -s -d: -f3 <<<"$x")" >/dev/null 2>&1 || true
         done
         tt_mark recorded notify
+        tick_unchanged_line
     } >"$out"
     [ -z "${HERDR_GRAPH_AGENT_LIST_MEMO:-}" ] || rm -f "$HERDR_GRAPH_AGENT_LIST_MEMO"
     unset HERDR_GRAPH_AGENT_LIST_MEMO
@@ -2856,11 +2901,13 @@ tick_repo() { # repo dir
     if [ "$out" = /dev/stdout ]; then tt_write "$d"; return 0; fi
     cat "$out"
     # every DO line wakes the orchestrator: one event per lane and action (notify.sh do), kept while the
-    # tick says it again and dropped once it does not; a lane this run ticked with no DO line clears its own
-    { awk '/^DO [^ ]+ / { a = $0; sub(/^DO [^ ]+ /, "", a); sub(/; why: .*$/, "", a); print $2 "\t" a }' "$out"
+    # tick says it again and dropped once it does not; a lane this run ticked with no DO line clears its
+    # own. In a pass that prints only what changed, the skipped lanes' DO lines come from the run's
+    # replay file, so an action the engine still waits for is said on every tick, printed or not
+    { tick_do_lines "$out" ${TICK_REPLAY:+"$TICK_REPLAY"}
       printf '%s' "$ticked" | awk 'NF { print $0 "\t" }'; } |
         bash "$HERE/notify.sh" "do" --repo "$r" >/dev/null 2>&1 || true
-    rm -f "$out"
+    rm -f "$out" ${TICK_REPLAY:+"$TICK_REPLAY"}
     tt_mark notify
     tt_write "$d"
 }
@@ -2885,18 +2932,69 @@ closed_keep_step() {
     [ "$rc" -eq 0 ] || printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
 }
 
+# tick_do_lines FILE...: each DO line of these files as notify.sh "do" wants it: LANE TAB ACTION. The
+# run's own lines, and, in a pass that prints only what changed, the replayed lines of the skipped lanes
+# (TICK_REPLAY), which the reader does not see again but notify.sh must still hear
+tick_do_lines() {
+    local f
+    for f in "$@"; do
+        [ -n "$f" ] && [ -s "$f" ] || continue
+        awk '/^DO [^ ]+ / { a = $0; sub(/^DO [^ ]+ /, "", a); sub(/; why: .*$/, "", a); print $2 "\t" a }' "$f"
+    done
+}
+
+# tick_unchanged_line: the footer of a pass that prints only what changed (tick_repo's TICK_QUIET): the
+# lanes whose skipped step had lines that went with the skip, so the reader learns they were looked at
+# and stayed. At most 12 names: a checkout with hundreds of settled lanes prints one short line. --full
+# or HERDR_GRAPH_TICK_FULL=1 shows each of them again. Builtins only: it runs on every full tick.
+tick_unchanged_line() {
+    local n=0 i=0 x list="" plural=s
+    [ "${TICK_QUIET:-0}" -eq 1 ] && [ -n "$TICK_UNCHANGED" ] || return 0
+    while IFS= read -r x; do
+        [ -n "$x" ] || continue
+        n=$((n + 1))
+        [ "$i" -lt 12 ] || continue
+        i=$((i + 1))
+        list="$list${list:+ }$x"
+    done <<<"$TICK_UNCHANGED"
+    [ "$n" -le "$i" ] || list="$list (+$((n - i)) more)"
+    [ "$n" -eq 1 ] && plural=""
+    printf 'SAME %s lane%s unchanged since their last tick: %s (--full prints their lines)\n' \
+        "$n" "$plural" "$list"
+}
+
 # lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines
-# are printed again
+# are printed again. In a pass that shows only what changed (tick_repo's TICK_QUIET) lines the reader has
+# already seen do not come back: they go to the run's replay file, for notify.sh, and the lane is named
+# in the run's SAME line (tick_unchanged_line). Lines no earlier pass showed a reader are shown (skip_seen)
 lane_skip() {
-    local n="${1##*/}"
+    local n="${1##*/}" k=""
+    n="${n%.yaml}"
     [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
     skip_settled "$1" || return 1
-    skip_key_lane "${n%.yaml}"
+    skip_key_lane "$n"
     # a queued lane whose start condition reads outside its own view entry (start_queued: slot, the
     # count of every live agent; merged:LANE and done:LANE, another lane's file) is never skipped;
     # user changes only by its own lane file, which the key holds
     case "$SKIP_L" in "$SKIP_GH.lane."*) case "$VE" in *'"start":{"after":"user"'*) ;; *'"start":{"after":'*) return 1 ;; esac ;; esac
-    skip_hit "${n%.yaml}.tick" "$SKIP_L.$(skip_sum "$1")"
+    k="$SKIP_L.$(skip_sum "$1")"
+    # the key of this step: when the step itself runs and prints, tick_repo marks those lines shown with it
+    SKIP_LAST_KEY="$k"
+    if [ "${TICK_QUIET:-0}" -eq 1 ]; then
+        # these exact lines reached a reader already: they go to the run's replay file, so notify.sh still
+        # hears their DO lines, and the lane is named in the SAME line at the end of the pass
+        if skip_seen "$n.tick" "$k" && skip_hit "$n.tick" "$k" >>"${TICK_REPLAY_TO:-/dev/null}"; then
+            TICK_UNCHANGED="$TICK_UNCHANGED$n"$'\n'
+            return 0
+        fi
+        # unseen lines still skip the work: the entry holds them, and they go to the reader now
+        if skip_hit "$n.tick" "$k"; then skip_shown "$n.tick" "$k"; return 0; fi
+        return 1
+    fi
+    # a pass that prints every lane (with --lane, --full, or one whose lines go unread) shows these lines
+    # now and records nothing: only a hiding pass may say what a reader has seen
+    skip_hit "$n.tick" "$k" && return 0
+    return 1
 }
 
 # own_pr_step REPO FILE: own_pr, skipped while the lane file, the GitHub facts cache and every watched
@@ -2908,12 +3006,21 @@ own_pr_step() {
     pre="$(skip_sum "$f")"
     k="$SKIP_GH.$pre"
     skip_text "$f"; text="$SKIP_TEXT"
-    skip_hit "$n.pr" "$k" && return 0
+    # a pass that shows only what changed hides the lines a reader has seen (own_pr prints none today; a
+    # helper's line would else come back on every tick): they go to the run's replay file, unseen by it
+    if [ "${TICK_QUIET:-0}" -eq 1 ]; then
+        if skip_seen "$n.pr" "$k" && skip_hit "$n.pr" "$k" >>"${TICK_REPLAY_TO:-/dev/null}"; then return 0; fi
+        if skip_hit "$n.pr" "$k"; then skip_shown "$n.pr" "$k"; return 0; fi
+    elif skip_hit "$n.pr" "$k"; then
+        return 0
+    fi
     o="$(mktemp "${2%/*}/.lane-tick.XXXXXX" 2>/dev/null)" || { own_pr "$@"; return 0; }
     tick_tmp "$o"
     own_pr "$@" >"$o"
-    # its lines (cat, with the shell's read)
+    # its lines (cat, with the shell's read): a hiding pass printed them, so the next one may hide their
+    # repeat; a pass that shows every lane records nothing
     skip_text "$o"; printf '%s' "$SKIP_TEXT"
+    [ "${TICK_QUIET:-0}" -eq 1 ] && skip_shown "$n.pr" "$k"
     skip_text "$f"
     if [ "$SKIP_TEXT" = "$text" ]; then skip_store "$n.pr" "$k" "$o"; else skip_drop "$n.pr"; fi
     rm -f "$o"

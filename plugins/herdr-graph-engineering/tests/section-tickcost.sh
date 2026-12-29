@@ -53,7 +53,9 @@ tc engine pause --lane l007 --repo "$TC_REPO" --text "hold it" >/dev/null 2>&1
 out2="$(tick)"
 check "the paused lane's line follows its change" "paused" "$(grep '^[A-Z]* l007 ' <<<"$out2")"
 out2="$(tick)"
-check_eq "and the next tick prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out2"
+check_eq "and the next identical tick prints nothing but the line that names what it hides" "" \
+    "$(grep -v '^SAME ' <<<"$out2")"
+check "which names every lane" "SAME $TC_N lanes unchanged since their last tick:" "$out2"
 # an agent of the stub herdr changes: the view changes, so every lane runs again
 jq '.agents.o.agent_status = "working"' "$TC_TMP/state.json" >"$TC_TMP/s.json" && mv "$TC_TMP/s.json" "$TC_TMP/state.json"
 tick >/dev/null
@@ -76,7 +78,9 @@ sed 's/^idea: .*/idea: y/' "$TC_DIR/l003.yaml" >"$TC_TMP/l003.yaml" && cat "$TC_
 out4="$(tick)"
 check_eq "the lane whose entry changed runs; the other $((TC_N - 1)) are skipped" "l003:false $((TC_N - 1)) skipped" \
     "$(tail -1 "$TC_DIR/ticktime.jsonl" | jq -r '[.lanes[] | select(.lane == "l003") | "l003:\(.skip)"][0] + " \([.lanes[] | select(.lane != "l003" and .skip)] | length) skipped"')"
-check_eq "and it prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out4"
+check_eq "and only the lane that changed prints: the others are named, not printed again" "" \
+    "$(grep -v '^SAME ' <<<"$out4" | grep -v 'l003')"
+check "the others are in one SAME line" "SAME $((TC_N - 1)) lanes unchanged since their last tick:" "$out4"
 
 echo "== tickcost: the view's own parse cache (view-cache) is no watched file =="
 tick >/dev/null
