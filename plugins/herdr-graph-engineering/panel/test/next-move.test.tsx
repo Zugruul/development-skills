@@ -168,7 +168,7 @@ test('PR buttons: one PR [open PR #n]; three: the first full, the rest only the 
 test('PR buttons: each number in the colour of its PR state; the brackets and "open PR" keep the button colour', () => {
   const x = prLane([pr(943, {merge_status: 'ready'}), pr(944, {isDraft: true}), pr(945, {state: 'MERGED'})]);
   const line = line3Of(x);
-  assert.deepEqual(line.filter((s) => s.text.startsWith('#')).map((s) => `${s.text}:${s.color ?? s.tone}`), ['#943:green', '#944:blue', '#945:purple']);
+  assert.deepEqual(line.filter((s) => s.text.startsWith('#')).map((s) => `${s.text}:${s.color ?? s.tone}`), ['#943:green', '#944:grey', '#945:purple']);
   assert.deepEqual(line3Of(prLane([pr(946)])).filter((s) => s.text.startsWith('#')).map((s) => s.color ?? s.tone), ['on'], 'not known: the colour of the button');
   const rest = line.filter((s) => s.intent && s.tone !== 'start' && !s.text.startsWith('#'));
   assert.deepEqual(rest.map((s) => s.text), ['[open PR ', ']', '[', ']', '[', ']', '[show]', '[dismiss]']);

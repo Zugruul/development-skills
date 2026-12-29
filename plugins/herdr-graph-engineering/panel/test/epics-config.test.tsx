@@ -59,7 +59,7 @@ test('the PRs column: each number in the colour of its state, a link to its pull
   const {line} = drawnOf(ON, '! paint-fence');
   const nums = line.filter((s) => /^#\d+$/.test(s.text));
   assert.deepEqual(nums.map((s) => [s.text, s.color, s.open]), [
-    ['#44', 'blue', URL(44)], ['#32', 'purple', URL(32)], ['#42', 'red', URL(42)],
+    ['#44', 'grey', URL(44)], ['#32', 'purple', URL(32)], ['#42', 'red', URL(42)],
   ], 'draft, merged, closed; one space apart, each with its link');
   assert.match(lineText(line).trimEnd(), /#44 #32 #42$/);
   const holes = drawnOf(ON, '● post-holes').line.filter((s) => /^#\d+$/.test(s.text));
