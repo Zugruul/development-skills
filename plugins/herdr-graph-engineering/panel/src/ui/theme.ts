@@ -67,7 +67,7 @@ export const statusColor: Readonly<Record<NodeStatus, string | undefined>> = {
 export const prColor: Readonly<Record<PrTone, string | undefined>> = {
   ready: theme.green,
   blocked: theme.amber,
-  draft: theme.blue,
+  draft: theme.grey,
   merged: theme.purple,
   closed: theme.red,
   unknown: theme.dim,
