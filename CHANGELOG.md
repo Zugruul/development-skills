@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.168.1 — 2026-12-29
+
+- docs(herdr-graph-engineering): a registered agent command must be an executable on PATH (#1142) (`249cca28`)
+
 ### v0.168.0 — 2026-12-29
 
 - feat(herdr-graph-engineering): register your own agent command, such as claude-unsloth, as an agent kind (#1141) (`ede14b04`)
