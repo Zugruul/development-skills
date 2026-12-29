@@ -16,7 +16,8 @@
 #                A bolded name at the head of a line or list item (`**Question dialogs.** ...`) is a
 #                heading too: these documents mark a sub-section that way and pointers name it.
 #   ORPHAN       a references/**.md no model-context source names -- nothing loads it
-#   DESCRIPTION  a skill description is present, has no angle brackets, and is at most 150 characters
+#   DESCRIPTION  a skill description is present, has no angle brackets, holds no colon and a space, and
+#                is at most 150 characters
 #
 # A reference counts as named when any scanned source carries its file name, with or without a path and
 # with or without a hint: the model reaches a section file by finding its name. Comments never count
@@ -162,6 +163,14 @@ while IFS= read -r skill; do
     case "$value" in
         *\<* | *\>*) fail "DESCRIPTION $rel has an angle bracket (Codex rejects it)" ;;
     esac
+    # A plain YAML scalar cannot hold a colon and a space: the client's parser reads the rest as a
+    # second key, the front matter stops there, and the skill never loads. No description here is a
+    # block scalar, so a colon and a space is always this mistake.
+    if ! grep -qE '^description:[ \t]*[>|]' "$skill"; then
+        case "$value" in
+            *": "*) fail "DESCRIPTION $rel holds a colon and a space, so its front matter is not one scalar and the skill never loads" ;;
+        esac
+    fi
     len=${#value}
     desc_total=$((desc_total + len))
     [ "$len" -le "$MAX_DESC" ] || fail "DESCRIPTION $rel is $len characters, over the $MAX_DESC limit"
