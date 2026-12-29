@@ -25,7 +25,9 @@ file's name at all, with or without a path: a section file nobody can find is a 
 
 **What the ledger measures.** `ref_bytes` for a skill is the size of the documents its own pointers name --
 what reading what it names costs. That is the hot-path number to drive down: after a split a skill names
-one section file instead of a monolith. `closure_bytes` adds the documents named inside those (three hops),
+one section file instead of a monolith. A pointer that carries an anchor (`README.md#tickets`) is priced at
+the section that heading owns, because that is what a reader opens; the same document named bare is priced
+at all of it, and so is an anchored pointer whose heading does not exist (doclint reports that one). `closure_bytes` adds the documents named inside those (three hops),
 which is the hidden cost a pointer graph can hide. Reference rows list every `references/**.md` on disk, so
 a split that adds bytes rather than moving them shows up there.
 

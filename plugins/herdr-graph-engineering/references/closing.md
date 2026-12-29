@@ -5,6 +5,8 @@ section it needs. Nothing was reworded: reading every file below in name order r
 document, with each pointer naming the section file that holds its text now. Read the row that
 matches your task, then open that file.
 
+**Who reads which:** all of it is the orchestrator's. `04` also arrives inside the panel's own message to it. A lane agent reads none of it.
+
 | Section | What it opens with, and its sub-headings | File |
 | --- | --- | --- |
 | Done, closing and adopting |  | [00-intro.md](00-intro.md) |

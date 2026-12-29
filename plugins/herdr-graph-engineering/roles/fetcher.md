@@ -8,7 +8,7 @@ access: read
 Fetch the data that data request {id} names, anonymize it, and write only the anonymized result to the inbox of lane {lane}. The user allowed this one request. The requesting agent never sees raw data: it gets only your inbox file, after the orchestrator checks it.
 
 ## Start
-Run `pwd`. Read this brief. Read the section "Data requests" of `{scripts}/../references/data-rules.md`. The request:
+Run `pwd`. Read this brief. Read `{scripts}/../references/data-rules/08-data-requests.md` (section "Data requests"). The request:
 
 - Source or vendor: `{source}`
 - What: {what}

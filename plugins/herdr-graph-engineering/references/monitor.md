@@ -5,6 +5,8 @@ section it needs. Nothing was reworded: reading every file below in name order r
 document, with each pointer naming the section file that holds its text now. Read the row that
 matches your task, then open that file.
 
+**Who reads which:** the orchestrator — `00` to `02`, `08` to `12`; the monitor lane itself — `03` to `05`, `07`, `16`; the read-only guard — `06`; the panel's data pane and stream files — `14`; the engine — `13`. `15` (waiting) applies to whoever waits.
+
 | Section | What it opens with, and its sub-headings | File |
 | --- | --- | --- |
 | Monitor lanes | A monitor lane watches anything that can be read and reports to the orchestrator what happened. It only reads, and the read-only guard enforces that ... | [00-intro.md](00-intro.md) |

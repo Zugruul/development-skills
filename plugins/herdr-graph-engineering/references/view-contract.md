@@ -5,6 +5,8 @@ section it needs. Nothing was reworded: reading every file below in name order r
 document, with each pointer naming the section file that holds its text now. Read the row that
 matches your task, then open that file.
 
+**Who reads which:** the panel and the scripts that write its files — all of it. The orchestrator needs only `07` (a lane's pull requests). A lane agent reads none of it.
+
 | Section | What it opens with, and its sub-headings | File |
 | --- | --- | --- |
 | The view contract | This file is the contract between the engine and a front end. A front end is a program that shows the lanes: the Ink side panel today, a GUI front ... | [00-intro.md](00-intro.md) |

@@ -8,7 +8,9 @@
 #   skill              the skill directory name
 #   desc_chars         its description: always in context, every session, whether used or not
 #   body_bytes         SKILL.md itself
-#   ref_bytes          bytes of the documents its own pointers name -- what reading them costs
+#   ref_bytes          bytes of the documents its own pointers name -- what reading them costs. A pointer
+#                      with an anchor is priced at that section, which is what a reader opens; a bare
+#                      name is priced at the whole file. Files and anchors are one row either way.
 #   ref_files          how many documents that is
 #   closure_bytes      those documents plus the ones inside them (transitive, three hops): hidden cost
 #   closure_files      how many documents that set holds
@@ -46,23 +48,55 @@ if [ "${1:-}" = "--diff" ]; then
 fi
 
 # the documents one file points at, plugin-relative, one per line (references only: that is the read cost)
+# A pointer with an anchor (`README.md#tickets`) keeps it: whoever follows it reads that section, not the
+# whole document, and bytes_of prices it that way. A bare name still prices the whole file.
 refs_of() {
     f="$1"
     [ -f "$f" ] || return 0
     awk '{
         rest = $0
-        while (match(rest, /[A-Za-z0-9._\/-]+\.md/)) {
+        while (match(rest, /[A-Za-z0-9._\/-]+\.md(#[A-Za-z0-9_-]+)?/)) {
             t = substr(rest, RSTART, RLENGTH)
             rest = substr(rest, RSTART + RLENGTH)
             print t
         }
     }' "$f" | while IFS= read -r t; do
+        a=""
+        case $t in *\#*) a="${t#*\#}"; t="${t%%#*}" ;; esac
         t="${t#/}"
         while [ "${t#../}" != "$t" ]; do t="${t#../}"; done
-        if [ -f "$PLUGIN/$t" ]; then printf '%s\n' "$t"
-        elif [ -f "$PLUGIN/references/$t" ]; then printf 'references/%s\n' "$t"
+        if [ -f "$PLUGIN/$t" ]; then r="$t"
+        elif [ -f "$PLUGIN/references/$t" ]; then r="references/$t"
+        else continue
         fi
+        [ -z "$a" ] && printf '%s\n' "$r" || printf '%s#%s\n' "$r" "$a"
     done | sort -u
+}
+
+# section_bytes FILE ANCHOR -- bytes of the section that heading owns: the heading line, its body, and
+# everything down to the next heading of the same level or above. GitHub's slug rule: lowercase, no
+# punctuation, spaces to hyphens. Prints 0 when the anchor matches no heading.
+section_bytes() {
+    awk -v want="$2" '
+        function slug(s) {
+            t = tolower(s)
+            gsub(/[^a-z0-9 -]/, "", t)
+            gsub(/ /, "-", t)
+            return t
+        }
+        BEGIN { fence = 0; found = 0; base = 0; total = 0 }
+        /^```/ { fence = !fence }
+        !fence && /^#+ / {
+            lvl = 0
+            while (substr($0, lvl + 1, 1) == "#") lvl++
+            if (found) { if (lvl <= base) exit; next }
+            h = substr($0, lvl + 1)
+            sub(/^ +/, "", h); sub(/[ \t#]+$/, "", h)
+            if (slug(h) == want) { found = 1; base = lvl } else next
+        }
+        found { total += length($0) + 1 }
+        END { print total + 0 }
+    ' "$1"
 }
 
 # transitive closure over references: seeds on stdin, the whole set of documents out again.
@@ -74,8 +108,9 @@ closure() {
     while [ -s "$TMP/frontier" ] && [ "$hop" -lt 3 ]; do
         : >"$TMP/next"
         while IFS= read -r r; do
-            [ -f "$PLUGIN/$r" ] || continue
-            refs_of "$PLUGIN/$r" >"$TMP/r"
+            src="${r%%#*}"                       # an anchor is a price, not a different file
+            [ -f "$PLUGIN/$src" ] || continue
+            refs_of "$PLUGIN/$src" >"$TMP/r"
             while IFS= read -r n; do
                 [ -n "$n" ] || continue
                 grep -qxF -- "$n" "$TMP/acc" && continue
@@ -89,12 +124,26 @@ closure() {
     sort -u "$TMP/acc"
 }
 
-bytes_of() { # bytes of a newline list of plugin-relative files
+bytes_of() { # bytes of a newline list of plugin-relative files; `file#anchor` costs its section only
     total=0
+    : >"$TMP/list"
+    cat >"$TMP/list"
+    cp "$TMP/list" "$TMP/whole"     # a copy to search, so the loop below only reads
     while IFS= read -r r; do
-        [ -n "$r" ] && [ -f "$PLUGIN/$r" ] || continue
-        total=$((total + $(wc -c <"$PLUGIN/$r")))
-    done
+        [ -n "$r" ] || continue
+        a=""
+        case $r in
+            *\#*) a="${r#*\#}"; f="${r%%#*}" ;;
+            *) f=$r ;;
+        esac
+        [ -f "$PLUGIN/$f" ] || continue
+        # the section, unless the same list also names the whole file (then the whole file is the cost)
+        if [ -n "$a" ] && ! grep -qxF -- "$f" "$TMP/whole"; then
+            n="$(section_bytes "$PLUGIN/$f" "$a")"
+            [ "$n" -gt 0 ] && { total=$((total + n)); continue; }
+        fi
+        total=$((total + $(wc -c <"$PLUGIN/$f")))
+    done <"$TMP/list"
     printf '%s\n' "$total"
 }
 

@@ -99,7 +99,7 @@ The engine moves every lane; you do what its lines name. After every event, answ
 | DO line | What you do |
 | --- | --- |
 | `start <node> <role>; why: ...` | fix the cause, then `engine.sh start --lane L --node N [--kind K]` |
-| `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); the line says why it could not: fix that, or open one (running.md) and `lane.sh set --key gate_pane` |
+| `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); the line says why it could not: fix that, or open one (`running.md`) and `lane.sh set --key gate_pane` |
 | `look; why: its tick step ...` | the lane's tick step failed or ran past its budget and was stopped: `engine.sh why --lane L`, then act |
 | `ask <node>: <question>` | only the user can settle it, and the engine recorded it: ask the user |
 | `decide <node>: <what>` | decide it now: take the recommended option, `decide.sh add`, then do it (`needs-person.md`) |
@@ -108,7 +108,7 @@ The engine moves every lane; you do what its lines name. After every event, answ
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
 | `await-env <node>; why: ...` | run the `await-env.sh` it names (running/05-browser-check.md) |
-| `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running/04-when-an-event-arrives.md); action items: closing.md |
+| `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running/04-when-an-event-arrives.md); action items: `closing/03-close.md`, "Action items" |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
@@ -127,7 +127,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 ## Monitor findings
 
-A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`monitor.sh status`), check its evidence, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`. After you act, tell the monitor with `monitor.sh finding ack --monitor M --id F --did "..."`. `--to user` needs `--person REASON`; `--to act` needs `--class`. Which route when, the probes and the read-only guard: [Monitor lanes](../../references/monitor.md).
+A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`monitor.sh status`), check its evidence, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`. After you act, tell the monitor with `monitor.sh finding ack --monitor M --id F --did "..."`. `--to user` needs `--person REASON`; `--to act` needs `--class`. Which route when: [Findings: events, routes, tell and ack](../../references/monitor/08-findings-events-routes-tell-and-ack.md). Probes and the read-only guard are the lane's own rules (`session-monitor`).
 
 ## Reports
 
@@ -157,7 +157,7 @@ This chat will be compacted. In a summary, write a start command with `<type>`, 
 | what you decided | `decide.sh` (`add`, `digest`, `seen`) |
 | A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work after the merge; holds the lane open); once checked: `--met <n>`. A plain one reopens a DONE lane. Done needs them met, unless a merge with nothing planned after it supersedes them ([closing](../../references/closing.md), close-on-merge) |
-| A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`view-contract.md`, lane PRs) |
+| A pull request of the lane in another repository, or one the lane works on | `lane.sh pr --lane L --add <PR URL>` (`--remove` drops it), never only a note. `RESULT: pass <sha> <PR URL>` attaches it already. Never makes the lane merged or done (`view-contract/07-the-standup-archive.md`) |
 | A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill; also `standup title` at lane start) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: write where it lives (a variable, a file).
@@ -170,7 +170,7 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 4. A question stands in words, several asks are numbered, and a document is only an extra: `orchestrator-needs.md`, "A question stands in words". Every question from an agent gets its answer from you, at once: decide it, record it (`decide.sh add`), send it. Only a reason of `needs-person.md` (`access`, `money`, `secret`, `final`, `limit`) goes to the user: `lane.sh ask --lane L --node N --person REASON --text "<the ask>"` on a lane you own, else `session.sh add --list needs --person REASON`. Label it with lane and node, TL;DR first (`running/04-when-an-event-arrives.md`, "Question dialogs"). With AFK on the same command makes the same item, and it waits: open no dialog, work around it.
    **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event goes to the user at once with AskUserQuestion: `auto-ask.md`.
    **Show the files first** (`file-refs.md`): before the dialog run `bash "../../scripts/open-files.sh" show` and name the paths. Never ask the user to judge a file that was not shown. A relayed ask keeps its `--file`s.
-   **Data requests** (`NEED DATA`): only the user decides one (`data-rules.md`); with AFK on the request waits under NEEDS YOU, and is allowed or denied only after AFK goes off
+   **Data requests** (`NEED DATA`): only the user decides one (`data-rules/08-data-requests.md`); with AFK on the request waits under NEEDS YOU, and is allowed or denied only after AFK goes off
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand or let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.

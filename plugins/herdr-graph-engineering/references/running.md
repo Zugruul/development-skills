@@ -5,6 +5,8 @@ section it needs. Nothing was reworded: reading every file below in name order r
 document, with each pointer naming the section file that holds its text now. Read the row that
 matches your task, then open that file.
 
+**Who reads which:** all of it is the orchestrator's. A lane agent reads none of it: its rules are in `roles/`.
+
 | Section | What it opens with, and its sub-headings | File |
 | --- | --- | --- |
 | Running nodes and events |  | [00-intro.md](00-intro.md) |
