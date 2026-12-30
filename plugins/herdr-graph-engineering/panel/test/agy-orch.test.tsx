@@ -23,24 +23,50 @@ const stubDir = join(root, 'stub');
 for (const d of [bin, scripts, sessions, stubDir]) mkdirSync(d, {recursive: true});
 
 const HX_SH = fileURLToPath(new URL('../../scripts/hx.sh', import.meta.url));
-const STUB_HERDR = fileURLToPath(new URL('../../tests/fixtures/stub-herdr/herdr', import.meta.url));
 
-// Wrapper over the real stub-herdr fixture so agent get/rename/prompt match Herdr's JSON protocol;
-// rename-fail makes `agent rename` fail while keeping `agent prompt <pane>` working.
+// Self-contained stub herdr matching Herdr's agent get/rename/prompt JSON protocol (works when
+// section-panel-ink.sh copies panel/ into a scratch folder without tests/fixtures/).
 writeFileSync(join(bin, 'herdr'), `#!/usr/bin/env bash
-if [ "\${1:-} \${2:-}" = "agent rename" ] && [ -f "${stubDir}/rename-fail" ]; then
-  printf '%s\\n' "$*" >>"${stubDir}/calls.log"
-  echo '{"id":"stub","error":{"code":"rename_failed","message":"refused"}}' >&2
-  exit 1
-fi
-exec bash "${STUB_HERDR}" "$@"
+set -uo pipefail
+st="${stubDir}/state.json"
+printf '%s\\n' "$*" >>"${stubDir}/calls.log"
+find_key() {
+  jq -r --arg t "$1" '.agents | to_entries[] | select(.value.name == $t or .value.pane_id == $t) | .key' "$st" | head -1
+}
+case "\${1:-} \${2:-}" in
+  "agent get")
+    k="$(find_key "\${3:-}")"
+    [ -n "$k" ] || { echo '{"id":"stub","error":{"code":"agent_not_found","message":"no agent"}}' >&2; exit 1; }
+    jq -c --arg k "$k" '{id:"stub",result:{type:"agent",agent:.agents[$k]}}' "$st"
+    exit 0 ;;
+  "agent rename")
+    if [ -f "${stubDir}/rename-fail" ]; then
+      echo '{"id":"stub","error":{"code":"rename_failed","message":"refused"}}' >&2
+      exit 1
+    fi
+    k="$(find_key "\${3:-}")"
+    [ -n "$k" ] || { echo '{"id":"stub","error":{"code":"agent_not_found","message":"no agent"}}' >&2; exit 1; }
+    jq -c --arg k "$k" --arg n "\${4:-}" '.agents[$k].name = $n' "$st" >"$st.tmp" && mv "$st.tmp" "$st"
+    echo '{"id":"stub","result":{"type":"agent_renamed"}}'
+    exit 0 ;;
+  "agent prompt")
+    k="$(find_key "\${3:-}")"
+    [ -n "$k" ] || { echo '{"id":"stub","error":{"code":"agent_not_found","message":"no agent"}}' >&2; exit 1; }
+    mode="$(jq -r '.prompt // "ok"' "$st")"
+    [ "$mode" != blocked ] || { echo '{"id":"stub","error":{"code":"agent_blocked","message":"blocked"}}' >&2; exit 1; }
+    jq -c --arg k "$k" --arg t "\${4:-}" '.agents[$k].last_prompt = $t' "$st" >"$st.tmp" && mv "$st.tmp" "$st"
+    echo '{"id":"stub","result":{"type":"prompt_submitted"}}'
+    exit 0 ;;
+esac
+echo '{"id":"stub","error":{"code":"stub_unsupported","message":"unsupported"}}' >&2
+exit 1
 `);
 chmodSync(join(bin, 'herdr'), 0o755);
 writeFileSync(join(scripts, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${HX_SH}" "$@"\n`);
 chmodSync(join(scripts, 'hx.sh'), 0o755);
 
 const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['HERDR_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_GRAPH_SOCKET', 'HC_SOCKET', 'HC_SESSION'].includes(k)));
-const env: NodeJS.ProcessEnv = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, XDG_STATE_HOME: state, HERDR_STUB_DIR: stubDir};
+const env: NodeJS.ProcessEnv = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, XDG_STATE_HOME: state};
 const fx = realEffects({scriptsDir: scripts, sessionDir: sessions, env});
 
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
