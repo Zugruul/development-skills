@@ -172,6 +172,13 @@ out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=50 HERDR_GRAPH_TEST_SPAWN_MS=15 bash 
 check "--timeout is taken as given" "FAIL hold: timed out after 1 s" "$out"
 out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=1 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 hold 2>&1)"
 check "HERDR_GRAPH_TEST_TIMEOUT is taken as given" "FAIL hold: timed out after 1 s" "$out"
+# a section gets the same factor: 1 on a host of normal speed, so its own time limits stay as written there
+printf 'check "factor" "x" "x"; echo "factor ${HERDR_GRAPH_TEST_SLOW:-none}"\n' >"$TJ_P/tests/section-slow.sh"
+for v in "0 1" "2 1" "5 1" "6 2" "15 3" "90 4"; do
+    check "a process start of ${v% *} ms: the section gets the factor ${v#* }" "factor ${v#* }" "$(tj_run HERDR_GRAPH_TEST_SPAWN_MS="${v% *}" bash "$TJ_P/tests/run-tests.sh" --jobs 1 slow 2>&1 | grep '^factor')"
+done
+check "also with a limit as given" "factor 3" "$(tj_run HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 --timeout 60 slow 2>&1)"
+rm -f "$TJ_P/tests/section-slow.sh"
 check "the host's process start time is measured" "is a number" "$(env -u HERDR_GRAPH_TEST_SPAWN_MS bash "$PLUGIN/tests/run-tests.sh" --spawn-ms 2>/dev/null | awk '/^[0-9]+$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
 
 # 7. the same suite on Linux and macOS: the temp folder is a resolved path (macOS's TMPDIR,
