@@ -1,6 +1,6 @@
 ---
 name: auto-done
-description: Turns auto-done on or off for the graph engineering orchestrator (off by default), for this session, one repository or one lane - while it is on, a finished lane's agent is disposed of without asking and the lane shows DONE. Use for '/herdr-graph-engineering:auto-done on', '/herdr-graph-engineering:auto-done off', 'turn auto-done on for this lane'. Requires jq, yq and git.
+description: Disposes of a finished lane's agent without asking, so the lane shows DONE (off by default). Use for 'turn auto-done on'.
 allowed-tools: Bash, AskUserQuestion
 ---
 

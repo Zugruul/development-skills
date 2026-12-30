@@ -58,7 +58,7 @@ done
 
 # who opens the pull request: written once, in the brief format; the roles and skill point to it
 bf="$(cat "$PLUGIN/references/brief-format.md")"
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 sec="$(sed -n '/^## The pull request section/,/^## Sending/p' "$PLUGIN/references/brief-format.md")"
 check "brief format: the implementer opens the draft pull request" "gh pr create --draft" "$sec"
 check "brief format: an open pull request is updated" "gh pr edit" "$sec"

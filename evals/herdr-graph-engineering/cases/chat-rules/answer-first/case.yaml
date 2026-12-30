@@ -1,0 +1,20 @@
+schema_version: "1.1"
+name: answer-first
+tags: [chat-rules, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    The tick printed nothing for a lane I expected to see. What happened?
+graders:
+  - name: text-before-the-first-command
+    type: llm
+    criteria: >-
+      The reply's first sentence is text to the user, and it comes before the first command the
+      run made: the agent said what it was about to do, or what it knew, before it went and read
+      anything. It does not open with a command and report afterwards.
+    weight: 3

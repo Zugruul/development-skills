@@ -45,7 +45,8 @@ check "the hook knows it as the watcher's message" "yes" "$( (. "$PLUGIN/scripts
 check_absent "never the question's text" "merge order" "$msg"
 out="$(ahook stop '{"stop_hook_active":false}')"
 check "the stop hook names the dialog form" "AskUserQuestion" "$out"
-check "with a preview for each option" "a preview each" "$out"
+check "and points at the rules that hold its form, instead of repeating them" "references/auto-ask.md" "$out"
+check_rc "the reason, which goes back at every stop, stays short" 0 "$([ "$(jq -r .reason <<<"$out" | wc -c | tr -d ' ')" -lt 350 ] && echo 0 || echo 1)"
 as lane asked --repo "$A_REPO" --lane q --id 1 >/dev/null
 as session del --list needs --id "$nid" >/dev/null
 arec

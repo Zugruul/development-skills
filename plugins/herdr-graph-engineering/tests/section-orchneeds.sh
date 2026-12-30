@@ -116,7 +116,7 @@ check "next-needs-me goes to the orchestrator when only it needs you" "FOCUSED g
 echo "== orchestrator needs: it leaves =="
 ng session del --list needs --id 1 >/dev/null
 check "session.sh del removes it" "0" "$(ng session show --json | jq '.needs | length')"
-check "the orchestrate skill records such entries" "session.sh add --list needs --person REASON" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "the orchestrate skill records such entries" "session.sh add --list needs --person REASON" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 
 
 echo "== orchestrator needs: no test writes to the real state folder (Item 5) =="

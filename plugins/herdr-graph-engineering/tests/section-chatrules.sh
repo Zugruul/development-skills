@@ -20,7 +20,7 @@ check "removed when the program ends" 'When the program ends, run `servers.sh de
 check "a server that is not a web page too" 'not a web page: `--port 7777/udp` in place of `--link`' "$(cat "$C_RULES" 2>&1)"
 check "one command does both" '`servers.sh run --id <name> --port 7777/udp -- <command>` does both' "$(cat "$C_RULES" 2>&1)"
 check_rc "short: at most 1500 characters" 0 "$([ "$(wc -c <"$C_RULES")" -le 1500 ] && echo 0 || echo 1)"
-check "the orchestrate skill names the file" "references/chat-rules.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate skill names the file" "\`../../references/chat-rules.md\`" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 echo "== chat rules: the next message brings them, one time =="
 check "before: not in the chat yet" "chat rules $C_N: not in the chat yet" "$(cs status --text --cached)"

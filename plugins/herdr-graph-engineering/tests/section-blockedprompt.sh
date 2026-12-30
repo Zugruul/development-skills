@@ -72,6 +72,6 @@ B_SCH="$PLUGIN/references/view.schema.json"
 check_eq "blocks is optional in a lane entry" "array false" "$(jq -r '."$defs".lane | "\(.properties.blocks.type) \(.required | index("blocks") != null)"' "$B_SCH")"
 check_eq "the kinds" "refused,permission,dialog" "$(jq -r '."$defs".block.properties.kind.enum | join(",")' "$B_SCH")"
 check_eq "each field of an item is in the schema" "[]" "$(jq -c --slurpfile s "$B_SCH" '[.[].blocks[]? | keys[]] | unique - ($s[0]."$defs".block.properties | keys)' "$B_DIR/view.json")"
-check "the contract names it" '`blocks`' "$(cat "$PLUGIN/references/view-contract.md")"
+check "the contract names it" '`blocks`' "$(cat "$PLUGIN"/references/view-contract/*.md)"
 
 bdone

@@ -1,6 +1,6 @@
 ---
 name: display
-description: Shows the graph engineering lanes - which need you, which are working, which are done - with each lane's node chain, retries, open question and file references, read from the lane files and Herdr. Read-only. Use for '/herdr-graph-engineering:display', 'show the graph', 'what needs me', 'how are the lanes doing'. Requires jq, yq and git.
+description: Shows the lanes read-only - which need you, which work, which are done, with each node chain, retries, open question and file references.
 allowed-tools: Bash
 ---
 

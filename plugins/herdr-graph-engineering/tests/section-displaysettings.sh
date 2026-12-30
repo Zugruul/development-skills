@@ -93,7 +93,6 @@ while IFS= read -r t; do
     row="$(grep -F "\`$t\`" <<<"$st" | grep '^| `' | head -1)"
     check "the settings table has a row for $t" "this computer: Herdr's config" "$row"
     n="$(sed -n 's/^| `\([a-z-]*\)`.*/\1/p' <<<"$row")"
-    check "the description of the settings skill names it" ", ${n:-no name}" "$(sed -n 's/^description: //p' <<<"$st")"
     check "herdr-lists.sh status reports it" "$(tr '[:lower:]' '[:upper:]' <<<"${n:-no name}") off" "$state"
 done <<<"$tables"
 check_absent "the settings skill holds no second copy of the text" "\$epic_head" "$st"

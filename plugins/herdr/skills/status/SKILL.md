@@ -1,6 +1,6 @@
 ---
 name: status
-description: Read-only status of Herdr - the live agents (workspace, label, kind, state, name) and the repository's worktrees that are open as Herdr workspaces. Use for '/herdr:status', 'what agents are running', 'which worktrees are open in herdr', 'is anything blocked'. Requires running inside Herdr.
+description: Read-only status of Herdr - the live agents (workspace, label, kind, state, name) and the repository's worktrees open as Herdr workspaces.
 allowed-tools: Bash
 ---
 

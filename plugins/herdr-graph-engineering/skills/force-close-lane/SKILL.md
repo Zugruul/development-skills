@@ -1,6 +1,6 @@
 ---
 name: force-close-lane
-description: Force-closes one graph engineering lane from any state (queued, planning, working, reviewing, landable, merged, done, paused, with open questions or running agents), only on the user's explicit word - stops and disposes of its agents, closes its gate and agent tabs, withdraws its open questions, records the user's words and moves it to CLOSED; the branch stays, a checkout with changes stays. Use for '/herdr-graph-engineering:force-close-lane L', 'force close lane L', 'kill this lane', 'close it anyway'. Requires jq, yq and git.
+description: Force-closes one lane from any state, only on the user's explicit word - stops its agents, closes its tabs, withdraws its questions, then CLOSED.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -24,4 +24,4 @@ The lane is `$ARGUMENTS` (a client that leaves that placeholder as it is: take i
    - Each `KEPT <path>: <why>` line: that checkout stays, with changes, ignored files or unpushed commits; it is the user's now. Say where it is.
    - `NOT CLOSED: <reason>`: the lane stays open. Show the reason (a failed agent dispose, tab close or Herdr read). Fix it, then run step 4 again.
 
-The close never force-pushes, never deletes a branch and never touches the pull request. `bash "../../scripts/restore.sh" --lane L --repo R` brings the lane back. Every rule of the close: `../../references/closing.md`, "Force close".
+The close never force-pushes, never deletes a branch and never touches the pull request. `bash "../../scripts/restore.sh" --lane L --repo R` brings the lane back. Every rule of the close: `../../references/closing/03-close.md`, "Force close".

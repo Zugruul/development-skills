@@ -1,6 +1,6 @@
 ---
 name: prompt
-description: Sends a follow-up prompt to a Herdr agent, or answers the approval or question it is blocked on, without ever submitting the same text twice. Use for '/herdr:prompt', 'tell the dev agent to also update the docs', 'answer yes to the reviewer agent', or when the listen skill surfaced a blocked agent and the user has decided the answer. Requires running inside Herdr.
+description: Sends a follow-up to a Herdr agent, or answers the approval or question it is blocked on, never submitting the same text twice. Needs Herdr.
 allowed-tools: Bash, AskUserQuestion
 ---
 

@@ -15,6 +15,8 @@ three_clients() { # root, plugin name, plugin folder
     local root="$1" name="$2" dir="$3" skill folder front description section client
     [ "$(jq -r '.version' "$dir/.claude-plugin/plugin.json")" = "$(jq -r '.version' "$dir/.codex-plugin/plugin.json")" ] ||
         fail "$root: $name: the Claude and Codex manifests differ in version"
+    [ "$(jq -r '.version' "$dir/.claude-plugin/plugin.json")" = "$(jq -r '.version' "$dir/.antigravity-plugin/plugin.json")" ] ||
+        fail "$root: $name: the Claude and Antigravity manifests differ in version"
     for skill in "$dir"/skills/*/SKILL.md; do
         [ -f "$skill" ] || continue
         folder="$(basename "$(dirname "$skill")")"
@@ -54,7 +56,7 @@ for root in "$@"; do
             fail "$root: $name: the Claude source is not ./plugins/$name"
         [ "$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .source.path' "$codex")" = "./plugins/$name" ] ||
             fail "$root: $name: the Codex source path is not ./plugins/$name"
-        for host in .claude-plugin .codex-plugin; do
+        for host in .claude-plugin .codex-plugin .antigravity-plugin; do
             [ "$(jq -r '.name' "$dir/$host/plugin.json")" = "$name" ] ||
                 fail "$root: $name: $host/plugin.json is missing or names another plugin"
         done

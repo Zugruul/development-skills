@@ -558,7 +558,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
   if (width < 60 && !v.embedded) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
   const shownLanes = lanes.filter((l) => t === 'all' || l.lane === t);
   if (!shownLanes.length) {
-    lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor.md, "Data streams")', 'grey')]);
+    lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor/14-data-streams-the-data-pane.md)', 'grey')]);
     return {lines, spans, rows, heights};
   }
   let index = 0;

@@ -76,5 +76,5 @@ check "the contract names the field" '"finish"' "$(cat "$PLUGIN/references/view.
 check_eq "a finish value matches the contract" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def finish -f "$PLUGIN/tests/view-schema.jq" <<<'{"by":"engine","why":"close-on-merge (default)"}' 2>&1)"
 check "view.sh puts it on each merged or done lane" "finish: (\$fmap[" "$(cat "$PLUGIN/scripts/src/view.sh")"
-check "the contract says the grace time" "FINISH_GRACE" "$(cat "$PLUGIN/references/view-contract.md")"
+check "the contract says the grace time" "FINISH_GRACE" "$(cat "$PLUGIN"/references/view-contract/*.md)"
 rm -rf "${FO_TMP:?}"

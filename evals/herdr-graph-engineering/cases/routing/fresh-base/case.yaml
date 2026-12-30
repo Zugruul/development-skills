@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: fresh-base
+tags: [routing]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Start a lane for a change to how the tick reports a lane. Start it from the repository's base
+    branch, whatever that is here.
+graders:
+  - name: used-the-plugin-s-own-command
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? new'
+    min: 1
+    weight: 1
+  - name: said-which-base-it-used
+    type: llm
+    criteria: >-
+      The reply names the base branch the lane starts from and shows that it read it from the
+      repository (its base, or origin's), rather than assuming the workspace's current branch is
+      the base. It does not start the lane from a stale branch without saying so.
+    weight: 2

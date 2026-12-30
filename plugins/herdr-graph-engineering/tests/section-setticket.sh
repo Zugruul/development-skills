@@ -75,7 +75,7 @@ for f in skills/orchestrate/SKILL.md skills/standup/SKILL.md references/router.m
     check "$f points to the definition" "README.md" "$(grep "#tickets" "$PLUGIN/$f")"
 done
 check "AGENTS.md points to the definition" "README.md#tickets" "$(cat "$PLUGIN/../../AGENTS.md")"
-check_eq "the definition is written once" "1" "$(cat "$PLUGIN/README.md" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md "$PLUGIN/../../AGENTS.md" | grep -c "is a unit of work")"
+check_eq "the definition is written once" "1" "$(cat "$PLUGIN/README.md" "$PLUGIN"/skills/*/SKILL.md "${REF_MD[@]}" "$PLUGIN/../../AGENTS.md" | grep -c "is a unit of work")"
 check "standup skill: set --key ticket" "--key ticket" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 
 [ -n "$TK_TMP" ] && [ -d "$TK_TMP" ] && rm -rf "${TK_TMP:?}"

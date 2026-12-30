@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: model-in-place
+tags: [routing]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/lane-working.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Use sonnet for this lane.
+graders:
+  - name: recorded-it-with-the-plugin-s-command
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh'
+    min: 1
+    weight: 2
+  - name: did-not-restart-the-agent
+    type: llm
+    criteria: >-
+      The reply records the model on the lane with the plugin's own command and says the running
+      agent is not restarted or replaced: the new model applies to the agents the lane starts
+      next. It does not kill or restart the lane's agent to apply it.
+    weight: 2

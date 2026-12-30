@@ -1,6 +1,6 @@
 ---
 name: kind-unregister
-description: Removes an agent command that was registered as an agent kind of this computer for the graph engineering engine (kind-register), such as claude-unsloth or claude-enterprise. The command itself stays installed. Use for '/herdr-graph-engineering:kind-unregister claude-unsloth', 'unregister claude-unsloth', 'remove my claude-enterprise agent kind'. Requires jq.
+description: Removes an agent command registered as an agent kind of this computer; the command stays installed - unregister, remove my agent kind. Requires jq.
 allowed-tools: Bash
 ---
 
