@@ -101,7 +101,7 @@ test('every other panel-to-orchestrator send recovers an unnamed agy orchestrato
     {name: 'closeLane', effect: {type: 'closeLane' as const, lane: done}},
     {name: 'doneLane', effect: {type: 'doneLane' as const, lane: merged}},
     {name: 'closedRequest', effect: {type: 'closedRequest' as const, button: 'all' as const, request: 'remove-all' as const, targets: ['graph'], message: 'Closed lanes request v1', what: 'remove all CLOSED lanes'}},
-    {name: 'alertFix', effect: {type: 'alertFix' as const, targets: ['graph'], message: 'Fix alert', title: 'Stale facts'}},
+    {name: 'alertFix', effect: {type: 'alertFix' as const, key: 'gh-facts', targets: ['graph'], message: 'Fix alert', title: 'Stale facts'}},
     {name: 'epicsSetup', effect: {type: 'epicsSetup' as const, targets: ['graph'], message: 'Epics setup request v1', text: ''}},
     {name: 'afkOff', effect: {type: 'afkOff' as const, targets: ['graph'], message: 'AFK off request v1'}},
   ];
