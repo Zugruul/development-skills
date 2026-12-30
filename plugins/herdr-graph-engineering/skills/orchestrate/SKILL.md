@@ -53,7 +53,7 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 ## 1. Pick up where things are
 
-**After a compaction (or a new session)**, run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user). The hooks bring it: a SessionStart or PreCompact hook runs `resume.sh` and puts the block in this chat, `RESUME` to `END RESUME` — every open lane with its `next:` action, then the queued lanes and your session file (`../../references/running/08-orchestrator-start.md`). Read it there; run `bash "../../scripts/resume.sh"` by hand only when no block arrived (no hooks, or a client the user has not trusted: Codex `/hooks`). Then:
+**After a compaction (or a new session)**, run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer, one per user). The hooks bring it: a SessionStart or PreCompact hook runs `resume.sh` and puts the block in this chat, `RESUME` to `END RESUME` — every open lane with its `next:` action, then the queued lanes and your session file (`../../references/running/08-orchestrator-start.md`). Read it there; run `bash "../../scripts/resume.sh"` by hand only when no block arrived (no hooks, or a client the user has not trusted: Codex `/hooks`) or the block is marked `STALE`. Then:
 
 1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user. Show the user its `SETTINGS` lines as they are.
 2. Do not start `herdr:listen` for the live agents: the plugin wakes you (../../references/running/03-listen-and-check.md). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.
@@ -90,7 +90,7 @@ Run `bash "../../scripts/status.sh" --text`. Take over every open lane whose `ow
 
 The engine moves every lane; you do what its lines name. After every event, answer and lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come) and starts what it can itself, then prints one line per lane (none if another runs): `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `tick --act` now.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come) and starts what it can itself, then prints one line per lane (none if another runs): `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. `SAME` names lanes with nothing new to do; `--full` prints their lines. It never marks a draft ready or merges: the timer's tick does, or `tick --act` now.
 2. Do every `DO` line, in order. Each wakes you once as an event `do-<action>`:
 
 | DO line | What you do |
