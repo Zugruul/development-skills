@@ -15,6 +15,7 @@
 #       step was skipped (below) come back only when they differ from what the last printed pass showed,
 #       and one line names the lanes that stayed:
 #         SAME <n> lanes unchanged since their last tick: <names> (--full prints their lines)
+#       A lane with a DO or an ASK line is never one of them: its lines print on every pass.
 #       --full (or HERDR_GRAPH_TICK_FULL=1) prints every lane's lines again, as before. A lane-scoped
 #       tick always prints its lane whole: it answers a question about that one lane. A run whose lines go
 #       where no one reads them — a script calling it with >/dev/null, the loop's own run into its log —
@@ -2968,7 +2969,8 @@ tick_unchanged_line() {
 # lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines
 # are printed again. In a pass that shows only what changed (tick_repo's TICK_QUIET) lines the reader has
 # already seen do not come back: they go to the run's replay file, for notify.sh, and the lane is named
-# in the run's SAME line (tick_unchanged_line). Lines no earlier pass showed a reader are shown (skip_seen)
+# in the run's SAME line (tick_unchanged_line). Lines no earlier pass showed a reader are shown (skip_seen),
+# and a lane with a DO or an ASK line is always shown (skip_acts)
 lane_skip() {
     local n="${1##*/}" k=""
     n="${n%.yaml}"
@@ -2983,13 +2985,14 @@ lane_skip() {
     # the key of this step: when the step itself runs and prints, tick_repo marks those lines shown with it
     SKIP_LAST_KEY="$k"
     if [ "${TICK_QUIET:-0}" -eq 1 ]; then
-        # these exact lines reached a reader already: they go to the run's replay file, so notify.sh still
-        # hears their DO lines, and the lane is named in the SAME line at the end of the pass
-        if skip_seen "$n.tick" "$k" && skip_hit "$n.tick" "$k" >>"${TICK_REPLAY_TO:-/dev/null}"; then
+        # these exact lines reached a reader already: they go to the run's replay file, and the lane is
+        # named in the SAME line at the end of the pass. Not a lane with a DO or an ASK line (skip_acts):
+        # the reader may not have done it yet, so it prints again
+        if skip_seen "$n.tick" "$k" && ! skip_acts "$n.tick" && skip_hit "$n.tick" "$k" >>"${TICK_REPLAY_TO:-/dev/null}"; then
             TICK_UNCHANGED="$TICK_UNCHANGED$n"$'\n'
             return 0
         fi
-        # unseen lines still skip the work: the entry holds them, and they go to the reader now
+        # these lines still skip the work: the entry holds them, and they go to the reader now
         if skip_hit "$n.tick" "$k"; then skip_shown "$n.tick" "$k"; return 0; fi
         return 1
     fi

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # src/tickskip.sh -- sourced by engine.sh (drift.sh and status.sh take idle_due from it): a tick skips the work of a lane whose inputs did not
 # change since its last full run, and prints that run's lines again. Bash 3.2. Those repeated lines reach a reader once: a pass with no --lane
-# hides the ones it already showed (skip_seen), names them in one SAME line (engine.sh tick_unchanged_line) and keeps their DO lines for
-# notify.sh, so an action the engine waits for is said on every tick whether it is printed again or not. --full, HERDR_GRAPH_TICK_FULL=1, a run
+# hides the ones it already showed (skip_seen) and names them in one SAME line (engine.sh tick_unchanged_line). A lane with a DO or an ASK
+# line is never hidden (skip_acts): an action the engine waits for is printed on every tick. --full, HERDR_GRAPH_TICK_FULL=1, a run
 # with no reader (tick_output_read) and a run with --lane show everything, as before; only a pass that hides may record what it hid, so a silent
 # background run costs the next reader nothing.
 #
@@ -183,6 +183,16 @@ skip_seen() {
     [ "$SKIP_MAX" -gt 0 ] || return 1
     { read -r v <"$SKIP_DIR/$1.seen"; } 2>/dev/null || return 1
     [ "$v" = "$2" ]
+}
+
+# skip_acts NAME: 0 when the entry NAME holds a DO or an ASK line: something waits for the reader, so
+# engine.sh lane_skip prints the lane again on every pass (builtins)
+skip_acts() {
+    local l
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in "DO "* | "ASK "*) return 0 ;; esac
+    done 2>/dev/null <"$SKIP_DIR/$1"
+    return 1
 }
 
 # skip_shown NAME KEY: this pass printed these lines of NAME, so the next one compares with KEY. Only a
