@@ -521,6 +521,27 @@ names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its 
     return "$rc"
 }
 
+# orch_names_back: an orchestrator whose name Herdr dropped (a restart, or a manual resume in a
+# client without a SessionStart hook, such as agy) gets its session's orchestrator name back when
+# an unnamed live agent sits in its recorded pane and no live agent already holds that name. A pane
+# claimed by two sessions with different names, or an agent that already has a name, is left alone.
+ORCH_NAMES_BACK_JQ='($al[0].result.agents // []) as $live
+    | (.panes // [])
+    | group_by(.pane) | map(select((map(.name) | unique | length) == 1) | .[0])
+    | group_by(.name) | map(select(length == 1) | .[0])
+    | .[] | . as $s
+    | select(all($live[]; .name != $s.name))
+    | [$live[] | select(.pane_id == $s.pane and (.name // "") == "")]
+    | select(length == 1) | .[0]
+    | "\(.pane_id)\t\($s.name)"'
+orch_names_back() { # agent list JSON, smap JSON -> 0 when an orchestrator got its name back
+    local pane name rc=1
+    while IFS=$'\t' read -r pane name; do
+        [ -n "$pane" ] && [ -n "$name" ] && hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1 && rc=0
+    done < <(jq -r --slurpfile al <(printf '%s' "$1") "$ORCH_NAMES_BACK_JQ" <<<"$2" 2>/dev/null)
+    return "$rc"
+}
+
 # open_terminals_json: the steps of the user that wait or run (terminal.sh), as an array
 open_terminals_json() {
     local f out=""
@@ -558,10 +579,14 @@ view_build() {
                 [ -f "$f" ] || continue
                 read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" --arg now "$(now)" 'objects
                     | (.afk // {}) as $a | {names: (if (.orchestrator // "") != "" then {(.orchestrator): $s} else {} end),
+                      panes: (if (.pane // "") != "" then [{pane: .pane, name: (if (.orchestrator // "") != "" then .orchestrator else $s end)}] else [] end),
                       afk: {($s): ($a.state == "on" and (($a.until // "") == "" or $now < $a.until))},
                       digest: {($s): ([(.decisions // [])[] | select(.class == "needs-person" and .seen != true)] | length)}}' 2>/dev/null
-            done | jq -cs '{names: (map(.names) | add // {}), afk: (map(.afk) | add // {}), digest: (map(.digest) | add // {})}' 2>/dev/null)" || smap=""
-        [ -n "$smap" ] || smap='{"names":{},"afk":{},"digest":{}}'
+            done | jq -cs '{names: (map(.names) | add // {}), panes: (map(.panes) | add // []), afk: (map(.afk) | add // {}), digest: (map(.digest) | add // {})}' 2>/dev/null)" || smap=""
+        [ -n "$smap" ] || smap='{"names":{},"panes":[],"afk":{},"digest":{}}'
+        case "$agents" in *'"name":""'*)
+            orch_names_back "$a" "$smap" && view_agents ;;
+        esac
         orchs="$(printf '%s' "$a" | jq -c --argjson m "$smap" '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))
             | ($m.names[.name] // .name) as $s
             | {name, session: $s, status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // ""), afk: ($m.afk[$s] // false), digest: ($m.digest[$s] // 0)}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"

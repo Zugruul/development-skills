@@ -97,7 +97,45 @@ lock_drop() { # lock folder: released before the process ends (restore's long da
 }
 
 orchestrator_pane() { # the pane of the live graph orchestrator, if any
-    hx agent list 2>/dev/null | jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty'
+    local list pane f
+    list="$(hx agent list 2>/dev/null)" || return 0
+    pane="$(jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty' <<<"$list")"
+    if [ -z "$pane" ]; then
+        for f in "$(session_dir)"/*.yaml; do
+            [ -f "$f" ] || continue
+            pane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
+            [ -n "$pane" ] && jq -e --arg p "$pane" 'any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' <<<"$list" >/dev/null 2>&1 && break
+            pane=""
+        done
+    fi
+    [ -z "$pane" ] || printf '%s\n' "$pane"
+}
+
+# The recorded pane of an unnamed live orchestrator matching NAME, if unique and unambiguous.
+orchestrator_unnamed_pane() { # name
+    local f s oname spane found="" list
+    for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        s="$(path_base "$f" .yaml)"
+        oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+        spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
+        [ -n "$spane" ] || continue
+        if [ "$oname" = "$1" ]; then
+            [ -z "$found" ] || [ "$found" = "$spane" ] || return 1
+            found="$spane"
+        fi
+    done
+    [ -n "$found" ] || return 1
+    for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        s="$(path_base "$f" .yaml)"
+        oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+        spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
+        [ "$spane" = "$found" ] && [ "$oname" != "$1" ] && return 1
+    done
+    list="$(hx agent list 2>/dev/null)" || return 1
+    jq -e --arg p "$found" --arg n "$1" 'all(.result.agents[]?; .name != $n) and any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' <<<"$list" >/dev/null 2>&1 || return 1
+    printf '%s\n' "$found"
 }
 
 # The first orchestrator with an open NEEDS YOU entry of its own (session.sh add --list needs).
@@ -588,7 +626,11 @@ next-needs-me)
     if [ -n "$agent" ]; then
         hx agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
     elif orch="$(orchestrator_needing)" && [ -n "$orch" ]; then
-        hx agent focus "$orch" >/dev/null 2>&1 && echo "FOCUSED $orch"
+        if hx agent focus "$orch" >/dev/null 2>&1; then
+            echo "FOCUSED $orch"
+        elif opane="$(orchestrator_unnamed_pane "$orch")" && hx agent focus "$opane" >/dev/null 2>&1; then
+            echo "FOCUSED $orch"
+        fi
     else
         hx notification show "Nothing needs you" --body "No lane agent is waiting on you." >/dev/null 2>&1
         echo "NOTHING NEEDS YOU"

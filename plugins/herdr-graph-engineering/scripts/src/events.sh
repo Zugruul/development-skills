@@ -44,12 +44,25 @@ orchestrator_name() { # session
 # message never reaches another agent that took the name, or whatever runs in the pane now.
 # No agent there: a Herdr restart moved it, and session_rebind records its pane by name.
 orchestrator_agent() { # session -> the agent's JSON
-    local pane name list
+    local pane name list hit f other
     pane="$(session_json "$1" | jq -r '.pane // ""')" name="$(orchestrator_name "$1")"
     [ -n "$pane" ] && herdr_bin || return 1
     list="$(hx agent list 2>/dev/null)" || return 1
-    jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null ||
-        session_rebind "$1" "$list"
+    jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null && return 0
+    session_rebind "$1" "$list" && return 0
+    # Herdr drops an agent's name at a restart or manual resume (clients without a SessionStart
+    # hook, such as agy): when an unnamed agent sits in this session's pane, no live agent holds
+    # the name, and no other session claims the pane with a different name, give the name back.
+    hit="$(jq -ce --arg p "$pane" --arg n "$name" 'select(all(.result.agents[]?; .name != $n))
+        | [.result.agents[]? | select(.pane_id == $p and (.name // "") == "")][0] // empty' <<<"$list" 2>/dev/null)" || return 1
+    for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        other="$(path_base "$f" .yaml)"
+        [ "$other" != "$1" ] || continue
+        [ "$(session_json "$other" | jq -r '.pane // ""')" = "$pane" ] && [ "$(orchestrator_name "$other")" != "$name" ] && return 1
+    done
+    hx agent rename "$pane" "$name" >/dev/null 2>&1 || return 1
+    jq -c --arg n "$name" '.name = $n' <<<"$hit"
 }
 
 state_read() { # session
@@ -576,10 +589,18 @@ waiter_alive() { # session
 # prompt with herdr agent prompt), 4 when it is blocked or unknown.
 CLEAR_ROUNDS=20
 orchestrator_ready() { # session -> READY_AGENT; says why not
-    local status
+    local status kind name
     READY_AGENT="$(orchestrator_agent "$1")" || { echo "not sent: orchestrator not in its pane"; return 1; }
     status="$(jq -r '.agent_status // "unknown"' <<<"$READY_AGENT")"
-    case "$status" in idle | done) return 0 ;; esac
+    kind="$(jq -r '.agent // ""' <<<"$READY_AGENT")"
+    name="$(jq -r '.name // ""' <<<"$READY_AGENT")"
+    case "$status" in idle | done)
+        if [ "$kind" = agy ] && [ -n "$name" ] && agy_busy "$(screen_of "$name" visible 40)"; then
+            status=working
+        else
+            return 0
+        fi ;;
+    esac
     echo "not sent: orchestrator is $status"
     [ "$status" = working ] && return 3
     return 4
@@ -599,12 +620,12 @@ clear_box() { # session (after orchestrator_ready)
         hx pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not sent: herdr could not send keys"; return 1; }
         i=$((i + 1))
         case "$kind" in
-            claude | codex)
+            claude | codex | agy)
                 sleep "${HERDR_GRAPH_KEY_WAIT:-0.1}"
                 if box_empty "$(orchestrator_screen "$name")" "$kind"; then CLEARED=1; break; fi ;;
         esac
     done
-    case "$kind" in claude | codex) [ "$CLEARED" -eq 1 ] || { echo "not sent: the input box did not clear"; return 1; } ;; esac
+    case "$kind" in claude | codex | agy) [ "$CLEARED" -eq 1 ] || { echo "not sent: the input box did not clear"; return 1; } ;; esac
 }
 type_prompt() { # session, entry id, prompt number (from 0)
     local s="$1" text pane
@@ -656,11 +677,18 @@ box_holds() { # screen text with ANSI styles, client kind, text
         def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
         def trim: sub("^[\\s\u00a0]+"; "") | sub("[\\s\u00a0]+$"; "");
         [split("\n")[] | plain] as $lines
-        | ([range(0; $lines | length) as $i | select($lines[$i] | test("^\\s*[❯›]")) | $i] | last) as $at
-        | $at != null and ($lines[$at] | sub("^\\s*[❯›]"; "") | trim) == ($t | trim)
-          and (($lines[$at + 1] // "") as $next
-               | if $kind == "claude" then $next | test("^[\\s╰─]*───")
-                 elif $kind == "codex" then ($next | trim) == "" else false end)' >/dev/null 2>&1
+        | if $kind == "agy" then
+              ([range(0; $lines | length) as $i | select(($lines[$i] | test("^>( |$)"))
+                  and $i > 0 and ($lines[$i - 1] | test("^──────────"))) | $i] | last) as $at
+              | $at != null and ($lines[$at] | sub("^>"; "") | trim) == ($t | trim)
+                and (($lines[$at + 1] // "") | test("^──────────"))
+          else
+              ([range(0; $lines | length) as $i | select($lines[$i] | test("^\\s*[❯›]")) | $i] | last) as $at
+              | $at != null and ($lines[$at] | sub("^\\s*[❯›]"; "") | trim) == ($t | trim)
+                and (($lines[$at + 1] // "") as $next
+                     | if $kind == "claude" then $next | test("^[\\s╰─]*───")
+                       elif $kind == "codex" then ($next | trim) == "" else false end)
+          end' >/dev/null 2>&1
 }
 
 # Removes the plugin's own unsent prompt from the idle orchestrator's box, and its mark.
@@ -754,8 +782,11 @@ push() { # session
     fi
     state_change "$s" '.gone_told = false'
     status="$(jq -r '.agent_status // "unknown"' <<<"$agent")" name="$(jq -r .name <<<"$agent")"
+    local kind
+    kind="$(jq -r '.agent // ""' <<<"$agent")"
     # blocked: a dialog is open; working: its turn end delivers (its idle event, or its waiter)
     case "$status" in idle | done) ;; *) return 0 ;; esac
+    if [ "$kind" = agy ] && agy_busy "$(screen_of "$name" visible 40)"; then return 0; fi
     # a prompt the panel typed that nobody sent must not block the events
     local mark
     mark="$(prompt_file "$s")"
@@ -763,7 +794,7 @@ push() { # session
         user_notify "$s" "graph removed an unsent prompt" "It was typed by a panel click and not sent; the events come first."
     fi
     screen_text="$(orchestrator_screen "$name")"
-    if ! box_empty "$screen_text" "$(jq -r '.agent // ""' <<<"$agent")"; then
+    if ! box_empty "$screen_text" "$kind"; then
         if [ "$(state_read "$s" | jq -r .draft_told)" != true ]; then
             state_change "$s" '.draft_told = true'
             user_notify "$s" "graph events are waiting" "Not typed into the orchestrator: its input box holds a draft or cannot be read. $(jq -r '[.[] | "\(.lane) \(.reason)"] | join(", ")' <<<"$p")"
