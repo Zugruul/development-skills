@@ -7,7 +7,8 @@
 #   herdr-lists.sh config    prints the text that the user adds to Herdr's configuration, says when a rows
 #                            setting is there already, and how to go back to the plain lists. It writes nothing
 #   herdr-lists.sh status    the state of each display setting that the display skill offers, for the SETTINGS
-#                            block: on, own rows (of the user), off, or cannot read. It writes nothing
+#                            block: on, own rows (of the user), off, or cannot read; then the layout
+#                            of the agents list (agents-sidebar-layout.sh status). It writes nothing
 #   herdr-lists.sh write     writes what changed: the texts and the order of the spaces, the agents list
 #   herdr-lists.sh startup   the same after a start of Herdr, which forgets the texts and the agents list
 #   herdr-lists.sh event     the same after an event of Herdr; a burst of events gives one pass and one more
@@ -44,19 +45,23 @@ fi
 
 if [ "$cmd" = status ]; then
     all="AGENTS-LIST, SPACES-LIST, TAB-BAR"
-    [ -e "$LISTS_CFG" ] || { echo "$all off (no Herdr config)"; exit 0; }
     # shellcheck disable=SC2016  # a jq program
-    [ "$bad" -eq 0 ] && jq -r '(.ui.sidebar // {}) as $s | ($s.agents // {}) as $a
+    if [ ! -e "$LISTS_CFG" ]; then echo "$all off (no Herdr config)"
+    elif [ "$bad" -eq 1 ] || ! jq -r '(.ui.sidebar // {}) as $s | ($s.agents // {}) as $a
         | def has($re): tojson | test($re);
           def state($on): if . == null then "off" elif $on then "on" else "own rows" end;
-        ([$a.rows_by_agent // {} | to_entries[] | select(.value | has("\\$task_step|\\$node|\\$step") | not) | .key]) as $own
+        ([$a.rows_by_agent // {} | to_entries[] | select(.value | has("\\$task_step|\\$task_cli|\\$node|\\$step") | not) | .key]) as $own
         | ([.ui.tab_bar_right // empty] | flatten) as $bar
-        | "AGENTS-LIST \($a.rows | state(has("\\$task_step|\\$node|\\$step"))) ("
-            + ($a.rows | if has("\\$task_step") then "by priority; " elif has("\\$node|\\$step") then "node and step; " else "" end)
+        | "AGENTS-LIST \($a.rows | state(has("\\$task_step|\\$task_cli|\\$node|\\$step"))) ("
+            + ($a.rows | if has("\\$task_step|\\$task_cli") then "by priority; " elif has("\\$node|\\$step") then "node and step; " else "" end)
             + (if $own == [] then "" else "own rows for \($own | join(", ")); " end) + "Herdr\u0027s config)",
           "SPACES-LIST \($s.spaces.rows | state(has("\\$epic_head|\\$epic_row"))) (Herdr\u0027s config)",
-          "TAB-BAR \(if $bar == [] then null else $bar end | state(has("status\\.sh.*--line"))) (Herdr\u0027s config)"' <<<"$js" 2>/dev/null ||
+          "TAB-BAR \(if $bar == [] then null else $bar end | state(has("status\\.sh.*--line"))) (Herdr\u0027s config)"' <<<"$js" 2>/dev/null; then
         echo "$all cannot read Herdr's config as TOML"
+    fi
+    layout="$(bash "$HERE/agents-sidebar-layout.sh" status 2>/dev/null)"
+    case "$layout" in "CURRENT "*" ("*) layout="${layout#CURRENT }"; layout="${layout%% (*}" ;; *) layout="cannot read" ;; esac
+    echo "AGENTS-SIDEBAR-LAYOUT $layout (change: /herdr-graph-engineering:agents-sidebar-layout)"
     exit 0
 fi
 
