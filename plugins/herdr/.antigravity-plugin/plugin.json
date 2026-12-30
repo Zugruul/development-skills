@@ -1,0 +1,25 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "herdr",
+    "displayName": "Herdr",
+    "version": "0.12.0",
+    "description": "Teaches an agent to use Herdr, the terminal workspace manager for coding agents: start worktrees and agents, prompt them safely, listen to their work and see what is running. Standalone and thin over the herdr CLI; no workflow of its own.",
+    "suggestedPrompts": [
+        "Start a Herdr worktree with an agent on it.",
+        "Listen to the agents in this worktree.",
+        "Which agents are running in Herdr?"
+    ],
+    "author": {
+        "name": "event-sorcerer",
+        "url": "https://github.com/event-sorcerer"
+    },
+    "repository": "https://github.com/Zugruul/development-skills",
+    "license": "MIT",
+    "keywords": [
+        "herdr",
+        "worktree",
+        "agents",
+        "orchestration",
+        "terminal"
+    ]
+}

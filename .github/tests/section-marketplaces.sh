@@ -10,11 +10,12 @@ CHECK="$REPO/.github/scripts/check-marketplaces.sh"
 fixture() { # root folder -- one plugin that every client can use
     local root="$1" p="$1/plugins/x"
     rm -rf "$root"
-    mkdir -p "$root/.claude-plugin" "$root/.agents/plugins" "$p/.claude-plugin" "$p/.codex-plugin" "$p/skills/go" "$p/hooks" "$p/opencode"
+    mkdir -p "$root/.claude-plugin" "$root/.agents/plugins" "$p/.claude-plugin" "$p/.codex-plugin" "$p/.antigravity-plugin" "$p/skills/go" "$p/hooks" "$p/opencode"
     echo '{"plugins":[{"name":"x","source":"./plugins/x","version":"1.0.0"}]}' >"$root/.claude-plugin/marketplace.json"
     echo '{"plugins":[{"name":"x","source":{"source":"local","path":"./plugins/x"}}]}' >"$root/.agents/plugins/marketplace.json"
     echo '{"name":"x","version":"1.0.0"}' >"$p/.claude-plugin/plugin.json"
     echo '{"name":"x","version":"1.0.0","skills":"./skills/"}' >"$p/.codex-plugin/plugin.json"
+    echo '{"name":"x","version":"1.0.0"}' >"$p/.antigravity-plugin/plugin.json"
     printf -- '---\nname: go\ndescription: Goes. Use for go.\n---\n\nGo.\n' >"$p/skills/go/SKILL.md"
     echo '{"hooks":{}}' >"$p/hooks/hooks.json"
     echo 'export const X = async () => ({})' >"$p/opencode/x.js"
@@ -36,6 +37,8 @@ out="$(ck "$M_TMP/root")"; rc=$?
 check_rc "a plugin every client can use passes" 0 "$rc"
 breaks "no Codex manifest" ".codex-plugin/plugin.json is missing" 'rm .codex-plugin/plugin.json'
 breaks "the Codex version lags" "the Claude and Codex manifests differ in version" 'echo "{\"name\":\"x\",\"version\":\"0.9.0\",\"skills\":\"./skills/\"}" >.codex-plugin/plugin.json'
+breaks "no Antigravity manifest" ".antigravity-plugin/plugin.json is missing" 'rm .antigravity-plugin/plugin.json'
+breaks "the Antigravity version lags" "the Claude and Antigravity manifests differ in version" 'echo "{\"name\":\"x\",\"version\":\"0.9.0\"}" >.antigravity-plugin/plugin.json'
 breaks "a skill name that is not its folder's (OpenCode)" "name is not its folder" 'sed -i.bak "s/^name: go/name: Go/" skills/go/SKILL.md'
 breaks "a skill without a description" "has no description" 'sed -i.bak "/^description:/d" skills/go/SKILL.md'
 breaks "an angle bracket in a description (Codex)" "angle bracket" 'sed -i.bak "s/Use for go\./Use for <go>./" skills/go/SKILL.md'

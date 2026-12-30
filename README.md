@@ -60,6 +60,14 @@ Codex: run `codex plugin marketplace add Zugruul/development-skills`, then `code
 
 OpenCode: clone this repository, then run `./development-skills/install-skills.sh opencode --global`.
 
+Antigravity (`agy`): point `agy plugin install` at the repository root (from GitHub or a local clone) to install all five plugins at once:
+
+```bash
+agy plugin install https://github.com/Zugruul/development-skills
+# or from a local clone:
+agy plugin install ./development-skills
+```
+
 Then open a Herdr pane, start your client and type `/herdr-graph-engineering:orchestrate` (OpenCode: ask for the skill `orchestrate`). The quick start: [herdr-graph-engineering](plugins/herdr-graph-engineering/README.md). Every step per client, updates and uninstall: [the full guide](docs/guide.md).
 
 ## Plugins
