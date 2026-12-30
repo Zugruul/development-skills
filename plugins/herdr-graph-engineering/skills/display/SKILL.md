@@ -40,7 +40,7 @@ To see one lane in full, `bash "../../scripts/lane.sh" show --lane <lane> --repo
 
 ## Optional: Herdr's tab bar and sidebar
 
-Offer these once; never edit the user's Herdr config yourself. `/herdr-graph-engineering:settings` shows which of them are on. In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
+Offer these once; never edit the user's Herdr config yourself (only the skill `agents-sidebar-layout` writes there, and only the agents rows). `/herdr-graph-engineering:settings` shows which of them are on. In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
 
 ```toml
 [[ui.tab_bar_right]]            # always-visible summary: 🔴 1 why-sync-slow  🟡 2  🟢 1
@@ -55,7 +55,7 @@ interval_seconds = 5
 bash "../../scripts/herdr-lists.sh" config
 ```
 
-It prints the text to add, warns when a `rows` setting is there already, and says how to go back. The Herdr plugin of this plugin writes the lists; without the text it writes nothing.
+It prints the text to add, warns when a `rows` setting is there already, and says how to go back. The Herdr plugin of this plugin writes the lists; without the text it writes nothing. To change only the rows of the agents list, with a preview: the skill `agents-sidebar-layout`.
 
 Or each agent's row with its lane, node and step, in place of that agents list (one `[ui.sidebar.agents]` only):
 

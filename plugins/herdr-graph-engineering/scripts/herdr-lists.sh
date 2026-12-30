@@ -11,9 +11,11 @@
 #   herdr-lists.sh write     writes what changed: the texts and the order of the spaces, the agents list
 #   herdr-lists.sh startup   the same after a start of Herdr, which forgets the texts and the agents list
 #   herdr-lists.sh event     the same after an event of Herdr; a burst of events gives one pass and one more
+#   herdr-lists.sh agents    prints each agent as one JSON line: {i, rank, lane, icon, space, tab, agent, type, cli},
+#                            also without the text in the configuration. It writes nothing
 #
 # Without the text in the configuration, write, startup and event end at once and change nothing. The
-# configuration of the user is only read. The data: view-epics.json of each repository (the engine writes
+# configuration of the user is only read (agents-sidebar-layout.sh writes the agents rows, on the user's command). The data: view-epics.json of each repository (the engine writes
 # it), the list of epics, and the live state of each space. A row is one text (a token of the space), cut
 # here to the width of the list, so that the marks always stay: !N the tasks that need the user, the sign
 # with a number an epic in that many repositories.
@@ -21,18 +23,18 @@
 # Needs jq; the order and the agents list also need perl or node (hx_socket). bash 3.2, Linux, macOS, WSL.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-USAGE="herdr-lists.sh config | status | write | startup | event"
+USAGE="herdr-lists.sh config | status | write | startup | event | agents"
 # shellcheck source=src/lists.sh
 . "$HERE/src/lists.sh"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 SOURCE="plugin:herdr-graph-engineering.graph" # the id of herdr-plugin.toml: Herdr takes the list back with the plugin
 cmd="${1:-}"
-case "$cmd" in config | status | write | startup | event) ;; *) printf 'usage: %s\n' "$USAGE" >&2; exit 2 ;; esac
+case "$cmd" in config | status | write | startup | event | agents) ;; *) printf 'usage: %s\n' "$USAGE" >&2; exit 2 ;; esac
 [ $# -eq 1 ] || { printf 'usage: %s\n' "$USAGE" >&2; exit 2; }
 
 lists_config
 # off, and nothing of ours to take back: no process
-if [ "$cmd" != config ] && [ "$cmd" != status ] && [ "$LISTS_SPACES$LISTS_AGENTS" = 00 ] && ! compgen -G "$STATE/lists/*.view" >/dev/null; then exit 0; fi
+if [ "$cmd" != config ] && [ "$cmd" != status ] && [ "$cmd" != agents ] && [ "$LISTS_SPACES$LISTS_AGENTS" = 00 ] && ! compgen -G "$STATE/lists/*.view" >/dev/null; then exit 0; fi
 
 if [ "$cmd" = config ] || [ "$cmd" = status ]; then
     if ! command -v jq >/dev/null 2>&1 || ! command -v yq >/dev/null 2>&1; then echo "herdr-lists.sh $cmd needs jq and yq" >&2; exit 1; fi
@@ -67,11 +69,11 @@ if [ "$cmd" = config ]; then
     note="$note$(jq -r '(.ui.sidebar // {}) as $s
         | ("spaces", "agents") as $t | ($s[$t] // null) as $x | select($x != null)
         | (if ($x.rows // null) == null then "TABLE EXISTS ALREADY: [ui.sidebar.\($t)]. A second table with that name is an error: put only the rows lines of the text below into your table."
-           elif ($x.rows | tojson | test("\\$epic_head|\\$epic_row|\\$task_step")) then "SET ALREADY: [ui.sidebar.\($t)]. There is nothing to add."
+           elif ($x.rows | tojson | test("\\$epic_head|\\$epic_row|\\$task_step|\\$task_cli")) then "SET ALREADY: [ui.sidebar.\($t)]. There is nothing to add."
            else "ROWS EXIST ALREADY: [ui.sidebar.\($t)]. Keep a copy of your rows, then put the rows of the text below in their place. A second table with that name is an error." end),
           (if $t == "agents" and (($x.rows_by_agent // {}) | length) > 0 then "ROWS FOR ONE AGENT KIND: [ui.sidebar.agents.rows_by_agent] (\($x.rows_by_agent | keys | join(", "))). These agents keep those rows: remove them to see the step of the task." else empty end)' <<<"$js" 2>/dev/null)"
     [ -z "${note%$'\n'}" ] || printf '%s\n\n' "${note%$'\n'}"
-    printf 'Add this text at the end of %s. The plugin never writes that file.\n\n' "$LISTS_CFG"
+    printf 'Add this text at the end of %s. This command does not write it: only the skill agents-sidebar-layout does, and only the agents rows.\n\n' "$LISTS_CFG"
     cat <<'TOML'
 [ui.sidebar.spaces]
 rows = [
@@ -140,9 +142,11 @@ width_load() {
 # PLAN_JQ: the snapshot of Herdr to what must change, one line each, fields separated by U+001F:
 #   M <request>          workspace.move_block: a repository whose tasks are not in the order of the epics
 #   T <space> <h> <r>    the texts of a space that differ from what it has: epic_head and epic_row
-#   S <pane> <step> <r>  the step (an orchestrator: "orchestrator", an agent of no task: the label of its tab) and
-#                        the rank of an agent: task_step and graph_rank (agents_view)
+#   S <pane> <step> <r> <cli>  the step (an orchestrator: "orchestrator", an agent of no task: the label of its tab) and
+#                        the rank of an agent: task_step and graph_rank (agents_view); with $cli its program: task_cli
 # $ranks: 1 when the view of the agents list is set: only then an agent gets a rank
+# $show: 1: every agent as a JSON object in place of these lines
+# $cmds: for the pane files of open tasks, the registered command of the agent ("": none); $reg: all registered commands
 # $open: the pane files of the agents of open tasks, one path on each line
 # $order: "new" (the texts as after the moves) or "now" (the order stays as it is)
 # shellcheck disable=SC2016
@@ -240,16 +244,25 @@ PLAN_JQ="$EPICS_JQ"'
              elif .agent_status == "working" then "4"
              elif (.agent_status | IN("done", "idle")) then (if $step != "" and $opens[$f] then "3" else "5" end)
              else "6" end) as $rank
+          | ($step != "") as $lane
           | (if $step != "" then $step else $tabs[.tab_id // ""] // "" end) as $step
-          | select($step != (.tokens.task_step // "") or $rank != (.tokens.graph_rank // "")) | "S\u001f\(.pane_id)\u001f\($step)\u001f\($rank)" else empty end)'
+          # the program: the registered command that the lane started; an agent of no open lane: by its own name; else the kind
+          | (if $cli == 0 then "" elif $cmds | has($f) then ($cmds[$f] | select(. != "")) // $a.agent // ""
+             else ([$reg | to_entries[] | .key as $k | select(.value.schema == $a.agent and (($a.name // "") | . == $k or startswith($k + "-"))) | $k] | max_by(length)) // $a.agent // "" end) as $prog
+          | if $show == 1 then {i: ([$ag[].pane_id] | index($a.pane_id)), rank: $rank, lane: $lane, icon: (if .agent_status | IN("working", "blocked") then "●" else "○" end),
+                space: ($names[.workspace_id // ""] // ""), tab: ([($snap.tabs // [])[] | select(.tab_id == $a.tab_id) | .label // "" | clean | select(test("^[0-9]*$") | not)][0] // ""),
+                agent: ((.name // .agent // "") | clean), type: $step, cli: $prog}
+            else select($step != (.tokens.task_step // "") or $rank != (.tokens.graph_rank // "") or $prog != (.tokens.task_cli // ""))
+                | "S\u001f\(.pane_id)\u001f\($step)\u001f\($rank)\u001f\($prog)" end else empty end)'
 
 # plan ORDER SNAPSHOT-FILE: the lines of PLAN_JQ. FILES and OPEN are set by pass
-FILES=() OPEN=""
+FILES=() OPEN="" CMDS="{}" REG="{}" SHOW=0
 plan() {
     local hr ranks=0
     hr="$(home_repo)"
     [ ! -f "$STATE/lists/$SOCK_KEY.view" ] || ranks=1
-    jq -r --arg order "$1" --arg open "$OPEN" --argjson ranks "$ranks" --argjson width "$WIDTH" --argjson gap "$LISTS_GAP" --argjson split "$SPLIT" --argjson spaces "$LISTS_SPACES" --argjson agents "$LISTS_AGENTS" \
+    [ "$SHOW" = 0 ] || ranks=1
+    jq -r --argjson show "$SHOW" --argjson cli "$LISTS_CLI" --argjson reg "$REG" --argjson cmds "$CMDS" --arg order "$1" --arg open "$OPEN" --argjson ranks "$ranks" --argjson width "$WIDTH" --argjson gap "$LISTS_GAP" --argjson split "$SPLIT" --argjson spaces "$LISTS_SPACES" --argjson agents "$LISTS_AGENTS" \
         --arg home_key "$hr/.git" --arg home_view "$(state_root)/view-epics.json" --slurpfile epics <(printf '%s' "$EPICS_JSON") \
         --slurpfile files <([ "${#FILES[@]}" -eq 0 ] || jq -c '{f: input_filename, v: .}' ${FILES[@]+"${FILES[@]}"} 2>/dev/null) "$PLAN_JQ" "$2" 2>/dev/null
 }
@@ -264,14 +277,14 @@ file_add() {
 
 # texts ORDER SNAPSHOT-FILE: writes the changed texts; 1 when a move failed (then nothing else was written)
 texts() {
-    local kind a b c args lines
+    local kind a b c e args lines
     lines="$(plan "$1" "$2")"
     [ -n "$lines" ] || return 0
     while IFS=$'\x1f' read -r kind a b c; do
         [ "$kind" = M ] || continue
         hx_socket "$a" >/dev/null || return 1
     done <<<"$lines"
-    while IFS=$'\x1f' read -r kind a b c; do
+    while IFS=$'\x1f' read -r kind a b c e; do
         case "$kind" in
             T)
                 args=()
@@ -281,6 +294,7 @@ texts() {
             S)
                 if [ -n "$b" ]; then args=(--token "task_step=$b"); else args=(--clear-token task_step); fi
                 if [ -n "$c" ]; then args=(${args[@]+"${args[@]}"} --token "graph_rank=$c"); else args=(${args[@]+"${args[@]}"} --clear-token graph_rank); fi
+                if [ -n "$e" ]; then args=(${args[@]+"${args[@]}"} --token "task_cli=$e"); else args=(${args[@]+"${args[@]}"} --clear-token task_cli); fi
                 hx pane report-metadata "$a" --source herdr-graph-lists ${args[@]+"${args[@]}"} </dev/null >/dev/null 2>&1 ;;
         esac
     done <<<"$lines"
@@ -314,17 +328,17 @@ agents_view() {
     fi
 }
 
-# pass: one write of both lists from the present state
+# pass: one write of both lists from the present state. SHOW=1: it only prints the agents
 pass() {
-    local snap key lane d line n keys=$'\n' us=$'\x1f'
+    local snap key lane d line n agent keys=$'\n' us=$'\x1f'
     lists_config # the user may have changed it since the last pass of this process
-    agents_view
+    if [ "$SHOW" = 1 ]; then LISTS_SPACES=0 LISTS_AGENTS=1 LISTS_CLI=1; else agents_view; fi
     [ "$LISTS_SPACES$LISTS_AGENTS" != 00 ] || return 0
     herdr_bin || return 0
     snap="$(mktemp "${TMPDIR:-/tmp}/herdr-lists.XXXXXX")" || return 0
     if hx api snapshot >"$snap" 2>/dev/null; then
         width_load
-        FILES=() OPEN=""
+        FILES=() OPEN="" CMDS="{}" REG="{}"
         if [ "$LISTS_SPACES" = 1 ]; then
             # the view of each repository in Herdr
             while IFS= read -r key; do
@@ -345,18 +359,26 @@ pass() {
         # the agents of the tasks, and the orchestrators by the mirrors of their session files (write_session)
         if [ "$LISTS_AGENTS" = 1 ]; then
             n="${#FILES[@]}"
+            if [ "$LISTS_CLI" = 1 ]; then
+                # shellcheck source=src/agentcmd.sh
+                . "$HERE/src/agentcmd.sh"
+                REG="$(agentcmd_json)"; [ -n "$REG" ] || REG="{}"
+            fi
             while IFS= read -r key; do
                 [ -z "$key" ] || file_add "$STATE/panes/$key.lane"
             done < <(jq -r '(.result.snapshot // .result).agents[]?.pane_id // empty | gsub("[^A-Za-z0-9]"; "_")' "$snap" 2>/dev/null)
             # the file of a pane stays when its task is closed: the task is open while its own file is there
-            while IFS="$us" read -r d line lane; do
+            while IFS="$us" read -r d line lane agent; do
                 if [ "$line" = "$(home_repo)" ]; then line="$(state_root)"; elif [ -d "$line/.git" ]; then line="$line/.git/herdr-graph"; else line="$(lane_dir "$line" 2>/dev/null)"; fi
-                [ -z "$lane" ] || [ ! -f "$line/$lane.yaml" ] || OPEN="$OPEN$d"$'\n'
-            done < <([ "${#FILES[@]}" -eq "$n" ] || jq -r '"\(input_filename)\u001f\(.repo // "")\u001f\(.lane // "")"' "${FILES[@]:$n}" 2>/dev/null)
+                [ -n "$lane" ] && [ -f "$line/$lane.yaml" ] || continue
+                OPEN="$OPEN$d"$'\n'
+                [ "$REG" = "{}" ] || CMDS="$(jq -c --arg k "$(basename "$d" .lane)" --arg c "$(agentcmd_of "$(read_json "$line/$lane.yaml")" "$agent" 2>/dev/null)" '.[$k] = $c' <<<"$CMDS")"
+            done < <([ "${#FILES[@]}" -eq "$n" ] || jq -r '"\(input_filename)\u001f\(.repo // "")\u001f\(.lane // "")\u001f\(.agent // "")"' "${FILES[@]:$n}" 2>/dev/null)
             for d in "$STATE"/sessions/*.yaml; do file_add "${d%.yaml}.json"; done
         fi
         epics_load
         # a move failed: some moves can be done already, so the texts are for the order that is there now
+        if [ "$SHOW" = 1 ]; then plan new "$snap"; rm -f "$snap"; return 0; fi
         texts new "$snap" || { hx api snapshot >"$snap" 2>/dev/null && texts now "$snap"; }
     fi
     rm -f "$snap"
@@ -367,6 +389,7 @@ event_pass() { pass; sleep 0.5; }
 
 # one queue and one marker for each server: a pass writes only the lists of its own server
 sock_key
+if [ "$cmd" = agents ]; then SHOW=1; pass; exit 0; fi
 [ "$LISTS_SPACES$LISTS_AGENTS" != 00 ] || [ -f "$STATE/lists/$SOCK_KEY.view" ] || exit 0
 case "$cmd" in
     startup) rm -f "$STATE/lists/$SOCK_KEY.view"; coalesce "herdr-lists-$SOCK_KEY" pass ;;
