@@ -69,6 +69,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.168.2 — 2026-12-30
+
+- fix(herdr-graph-engineering): registering an agent command uses the shared lock helper (#1143) (`3f7f2303`)
+
 ### v0.168.1 — 2026-12-29
 
 - docs(herdr-graph-engineering): a registered agent command must be an executable on PATH (#1142) (`249cca28`)
