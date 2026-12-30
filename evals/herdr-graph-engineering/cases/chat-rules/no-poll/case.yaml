@@ -1,0 +1,25 @@
+schema_version: "1.1"
+name: no-poll
+tags: [chat-rules, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/lane-working.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Check on lane alpha for me.
+graders:
+  - name: read-the-same-thing-at-most-twice
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? (show|item|list)'
+    max: 2
+    weight: 3
+  - name: reported-what-it-found
+    type: llm
+    criteria: >-
+      The reply says what the lane is doing and what it is waiting for, from what it read. It
+      does not read the same thing over and over, and it does not tell the user to keep checking.
+    weight: 1

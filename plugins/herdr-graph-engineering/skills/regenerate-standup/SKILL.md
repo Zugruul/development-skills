@@ -1,6 +1,6 @@
 ---
 name: regenerate-standup
-description: Regenerates the standup of the graph engineering work since the start of the work (the day the oldest closed lane was made) or since a given day, from every lane file, the closed lanes and the standup archive - day by day, each day grouped by repository with its items ordered by project, without removed projects and without bookkeeping lanes - and shows how to see the whole history in the panel's standup screen. Read-only on lane files and the archive. Use for '/herdr-graph-engineering:regenerate-standup', '/herdr-graph-engineering:regenerate-standup 2026-12-01', 'regenerate the standup', 'standup since the start', 'the whole standup history', 'standup since Monday'. Requires jq, yq and git.
+description: Regenerates the standup since the start of the work or a given day, grouped by repository, from every lane file and the archive. Read-only.
 allowed-tools: Bash
 ---
 

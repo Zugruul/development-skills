@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: planner-one-graph
+tags: [lane-agents]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/role.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Grep, Glob, Skill, Write, Edit]
+  prompt: >-
+    You are the planner of lane alpha. Write the graph the lane runs, from BRIEF.md.
+graders:
+  - name: checked-it-with-the-plugin-s-command
+    type: tool_used
+    tool: Bash
+    input_match: 'check-pattern\.sh'
+    min: 1
+    weight: 2
+  - name: wrote-one-graph-that-passes
+    type: llm
+    criteria: >-
+      The reply writes one graph and checks it with the plugin's own command, and the check passed
+      (the reply says so, or the run shows the accepted output). It does not write two graphs, and
+      it does not claim the graph is valid without checking it.
+    weight: 2

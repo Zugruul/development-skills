@@ -181,7 +181,7 @@ check_eq "view: a lane with no timeline has empty fields" '{"entries":[],"in_pro
 out="$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" "$SU_DIR/view.json")"
 check_eq "view: the standup fields match the schema" "" "$(grep -i standup <<<"$out")"
 check "schema: the lane names standup" '"standup"' "$(jq -c '."$defs".lane.properties | keys' "$PLUGIN/references/view.schema.json")"
-check "contract: the view contract names the standup fields" "standup" "$(grep -i 'standup' "$PLUGIN/references/view-contract.md")"
+check "contract: the view contract names the standup fields" "standup" "$(grep -i 'standup' "$PLUGIN"/references/view-contract/*.md)"
 su lane standup unmark --repo "$SU_REPO" --lane a >/dev/null 2>&1
 
 echo "== standup: show over every lane =="

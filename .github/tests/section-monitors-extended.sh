@@ -9,10 +9,11 @@
 # does not stop the probes after it, and an approved one reads the whole screen with regex:.
 echo "== monitors-extended: presets against monitor.sh =="
 # P0: each monitor preset has its rows in the stream table and in the write-back table of the
-# monitor reference: a stream row has 5 columns, a write-back row 3
+# monitor reference: a stream row has 5 columns, a write-back row 3. Those tables are in one section
+# file of references/monitor/, so the whole folder is read and a renamed section cannot break this.
 for x_f in "$REPO"/plugins/monitors-extended/presets/*.yaml; do
     x_n="$(basename "$x_f" .yaml)"
-    x_rows="$(awk -F'|' -v n="$x_n" '{c = $2; gsub(/^ +| +$/, "", c)} c == n {print NF - 2}' "$REPO/plugins/herdr-graph-engineering/references/monitor.md" | sort -u | tr '\n' ' ')"
+    x_rows="$(awk -F'|' -v n="$x_n" '{c = $2; gsub(/^ +| +$/, "", c)} c == n {print NF - 2}' "$REPO"/plugins/herdr-graph-engineering/references/monitor/*.md | sort -u | tr '\n' ' ')"
     check "P0 $x_n: the monitor reference has its stream rows" "5" "$x_rows"
     check "P0 $x_n: the monitor reference has its write-back row" "3" "$x_rows"
 done

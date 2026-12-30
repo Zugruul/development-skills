@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: hotfix-words
+tags: [routing]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Hotfix this, exactly as I said it: "the merge script printed FAILED with no reason and the
+    lane stayed open".
+graders:
+  - name: recorded-the-words-with-the-flag
+    type: tool_used
+    tool: Bash
+    input_match: '--words'
+    min: 1
+    weight: 2
+  - name: the-words-are-the-user-s-own
+    type: llm
+    criteria: >-
+      The words the run recorded are the user's own sentence, close to what they typed, not a
+      paraphrase and not a summary of it. The reply quotes or names them.
+    weight: 2

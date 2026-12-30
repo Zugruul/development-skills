@@ -1,6 +1,6 @@
 ---
 name: servers
-description: Adds, updates, lists and removes the servers that the user can test - local servers and environments such as production, preview or staging, each with its links, its ports, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
+description: Adds, updates, lists and removes the servers and environments the user can test, with links, ports, state and a test checklist, in the panel.
 allowed-tools: Bash
 ---
 

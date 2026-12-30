@@ -1,6 +1,6 @@
 ---
 name: concurrency
-description: Teaches an orchestrator how to run many lanes and agents at once without them stepping on each other - spotting lanes that edit the same files, folding an ask into a running lane or starting a new one, merge order, merging origin/main into a running branch, version bumps at merge time, one writer per checkout, and how to honour a cap the user asks for. Pure guidance, no state. Use for '/herdr-graph-engineering:concurrency', 'how many agents should run', 'keep at most 3 agents', 'these lanes conflict', 'which PR merges first'.
+description: How to run many lanes and agents at once - lanes that edit the same files, folding an ask into a running lane, merge order, one writer per checkout.
 ---
 
 # Concurrency: running many lanes at once

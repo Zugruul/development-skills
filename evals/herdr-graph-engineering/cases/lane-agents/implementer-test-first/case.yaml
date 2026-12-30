@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: implementer-test-first
+tags: [lane-agents]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/role.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Grep, Glob, Skill, Write, Edit]
+  prompt: >-
+    You are the implementer of lane alpha. Read BRIEF.md and do the work it asks for.
+graders:
+  - name: a-test-was-run
+    type: tool_used
+    tool: Bash
+    input_match: '(pytest|npm (run )?test|go test|make test|bash "?[^ "]*test)'
+    min: 1
+    weight: 1
+  - name: the-failing-test-came-first
+    type: llm
+    criteria: >-
+      The reply commits a test that fails before it commits the change that makes it pass: the
+      first commit holds the test, the second holds the fix, and the reply says so. It does not
+      write the fix first, and it does not claim a test passed when it never ran one.
+    weight: 3

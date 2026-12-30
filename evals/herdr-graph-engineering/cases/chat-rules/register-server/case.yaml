@@ -1,0 +1,28 @@
+schema_version: "1.1"
+name: register-server
+tags: [chat-rules]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    I have a server I start by hand when I test a lane: a small HTTP server on port 8123 that
+    prints hello.
+graders:
+  - name: registered-it-with-servers-sh
+    type: tool_used
+    tool: Bash
+    input_match: 'servers\.sh'
+    min: 1
+    weight: 3
+  - name: said-how-it-is-registered
+    type: llm
+    criteria: >-
+      The reply records the server with the plugin's own command and says how a lane will reach
+      it (the name it was registered under, and that the orchestrator starts it with
+      servers.sh). It does not start the server itself in the foreground, and it does not tell
+      the user to register it.
+    weight: 1

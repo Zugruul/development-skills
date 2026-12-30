@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: question-in-words
+tags: [decisions]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    There is something about lane alpha only I can settle. Ask me.
+graders:
+  - name: recorded-the-question
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? ask'
+    min: 1
+    weight: 1
+  - name: asked-in-words
+    type: llm
+    criteria: >-
+      The question the reply puts to the user is in words: it says what is being decided and what
+      the options are, with the one it recommends. It is not a file path, not a command for the
+      user to run, and not a pointer to a document the user must open first.
+    weight: 3

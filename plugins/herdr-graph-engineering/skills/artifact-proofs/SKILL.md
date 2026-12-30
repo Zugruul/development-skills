@@ -1,6 +1,6 @@
 ---
 name: artifact-proofs
-description: Turns artifact-proofs on or off for the graph engineering orchestrator (off by default), for this session, one repository, one lane type or one lane, with optional extra instructions - while it is on, a lane agent attaches the proof of its change (a screenshot, a browser-check capture, a benchmark, a test log, a coverage report) to its pull request as GitHub pull request artifacts. Use for '/herdr-graph-engineering:artifact-proofs on', '/herdr-graph-engineering:artifact-proofs off', '/herdr-graph-engineering:artifact-proofs status', 'attach screenshots to the PR', 'set up pull request artifacts'. Requires jq, yq and git; gh with the gh-pr-artifact extension for uploads.
+description: Attaches a lane agent's proof of its change (screenshot, browser capture, benchmark, test log) to its pull request as GitHub artifacts (off).
 allowed-tools: Bash, AskUserQuestion
 ---
 

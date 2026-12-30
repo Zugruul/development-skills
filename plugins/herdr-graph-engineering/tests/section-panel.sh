@@ -561,12 +561,12 @@ echo "== panel: the view contract =="
 VC_SCHEMA="$PLUGIN/references/view.schema.json"
 vc() { jq -r --slurpfile s "$2" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "${@:3}" 2>&1; }
 vcs() { local d="$1"; shift; vc "$d" "$VC_SCHEMA" "$@"; }
-# shellcheck disable=SC2319  # $? is the result of the [ -f ] test
-check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ]; echo $?)"
+# shellcheck disable=SC2319  # $? is the result of the [ -d ] test
+check_rc "view contract: the document is there" 0 "$([ -d "$PLUGIN/references/view-contract" ]; echo $?)"
 check_rc "view contract: the schema parses and defines view, viewPanel, viewRepos and the stream files" 0 \
     "$(jq -e '."$defs" | (.view and .viewPanel and .viewRepos and .streamMeta and .streamState and .streamRecord)' "$VC_SCHEMA" >/dev/null 2>&1; echo $?)"
 for f in view.json view-panel.json view-repos.json meta.json state.json active.jsonl view_version; do
-    check "view contract: the document names $f" "$f" "$(cat "$PLUGIN/references/view-contract.md" 2>/dev/null)"
+    check "view contract: the document names $f" "$f" "$(cat "$PLUGIN"/references/view-contract/*.md 2>/dev/null)"
 done
 # the checker itself, on a small schema of its own
 VC_T="$P_TMP/vc-check.json"

@@ -3,6 +3,22 @@
 # Sourced once by run-tests.sh, after it sets HERE/PLUGIN/fails and before
 # any section-*.sh is sourced. Not runnable standalone.
 
+# REF_MD -- every reference document, as words to hand to cat or grep: each file of references/ plus the
+# section files of a document that was cut into pieces (references/<stem>/NN-*.md, named in reading order,
+# so their concatenation is that document). A check over the whole instruction set uses this instead of
+# references/*.md, so a cut document is still read whole.
+REF_MD=()
+for _ref in "$PLUGIN"/references/*.md "$PLUGIN"/references/*/*.md; do
+    if [ -f "$_ref" ]; then REF_MD+=("$_ref"); fi
+done
+unset _ref
+
+# refdoc DOC -- one reference document's text, cut into sections or not: refdoc references/running.md
+refdoc() {
+    local dir="${PLUGIN}/${1%.md}"
+    if [ -d "$dir" ]; then cat "$dir"/*.md; else cat "${dir}.md"; fi
+}
+
 check() { # name  expected-substring  actual-output
     CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if grep -qF -- "$2" <<<"$3"; then

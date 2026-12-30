@@ -1,6 +1,6 @@
 ---
 name: gate-policy
-description: Sets or shows the gate policy of the graph engineering orchestrator - what must pass locally before a lane's agent pushes and reports done, and what must hold on GitHub before a lane is landable - as a preset (hotfix, fast, strict, ci-browser, ci-only, none) or free text, for this session, one repository, one lane type or one lane, with a sensible default per lane type. Use for '/herdr-graph-engineering:gate-policy strict', 'gate policy fast for fast lanes', 'CI is the gate here', 'no browser tests on this computer, CI runs them', 'show the gate policy'. Requires jq, yq and git.
+description: Sets or shows what must pass locally before an agent pushes and on GitHub before a lane is landable, as a preset or free text, per session or lane.
 allowed-tools: Bash, AskUserQuestion
 ---
 

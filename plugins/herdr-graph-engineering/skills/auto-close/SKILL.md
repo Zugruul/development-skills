@@ -1,6 +1,6 @@
 ---
 name: auto-close
-description: Turns auto-close on or off for the graph engineering orchestrator (off by default), for this session, one repository or one lane - while it is on, a DONE lane's worktree is removed without asking and the lane moves to CLOSED. Use for '/herdr-graph-engineering:auto-close on', '/herdr-graph-engineering:auto-close off', 'turn auto-close on for this lane'. Requires jq, yq and git.
+description: Removes a DONE lane's worktree without asking and moves it to CLOSED (off by default, per session, repository or lane). Use for 'turn auto-close on'.
 allowed-tools: Bash, AskUserQuestion
 ---
 

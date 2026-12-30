@@ -1,6 +1,6 @@
 ---
 name: kind-register
-description: Registers an agent command of the user's own as an agent kind of this computer for the graph engineering engine - a wrapper such as claude-unsloth (a local model) or claude-enterprise (another account) that follows the CLI schema of claude, codex or opencode - and lists the registered ones. Use for '/herdr-graph-engineering:kind-register claude-unsloth claude', '/herdr-graph-engineering:kind-register codex-work codex /opt/tools/codex-work', '/herdr-graph-engineering:kind-register', 'register claude-unsloth as an agent', 'list my agent commands'. Requires jq.
+description: Registers the user's own agent command as an agent kind of this computer, and lists the registered ones - register, list agent commands. Requires jq.
 allowed-tools: Bash
 ---
 

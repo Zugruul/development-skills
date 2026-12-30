@@ -12,7 +12,7 @@ for f in references/worktree-options.md skills/orchestrate/SKILL.md references/c
     roles/implementer.md roles/fast-implementer.md roles/hotfix-implementer.md roles/atomic-implementer.md; do
     check "$f names the option" "$X_OPT" "$(cat "$PLUGIN/$f")"
 done
-for f in references/router.md references/running.md; do check "$f points to the options" "worktree-options.md" "$(cat "$PLUGIN/$f")"; done
+for f in references/router.md references/running.md; do check "$f points to the options" "worktree-options.md" "$(refdoc "$f")"; done
 check "the herdr:worktree skill names it" "$X_OPT" "$(cat "$PLUGIN/../herdr/skills/worktree/SKILL.md")"
 X_REF="$(cat "$PLUGIN/references/worktree-options.md")"
 for o in "Herdr worktree" "Pure Git worktree" "Skip" "lane.sh own" "--extra"; do

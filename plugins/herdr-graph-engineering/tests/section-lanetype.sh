@@ -36,7 +36,7 @@ for pair in 't-hand|custom' 't-named|custom: ui-first' 't-repo|custom: team' 't-
     check "lane list: $l" "$l	open	$want" "$T_LIST"
 done
 check "measure: the type" "custom: ui-first" "$(tg measure --repo "$T_REPO" 2>&1)"
-T_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+T_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 check "orchestrate: only shipped patterns show a bare name" "Only a pattern shipped in the plugin's \`patterns/\` is labelled with its bare name" "$T_ORCH"
 check "orchestrate: every other option is labelled custom" "\`custom\` or \`custom: <name you suggest>\`" "$T_ORCH"
 check "orchestrate: the suggested name reaches the lane" "\`--pattern <name> --pattern-file <file>\`" "$T_ORCH"

@@ -90,7 +90,7 @@ check "the agent leaves the action out" "to leave the refused action out and do 
 check_absent "it does not say to start it again" "start it again" "$B_OUT"
 
 echo "== blockedhook: no text tells the orchestrator to answer a permission prompt =="
-B_RU="$(cat "$PLUGIN/references/running.md")"
+B_RU="$(cat "$PLUGIN"/references/running/*.md)"
 check "running.md: the rule" "**A permission prompt is only the user's.**" "$B_RU"
 check "running.md: a row for refused" '| `refused` |' "$B_RU"
 check_absent "running.md: a blocked agent's approval is not relayed" "is blocked** on a question or approval" "$B_RU"

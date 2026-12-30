@@ -230,7 +230,7 @@ else
 fi
 
 echo "-- the docs of the intake sanitizer"
-SZ_DR="$(cat "$PLUGIN/references/data-rules.md")" SZ_IN="$(cat "$PLUGIN/references/ingest.md")"
+SZ_DR="$(cat "$PLUGIN"/references/data-rules/*.md)" SZ_IN="$(cat "$PLUGIN/references/ingest.md")"
 for t in "## The intake sanitizer" "sources.<name>.keep" "data-rules.sh keep --source NAME" "data-rules.sh sanitize --source NAME" "[email]" "[phone]" "[person]" "[refused by sanitizer]" \
     "The free-text step is a heuristic" "The allow-list is the main control" "data-rules.sh purge --repo DIR --lane L" "data-rules.sh new-lane --lane NAME" "keeps more fields"; do
     check "data-rules.md: $t" "$t" "$SZ_DR"

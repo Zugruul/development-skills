@@ -250,7 +250,7 @@ check "clear" "PR-ABBREV cleared for $EP_A" "$(pa clear --repo "$EP_A")"
 rm -rf "${EP_B:?}/.herdr-graph"; git -C "$EP_A" remote remove origin
 check_eq "cleared: none again" "{}" "$(epic show --json | jq -c '.pr_abbrevs')"
 check "settings: the pr-abbrev row" '`pr-abbrev`' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "contract: pr_abbrevs" '`pr_abbrevs`' "$(cat "$PLUGIN/references/view-contract.md")"
+check "contract: pr_abbrevs" '`pr_abbrevs`' "$(cat "$PLUGIN"/references/view-contract/*.md)"
 unset -f pa
 
 echo "== epics: rule 4, another lane with the same ticket =="
@@ -715,7 +715,7 @@ EP_STATE="$EP_KEEP"
 echo "== epics: the skill, the router and the contract =="
 sk="$(cat "$PLUGIN/skills/epic/SKILL.md" 2>/dev/null)"
 rt="$(cat "$PLUGIN/references/router.md")"
-vc="$(cat "$PLUGIN/references/view-contract.md")"
+vc="$(cat "$PLUGIN"/references/view-contract/*.md)"
 for c in make rename merge order park open close undo restore show; do check "skill: epic.sh $c" "epic.sh\" $c" "$sk"; done
 check "skill: 'task' is the user's word for lane" "a task is a lane" "$sk"
 check "skill: the request of [set up epics] in the panel" "Epics setup request v1" "$sk"

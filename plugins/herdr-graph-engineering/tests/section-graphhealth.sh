@@ -126,7 +126,7 @@ line="$(gh_mon probe --repo "$GH_REPO" --name lock2 --read "graph: health" --par
 check "a free lock passes as 0" '"value":"0"' "$line"
 
 echo "== graph: health: documented as a stable contract =="
-M_DOC="$(cat "$PLUGIN/references/monitor.md")"
+M_DOC="$(cat "$PLUGIN"/references/monitor/*.md)"
 check "monitor.md names the read kind" '`graph: health`' "$M_DOC"
 check "monitor.md gives the contract's version" '"version": 1' "$M_DOC"
 check "monitor.md says it is stable" "stable contract" "$M_DOC"

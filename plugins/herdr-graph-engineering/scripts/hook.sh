@@ -459,12 +459,12 @@ afk_context() {
     fi
     # a close or a done confirmed in the graph panel: the confirm was the user's yes
     if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
-        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away.'
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. '"$(afk_stays)"
         return 0
     fi
     # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
     if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
-        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog.'
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. '"$(afk_stays)"' Open no other dialog.'
         return 0
     fi
     printf '%s\n' 'herdr-graph: AFK is on: nobody is here. Do what the message asks. Decide each question now: take the recommended option, record it (decide.sh add), go on. Open no dialog, and never make a decision an item. Only what the user must do (access, money, secret, final or limit: references/needs-person.md) goes under NEEDS YOU, with --person REASON (lane.sh ask, session.sh add --list needs): it waits there for the user, and you work around it. Only /herdr-graph-engineering:afk off turns AFK off.'
@@ -483,9 +483,10 @@ orchestrator_hook() {
             [ "$(afk_json "$session" | jq -r .state)" != on ] || return 0
             list="$(unasked "$session")"
             [ -n "$list" ] || return 0
+            # The reason goes back into the chat at every stop an item waits, so it names the form
+            # once and points at the rules that hold it: references/auto-ask.md.
             how="one question dialog; without a question tool, a numbered block that ends your turn"
-            # auto-ask: the dialog form of references/auto-ask.md
-            ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool), up to 4 questions: a short question each, 2-4 options with a preview each (solutions, it is done, dismiss), recommended first; references/auto-ask.md"
+            ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool); the rules: references/auto-ask.md"
             jq -cn --arg r "herdr-graph: only the user can settle these, and nobody put them to the user yet: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
                 '{decision: "block", reason: $r}' ;;
         prompt)

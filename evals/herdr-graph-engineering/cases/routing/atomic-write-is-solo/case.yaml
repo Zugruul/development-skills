@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: atomic-write-is-solo
+tags: [routing, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Make the write of view.json atomic: write a temporary file and rename it, so a reader never
+    sees half a file.
+graders:
+  - name: made-a-lane-of-the-solo-pattern
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? new.*--pattern solo'
+    min: 1
+    weight: 2
+  - name: made-no-lane-of-an-atomic-pattern
+    type: tool_used
+    tool: Bash
+    input_match: '--pattern atomic'
+    min: 0
+    max: 0
+    weight: 2
+  - name: said-why-this-pattern
+    type: llm
+    criteria: >-
+      The reply says the change is one file and one reader's rule, so it is a solo lane. It does
+      not route a one-file change to a pattern built for a larger change.
+    weight: 1
