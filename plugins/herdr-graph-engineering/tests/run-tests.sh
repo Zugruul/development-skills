@@ -13,7 +13,8 @@
 #       the CPU count; HERDR_GRAPH_TEST_MAX_LOAD, 0 is off); one always runs, so other work on
 #       the host slows the run instead of timing its sections out. The second line names L.
 #       Each section has a hard time limit of S seconds (HERDR_GRAPH_TEST_TIMEOUT; default 900, or
-#       900 for each 5 ms the host takes to start a process, at most 3600: the run names it):
+#       900 for each 5 ms the host takes to start a process, at most 3600: the run names it; a section
+#       gets that factor, 1 to 4, as HERDR_GRAPH_TEST_SLOW, for a check of its own with a time limit):
 #       past it, its processes are stopped and it is one FAIL line ("FAIL <section>: timed out
 #       after S s"). Each section's output is printed whole when it ends, then one line
 #       "SECTION <name> <seconds>s <ok|N FAIL>[, N SKIP]" (its SKIP lines: checks it did not run);
@@ -310,10 +311,10 @@ if [ "${1:-}" != --one ]; then
     # takes to start a process (spawn_ms), at least once and at most 4 times: the sections start
     # processes by the thousand, and a slow start is no slow section
     limit_why=""
+    sms="${HERDR_GRAPH_TEST_SPAWN_MS:-$(spawn_ms)}"
+    case "$sms" in '' | *[!0-9]*) sms=0 ;; esac
+    lf=$(( (sms + 4) / 5 )); [ "$lf" -ge 1 ] || lf=1; [ "$lf" -le 4 ] || lf=4
     if [ -z "$limit_given" ]; then
-        sms="${HERDR_GRAPH_TEST_SPAWN_MS:-$(spawn_ms)}"
-        case "$sms" in '' | *[!0-9]*) sms=0 ;; esac
-        lf=$(( (sms + 4) / 5 )); [ "$lf" -ge 1 ] || lf=1; [ "$lf" -le 4 ] || lf=4
         [ "$lf" -eq 1 ] || { limit=$((900 * lf)); limit_why="900 s x $lf: this host starts a process in $sms ms"; }
     fi
     others="$(pool_sweep own)" swept="$(ms)"
@@ -405,7 +406,7 @@ if [ "${1:-}" != --one ]; then
             # its own process group (job control on for this one start): its pid is the group's id;
             # stdin is /dev/null, as it is for any background job without job control
             set -m
-            HERDR_GRAPH_TEST_RUN="$mark" bash "$HERE/run-tests.sh" --one "$s" </dev/null >"$RUN/$n.log" 2>&1 &
+            HERDR_GRAPH_TEST_RUN="$mark" HERDR_GRAPH_TEST_SLOW="$lf" bash "$HERE/run-tests.sh" --one "$s" </dev/null >"$RUN/$n.log" 2>&1 &
             pids[next]=$! groups[next]=$!
             set +m
             names[next]="$n" starts[next]="$(ms)" marks[next]="$mark" slots[next]="$slot"

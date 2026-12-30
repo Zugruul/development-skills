@@ -240,6 +240,8 @@ mv "$HL_TMP/state.moves" "$HL_TMP/state.json"; hset '.refused_then = "fail"'; ca
 check_eq "Herdr does not answer after a refused move: no text is written" "0" "$(ncalls report-metadata)"
 
 echo "== herdr lists: after each change, at most 2 seconds =="
+# 2000 ms on a host of normal speed; on a slow one times the factor of run-tests.sh (1 to 4, by its process start time)
+hl_slow="${HERDR_GRAPH_TEST_SLOW:-1}" hl_max=$((2000 * ${HERDR_GRAPH_TEST_SLOW:-1}))
 hl_world; lists write
 # an agent starts to wait: Herdr runs the hook
 hset '(.workspaces[] | select(.workspace_id == "wS2") | .agent_status) = "blocked"'
@@ -248,12 +250,12 @@ check "a task that waits: its icon" "●! cart-total" "$(draw 36)"
 check "its epic counts it" "▾ Quick checkout !2" "$(draw 36)"
 check "its repository counts it" " shop !2" "$(draw 36)"
 took=$(($(ms_now) - t0))
-check "a state change is in the list after at most 2 s ($took ms)" "yes" "$([ "$took" -le 2000 ] && echo yes || echo "no: $took ms")"
+check "a state change is in the list after at most $hl_max ms (2000 x $hl_slow; $took ms)" "yes" "$([ "$took" -le "$hl_max" ] && echo yes || echo "no: $took ms")"
 echo "     measured: state change $took ms"
 hset --argjson s "$(space wS6 refund-flow shop true unknown)" '.workspaces += [$s]'
 epicview shop quick-checkout pay-button needs wS1 quick-checkout cart-total working wS2 quick-checkout card-errors working wS3 new-search search-index-impl quiet wS4 - lint-red working wS5 quick-checkout refund-flow working ""
 t0="$(ms_now)"; HERDR_PLUGIN_EVENT_JSON='{"event":"workspace_created"}' lists event; took=$(($(ms_now) - t0))
-check "a new space is in the list after at most 2 s ($took ms)" "yes" "$([ "$took" -le 2000 ] && echo yes || echo "no: $took ms")"
+check "a new space is in the list after at most $hl_max ms (2000 x $hl_slow; $took ms)" "yes" "$([ "$took" -le "$hl_max" ] && echo yes || echo "no: $took ms")"
 echo "     measured: new space $took ms"
 check_eq "the new task stands in its epic, also before the lane knows its space" "pay-button cart-total card-errors refund-flow search-index-impl lint-red" "$(hs '[.workspaces[] | select(.worktree.repo_name == "shop" and .worktree.is_linked_worktree) | .label] | join(" ")' | sed 's/cart-total card-errors/cart-total card-errors/')"
 check "with its icon" "├─   ● refund-flow" "$(draw 36)"
