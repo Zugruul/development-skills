@@ -40,7 +40,7 @@ To see one lane in full, `bash "../../scripts/lane.sh" show --lane <lane> --repo
 
 ## Optional: Herdr's tab bar and sidebar
 
-Offer these once; never edit the user's Herdr config yourself (only the skill `agents-sidebar-layout` writes there, and only the agents rows). In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
+Offer these once; never edit the user's Herdr config yourself (only the skill `agents-sidebar-layout` writes there, and only the agents rows). `/herdr-graph-engineering:settings` shows which of them are on. In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
 
 ```toml
 [[ui.tab_bar_right]]            # always-visible summary: 🔴 1 why-sync-slow  🟡 2  🟢 1

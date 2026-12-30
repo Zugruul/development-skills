@@ -119,9 +119,12 @@ settings_block() { # session
     pids+=("$!")
     bash "$HERE/feedback.sh" state --session "$1" </dev/null >"$t/$((i + 2))" 2>/dev/null &
     pids+=("$!")
+    # the display settings are in Herdr's config, not in the session file; no herdr: no line
+    { ! herdr_bin || bash "$HERE/herdr-lists.sh" status; } </dev/null >"$t/$((i + 3))" 2>/dev/null &
+    pids+=("$!")
     # only these: a bare wait also waits for a detached refresh or panel restore of this shell
     wait ${pids[@]+"${pids[@]}"}
-    for ((n = 1; n <= i + 2; n++)); do sed 's/^/  /' "$t/$n"; done
+    for ((n = 1; n <= i + 3; n++)); do sed 's/^/  /' "$t/$n"; done
     rm -rf "${t:?}"
 }
 

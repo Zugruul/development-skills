@@ -50,6 +50,10 @@ Every setting is **off by default**, except `auto-ask`, `wait-guard`, `auto-open
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then a decision of the orchestrator; the retry clock's note |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
 | `gh-log` | `HERDR_GRAPH_GH_LOG=on` | off | user (the environment of the loop and the scripts) | no | one line per gh call that runs, in `~/.local/state/herdr-graph/gh/calls.log`: the time, the caller, the first two gh arguments (`src/gh.sh`); to count the real calls |
+| `agents-list` | on (by priority, or node and step), own rows, off | off | this computer: Herdr's config | no | Herdr's agents list (`[ui.sidebar.agents]`): one line per agent, the orchestrator first, then by priority; or each agent's node and step |
+| `agents-sidebar-layout` | default, type, type-cli, own rows (also the node and step rows), status | default | this computer: Herdr's config | no | which rows the agents list has. Set it with the `agents-sidebar-layout` skill |
+| `spaces-list` | on, own rows, off | off | this computer: Herdr's config | no | Herdr's spaces list (`[ui.sidebar.spaces]`): each repository with its epics and their tasks |
+| `tab-bar` | on, own rows, off | off | this computer: Herdr's config | no | a summary of the lanes in Herdr's tab bar (`[[ui.tab_bar_right]]`) |
 
 The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the user. It may hold only the keys marked yes (`REPO_SETTING_KEYS` in `src/common.sh`); any other key there is ignored and said. Every session setting wins over it.
 
@@ -260,6 +264,14 @@ The directives read as a sentence. Case and extra spaces do not matter.
 ## `gate-policy`: Gate policy
 
 What must pass locally before a lane's agent pushes and reports done, and what must hold on GitHub before the lane is landable. Run the `gate-policy` skill (OpenCode names it `gate-policy`); it holds the steps. `status` prints one row per lane type and per lane with its own policy, each with the scope its value comes from; the SETTINGS block shows the same rows.
+
+## `agents-list`, `spaces-list`, `tab-bar`: Herdr's lists and tab bar
+
+These are text in the user's Herdr config, not in the session file: `session.sh setting` does not know them. **Never write that file**: show the text to add or remove, and where. Only the `agents-sidebar-layout` skill writes there, and only the agents rows: name it when the user asks for `agents-list`. `status`: `bash "../../scripts/herdr-lists.sh" status`.
+
+- **on**: follow "Optional: Herdr's tab bar and sidebar" in `../display/SKILL.md`, for the named table only. With "own rows", say first that the plugin's rows replace the user's in the two lists; a tab bar entry goes beside theirs.
+- **off**: the user removes that table, or puts their own rows back.
+- After either, the user runs `herdr server reload-config`.
 
 ## `ignore-ci`: Ignore CI
 

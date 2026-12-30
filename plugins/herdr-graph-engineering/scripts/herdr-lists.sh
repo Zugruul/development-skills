@@ -6,6 +6,9 @@
 # Usage:
 #   herdr-lists.sh config    prints the text that the user adds to Herdr's configuration, says when a rows
 #                            setting is there already, and how to go back to the plain lists. It writes nothing
+#   herdr-lists.sh status    the state of each display setting that the display skill offers, for the SETTINGS
+#                            block: on, own rows (of the user), off, or cannot read; then the layout
+#                            of the agents list (agents-sidebar-layout.sh status). It writes nothing
 #   herdr-lists.sh write     writes what changed: the texts and the order of the spaces, the agents list
 #   herdr-lists.sh startup   the same after a start of Herdr, which forgets the texts and the agents list
 #   herdr-lists.sh event     the same after an event of Herdr; a burst of events gives one pass and one more
@@ -21,23 +24,49 @@
 # Needs jq; the order and the agents list also need perl or node (hx_socket). bash 3.2, Linux, macOS, WSL.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-USAGE="herdr-lists.sh config | write | startup | event | agents"
+USAGE="herdr-lists.sh config | status | write | startup | event | agents"
 # shellcheck source=src/lists.sh
 . "$HERE/src/lists.sh"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 SOURCE="plugin:herdr-graph-engineering.graph" # the id of herdr-plugin.toml: Herdr takes the list back with the plugin
 cmd="${1:-}"
-case "$cmd" in config | write | startup | event | agents) ;; *) printf 'usage: %s\n' "$USAGE" >&2; exit 2 ;; esac
+case "$cmd" in config | status | write | startup | event | agents) ;; *) printf 'usage: %s\n' "$USAGE" >&2; exit 2 ;; esac
 [ $# -eq 1 ] || { printf 'usage: %s\n' "$USAGE" >&2; exit 2; }
 
 lists_config
 # off, and nothing of ours to take back: no process
-if [ "$cmd" != config ] && [ "$cmd" != agents ] && [ "$LISTS_SPACES$LISTS_AGENTS" = 00 ] && ! compgen -G "$STATE/lists/*.view" >/dev/null; then exit 0; fi
+if [ "$cmd" != config ] && [ "$cmd" != status ] && [ "$cmd" != agents ] && [ "$LISTS_SPACES$LISTS_AGENTS" = 00 ] && ! compgen -G "$STATE/lists/*.view" >/dev/null; then exit 0; fi
+
+if [ "$cmd" = config ] || [ "$cmd" = status ]; then
+    if ! command -v jq >/dev/null 2>&1 || ! command -v yq >/dev/null 2>&1; then echo "herdr-lists.sh $cmd needs jq and yq" >&2; exit 1; fi
+    note="" js='{}' bad=0
+    if [ -s "$LISTS_CFG" ]; then js="$(yq -p=toml -o=json '.' "$LISTS_CFG" 2>/dev/null)" || bad=1; fi
+fi
+
+if [ "$cmd" = status ]; then
+    all="AGENTS-LIST, SPACES-LIST, TAB-BAR"
+    # shellcheck disable=SC2016  # a jq program
+    if [ ! -e "$LISTS_CFG" ]; then echo "$all off (no Herdr config)"
+    elif [ "$bad" -eq 1 ] || ! jq -r '(.ui.sidebar // {}) as $s | ($s.agents // {}) as $a
+        | def has($re): tojson | test($re);
+          def state($on): if . == null then "off" elif $on then "on" else "own rows" end;
+        ([$a.rows_by_agent // {} | to_entries[] | select(.value | has("\\$task_step|\\$task_cli|\\$node|\\$step") | not) | .key]) as $own
+        | ([.ui.tab_bar_right // empty] | flatten) as $bar
+        | "AGENTS-LIST \($a.rows | state(has("\\$task_step|\\$task_cli|\\$node|\\$step"))) ("
+            + ($a.rows | if has("\\$task_step|\\$task_cli") then "by priority; " elif has("\\$node|\\$step") then "node and step; " else "" end)
+            + (if $own == [] then "" else "own rows for \($own | join(", ")); " end) + "Herdr\u0027s config)",
+          "SPACES-LIST \($s.spaces.rows | state(has("\\$epic_head|\\$epic_row"))) (Herdr\u0027s config)",
+          "TAB-BAR \(if $bar == [] then null else $bar end | state(has("status\\.sh.*--line"))) (Herdr\u0027s config)"' <<<"$js" 2>/dev/null; then
+        echo "$all cannot read Herdr's config as TOML"
+    fi
+    layout="$(bash "$HERE/agents-sidebar-layout.sh" status 2>/dev/null)"
+    case "$layout" in "CURRENT "*" ("*) layout="${layout#CURRENT }"; layout="${layout%% (*}" ;; *) layout="cannot read" ;; esac
+    echo "AGENTS-SIDEBAR-LAYOUT $layout (change: /herdr-graph-engineering:agents-sidebar-layout)"
+    exit 0
+fi
 
 if [ "$cmd" = config ]; then
-    if ! command -v jq >/dev/null 2>&1 || ! command -v yq >/dev/null 2>&1; then echo "herdr-lists.sh config needs jq and yq" >&2; exit 1; fi
-    note="" js='{}'
-    if [ -s "$LISTS_CFG" ] && ! js="$(yq -p=toml -o=json '.' "$LISTS_CFG" 2>/dev/null)"; then
+    if [ "$bad" -eq 1 ]; then
         note="CANNOT READ $LISTS_CFG as TOML. Look yourself for [ui.sidebar.spaces] and [ui.sidebar.agents] before you add the text."$'\n'
         js='{}'
     fi
