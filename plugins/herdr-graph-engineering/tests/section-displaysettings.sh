@@ -12,7 +12,8 @@ printf '{"agents":{}}\n' >"$DS_TMP/state.json"
 # ds SCRIPT ARG...: a script with the stub herdr and the temporary configuration
 ds() { local s="$1"; shift; (cd "$DS_TMP" && env -u HERDR_PANE_ID PATH="${DS_PATH:-$FIX/stub-herdr:$PATH}" HERDR_STUB_DIR="$DS_TMP" HERDR_CONFIG_PATH="$DS_CFG" \
     XDG_STATE_HOME="$DS_TMP/state" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
-ds_is() { check_eq "$1" "$2" "$(ds herdr-lists status)"; } # NAME LINES
+ds_is() { check_eq "$1" "$2" "$(ds herdr-lists status | grep -v '^AGENTS-SIDEBAR-LAYOUT')"; } # NAME LINES, without the layout
+ds_layout() { check_eq "$1" "AGENTS-SIDEBAR-LAYOUT $2 (change: /herdr-graph-engineering:agents-sidebar-layout)" "$(ds herdr-lists status | grep '^AGENTS-SIDEBAR-LAYOUT')"; } # NAME LAYOUT
 ds_text() { ds herdr-lists config | sed -n '/^\[ui\.sidebar\.spaces\]/,/^# end/p'; }
 DS_BAR='[[ui.tab_bar_right]]
 type = "command"
@@ -23,7 +24,7 @@ echo "== display settings: the state of each =="
 rm -f "$DS_CFG"
 out="$(ds herdr-lists status)"; rc=$?
 check_rc "no configuration file: exit 0" 0 "$rc"
-check_eq "no configuration file: one line, off" "AGENTS-LIST, SPACES-LIST, TAB-BAR off (no Herdr config)" "$out"
+check_eq "no configuration file: one line, off" "AGENTS-LIST, SPACES-LIST, TAB-BAR off (no Herdr config)" "$(head -1 <<<"$out")"
 check_eq "and no file is made" "no" "$([ -e "$DS_CFG" ] && echo yes || echo no)"
 DS_OFF="AGENTS-LIST off (Herdr's config)
 SPACES-LIST off (Herdr's config)
@@ -56,14 +57,32 @@ printf 'this is [not toml\n' >"$DS_CFG"
 out="$(ds herdr-lists status)"; rc=$?
 check_rc "not valid TOML: exit 0" 0 "$rc"
 DS_BAD="AGENTS-LIST, SPACES-LIST, TAB-BAR cannot read Herdr's config as TOML"
-check_eq "not valid TOML: one line, cannot read" "$DS_BAD" "$out"
+check_eq "not valid TOML: one line, cannot read" "$DS_BAD" "$(head -1 <<<"$out")"
 printf 'ui = "x"\n' >"$DS_CFG"
 ds_is "valid TOML that is no Herdr configuration: cannot read" "$DS_BAD"
+
+echo "== display settings: the layout of the agents list =="
+ds_layout "valid TOML that is no Herdr configuration" "cannot read"
+printf 'this is [not toml\n' >"$DS_CFG"
+ds_layout "not valid TOML" "cannot read"
+rm -f "$DS_CFG"
+ds_layout "no configuration file" default
+printf '[ui.sidebar.agents]\nrows = [["agent"]]\n' >"$DS_CFG"
+ds_layout "rows of the user" "own rows"
+while IFS='|' read -r n rows _; do
+    [ "$n" != default ] || continue
+    printf '[ui.sidebar.agents]\nrows = %s\n' "$rows" >"$DS_CFG"
+    ds_layout "the rows of $n" "$n"
+    check "and the agents list is on with them" "AGENTS-LIST on (by priority; " "$(ds herdr-lists status)"
+done < <(. "$PLUGIN/scripts/src/layouts.sh"; layouts_table)
+printf '[ui.sidebar.agents]\nrows = [["workspace", "$task_cli"]]\n' >"$DS_CFG"
+check "the program alone turns the agents list on too" "AGENTS-LIST on (by priority; " "$(ds herdr-lists status)"
 
 echo "== display settings: the SETTINGS block =="
 cp "$DS_TMP/on.toml" "$DS_CFG"
 out="$(ds resume --settings)"
 while IFS= read -r l; do check "resume.sh --settings prints: $l" "  $l" "$out"; done <<<"$DS_ON"
+check "and the layout with the command that changes it" "  AGENTS-SIDEBAR-LAYOUT type (change: /herdr-graph-engineering:agents-sidebar-layout)" "$out"
 check "after the other settings, which stay" "  FEEDBACK off" "$out"
 printf 'this is [not toml\n' >"$DS_CFG"
 out="$(ds resume --settings)"; rc=$?
@@ -75,6 +94,7 @@ for t in bash jq yq git; do ln -s "$(type -P "$t")" "$DS_TMP/bin/$t"; done
 out="$(DS_PATH="$DS_TMP/bin:/usr/bin:/bin" ds resume --settings)"; rc=$?
 check_rc "no herdr: exit 0" 0 "$rc"
 check_absent "no herdr: no display line" "TAB-BAR" "$out"
+check_absent "no herdr: no layout line" "AGENTS-SIDEBAR-LAYOUT" "$out"
 check "no herdr: the other settings are there" "  FEEDBACK off" "$out"
 check_absent "and no error" "No such file" "$out"
 
@@ -96,6 +116,7 @@ while IFS= read -r t; do
     check "herdr-lists.sh status reports it" "$(tr '[:lower:]' '[:upper:]' <<<"${n:-no name}") off" "$state"
 done <<<"$tables"
 check_absent "the settings skill holds no second copy of the text" "\$epic_head" "$st"
+check "the settings table has a row for the layout" "this computer: Herdr's config" "$(grep '^| `agents-sidebar-layout` |' <<<"$st")"
 check "it points to the display skill" "../display/SKILL.md" "$st"
 check "the display skill says where the state is" "herdr-graph-engineering:settings" "$di"
 
