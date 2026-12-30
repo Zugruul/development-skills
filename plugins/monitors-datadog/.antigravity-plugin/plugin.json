@@ -1,0 +1,25 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "monitors-datadog",
+    "displayName": "Monitors Datadog",
+    "version": "0.1.0",
+    "description": "Ready-made Datadog monitor lanes for herdr-graph-engineering: datadog-slo reads the selected SLOs through the user's own pup login, shows error budget left, state, burn and links, and raises findings on new breaches, low or fast-dropping budget and NO DATA. Generic filters and thresholds, no organization or personal data, a pup and login preflight, then two bounded SLO reads per check. Requires herdr-graph-engineering, pup, jq, yq and git.",
+    "suggestedPrompts": [
+        "List the Datadog monitor presets.",
+        "Start the datadog-slo monitor for the SLOs tagged env:prod.",
+        "Watch our SLO error budgets."
+    ],
+    "author": {
+        "name": "Leonardo Marcelino Vieira",
+        "url": "https://github.com/Zugruul/development-skills"
+    },
+    "repository": "https://github.com/Zugruul/development-skills",
+    "license": "MIT",
+    "keywords": [
+        "herdr",
+        "monitor",
+        "datadog",
+        "slo",
+        "presets"
+    ]
+}

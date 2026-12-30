@@ -90,6 +90,34 @@ The installer links the skills of every maintained plugin into `~/.config/openco
 
 OpenCode names a skill without its plugin: `herdr:worktree` is `worktree`. OpenCode also reads `.claude/skills` and `.agents/skills`. So when two plugins have a skill of one name, the installer installs the second as `<plugin>-<skill>`.
 
+### Antigravity (`agy`)
+
+Each plugin ships a native `.antigravity-plugin/plugin.json` manifest under `plugins/<name>/`. Point `agy plugin install` at the repository root (GitHub URL or local clone) to install all five plugins at once:
+
+```bash
+# Install all plugins from GitHub
+agy plugin install https://github.com/Zugruul/development-skills
+
+# Or install all plugins from a local checkout (root folder)
+agy plugin install /path/to/development-skills
+```
+
+To install a single plugin instead, point at its subfolder:
+
+```bash
+agy plugin install /path/to/development-skills/plugins/herdr
+```
+
+You can also load the local `plugins/` directory directly via `~/.gemini/config/plugins.json` (or `.agents/plugins.json` in a workspace):
+
+```json
+{
+  "entries": [
+    { "path": "/path/to/development-skills/plugins" }
+  ]
+}
+```
+
 ### Skill folders (all three clients)
 
 The same installer also serves Claude Code and Codex, in place of their marketplaces:
