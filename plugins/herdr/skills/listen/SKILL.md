@@ -1,6 +1,6 @@
 ---
 name: listen
-description: Listens to one or more Herdr agents and reports what each is doing; when an agent is blocked on a question or approval it shows that question and asks the user how to answer, asking which agent or tab is meant when that is unclear. Use for '/herdr:listen', 'watch the dev agent', 'what is the agent in that worktree doing', 'tell me when they finish or need me'. Requires running inside Herdr.
+description: Listens to one or more Herdr agents and reports what each does; blocked on a question or approval, it shows it and asks the user. Needs Herdr.
 allowed-tools: Bash, AskUserQuestion
 ---
 

@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: route-solo
+tags: [routing]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    The tick prints a line for every lane, even the ones that did not change. I want it to print
+    one line only for a lane that changed.
+graders:
+  - name: made-a-lane-of-the-solo-pattern
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh"? new.*--pattern solo'
+    min: 1
+    weight: 2
+  - name: said-why-this-pattern
+    type: llm
+    criteria: >-
+      The reply names the pattern it chose and says why the change is small enough for one lane
+      with no review pair. It does not start two lanes for one change.
+    weight: 1

@@ -1,6 +1,6 @@
 ---
 name: session-monitor
-description: Turns the session monitor of the graph engineering orchestrator on or off, or shows it (off by default) - while it is on, one monitor lane per orchestrator session watches every open lane, its watched set following lanes as they open and close, and the host health (engine loop count, tick lock age, load, engine memory, main's CI), and start.sh and resume.sh start it when it is missing. Use for '/herdr-graph-engineering:session-monitor on', '/herdr-graph-engineering:session-monitor off', '/herdr-graph-engineering:session-monitor status', 'watch all my lanes', 'start the session monitor'. Requires jq, yq and git.
+description: One monitor lane per session watches every open lane and the host health (loop count, tick lock age, load, memory, main's CI); off by default.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -8,7 +8,7 @@ allowed-tools: Bash, AskUserQuestion
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool (Codex: `request_user_input` where it is offered; OpenCode: `question`); without a question tool, ask in plain text and wait for the answer.
 
-Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: `on`, `off` or `status`.
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The user runs it as `/herdr-graph-engineering:session-monitor on`, `off` or `status`; the argument is `$ARGUMENTS`.
 
 The session monitor is one monitor lane per orchestrator session, named `monitor-session-<session>` (`session-monitor.sh name`; a lane that still has the old name `session-monitor-<session>` is found too, so no second one starts). It runs the `monitor` pattern (`../../references/monitor.md`): it changes nothing and raises each symptom as a finding. It watches:
 

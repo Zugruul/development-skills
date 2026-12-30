@@ -50,12 +50,12 @@ check_absent "no reader counts recorded_done any more" "recorded_done" "$(grep -
 
 echo "== olddone: the instructions point to the engine and the one rule =="
 
-od_doc="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md "$PLUGIN"/roles/*.md "$PLUGIN"/patterns/*.yaml 2>/dev/null)"
+od_doc="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}" "$PLUGIN"/roles/*.md "$PLUGIN"/patterns/*.yaml 2>/dev/null)"
 # the whole key only: an ingest board key such as --key statuses is another key
 check_absent "no instruction writes the old status" "--key status" "$(grep -oE -- '--key status([^[:alnum:]_-]|$)' <<<"$od_doc")"
 check_absent "no instruction runs the old cleanup check" "cleanup.sh check" "$od_doc"
-check "closing.md points to engine.sh close" "engine.sh close" "$(cat "$PLUGIN/references/closing.md")"
-check "and to the one definition-of-done rule" 'the `done` row of the `settings` skill' "$(cat "$PLUGIN/references/closing.md")"
+check "closing.md points to engine.sh close" "engine.sh close" "$(cat "$PLUGIN"/references/closing/*.md)"
+check "and to the one definition-of-done rule" 'the `done` row of the `settings` skill' "$(cat "$PLUGIN"/references/closing/*.md)"
 check_absent "resume.sh suggests no status write" "key status" "$(cat "$PLUGIN/scripts/resume.sh")"
 
 rm -rf "$OD_TMP"

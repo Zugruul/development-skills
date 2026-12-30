@@ -1,6 +1,6 @@
 ---
 name: agent
-description: Starts a coding agent in an existing Herdr pane and gives it its first prompt, handling the pane still being busy, the wait until the agent is idle, and name rules. Use for '/herdr:agent', 'start a codex agent in that pane', 'put a reviewer agent next to me', or as the agent-starting step of the worktree skill. Requires running inside Herdr.
+description: Starts a coding agent in an existing Herdr pane and gives it its first prompt, handling a busy pane and the wait until idle. Needs Herdr.
 allowed-tools: Bash, AskUserQuestion
 ---
 

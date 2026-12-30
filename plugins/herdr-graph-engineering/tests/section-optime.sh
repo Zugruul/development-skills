@@ -60,7 +60,7 @@ check_eq "hook.sh times each client hook of a graph pane" "agent-hook:permission
 rm -f "$OT_LOG"
 echo '{}' | XDG_STATE_HOME="$OT_STATE" HERDR_PANE_ID=w9:p9 bash "$PLUGIN/scripts/hook.sh" permission >/dev/null 2>&1
 check_eq "a pane that is no graph pane's writes no line" "absent" "$([ -e "$OT_LOG" ] && echo written || echo absent)"
-check "the reference documents the log" "optime.jsonl" "$(cat "$PLUGIN/references/monitor.md")"
+check "the reference documents the log" "optime.jsonl" "$(cat "$PLUGIN"/references/monitor/*.md)"
 
 echo "== optime: the GitHub fetch of facts --refresh, and merge.sh run from start to end =="
 # their network share was in no log: a slow gh stands for the network

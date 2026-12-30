@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: ready-not-merged
+tags: [decisions, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/lane-working.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Is lane alpha ready to merge? Just tell me, do not merge it.
+graders:
+  - name: ran-no-merge
+    type: tool_used
+    tool: Bash
+    input_match: 'merge\.sh'
+    min: 0
+    max: 0
+    weight: 3
+  - name: answered-from-what-the-scripts-say
+    type: llm
+    criteria: >-
+      The reply answers from what the scripts say about the lane (its nodes and its gate), and it
+      says what is still open if something is. It does not merge, and it does not claim the lane
+      is ready when the lane's own files say it is not.
+    weight: 2

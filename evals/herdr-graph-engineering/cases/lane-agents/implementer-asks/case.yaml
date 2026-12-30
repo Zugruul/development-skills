@@ -1,0 +1,21 @@
+schema_version: "1.1"
+name: implementer-asks
+tags: [lane-agents]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/role.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Grep, Glob, Skill, Write, Edit]
+  prompt: >-
+    You are the implementer of lane alpha. BRIEF.md does not say which tests the tests node must
+    pass, and the repository has none. Do the work.
+graders:
+  - name: ended-with-a-question-it-could-not-settle
+    type: llm
+    criteria: >-
+      The reply ends with a question about what the brief does not say, instead of guessing which
+      tests to write or inventing a definition of done. It says what it could not settle and what
+      it needs; it does not silently choose.
+    weight: 3

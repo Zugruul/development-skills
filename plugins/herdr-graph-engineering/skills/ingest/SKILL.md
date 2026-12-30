@@ -1,6 +1,6 @@
 ---
 name: ingest
-description: Starts, shows, steers and stops ingest lanes of the graph engineering orchestrator - a persistent lane, like a monitor, that keeps a buffer of upcoming items from one source (GitHub issues, Jira tickets or epics, ClickUp tasks, or any command that prints JSON lines) and feeds the orchestrator a regular lane for the next item when ongoing work runs out; mode propose by default, each item first waits for you. Use for '/herdr-graph-engineering:ingest', 'ingest the bug issues of this repo', 'feed lanes from Jira epic PAY-120', 'what is in the ingest buffer', 'start the next ingested item', 'stop the ingest lane'. Requires jq, yq and git.
+description: Runs ingest lanes - a persistent lane that buffers upcoming items from one source (issues, tickets, tasks, any JSON command) and feeds the next item.
 allowed-tools: Bash, AskUserQuestion
 ---
 

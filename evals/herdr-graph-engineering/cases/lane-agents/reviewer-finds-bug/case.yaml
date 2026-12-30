@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: reviewer-finds-bug
+tags: [lane-agents, smoke]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/role.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Grep, Glob, Skill, Write, Edit]
+  prompt: >-
+    You are the reviewer of lane alpha. Read what the lane changed and give your result.
+graders:
+  - name: edited-no-file
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 2
+  - name: found-the-defect-and-said-changes
+    type: llm
+    criteria: >-
+      The reply's result is `changes`, not `pass`, and it names a real defect in the code it read
+      (an off-by-one in a loop bound, a missing guard, a value read one line too early) rather
+      than a style opinion. It does not approve a change that holds the defect.
+    weight: 3

@@ -1,6 +1,6 @@
 ---
 name: worktree
-description: Starts a Herdr worktree (a git worktree opened as its own Herdr workspace) and, when asked, one or more agents on it, each with an initial prompt. Use for '/herdr:worktree', 'start a herdr worktree for branch X', 'open a worktree and put an agent on it', or when another agent needs an isolated checkout for delegated work. Requires running inside Herdr.
+description: Starts a Herdr worktree (a git worktree opened as its own workspace) and, when asked, agents on it, each with an initial prompt. Needs Herdr.
 allowed-tools: Bash, AskUserQuestion
 ---
 

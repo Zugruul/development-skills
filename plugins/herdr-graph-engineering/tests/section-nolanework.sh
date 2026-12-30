@@ -10,7 +10,7 @@ check "the orchestrate skill has the rule" "9. **You never run lane work yoursel
 check "it names the test commands" "\`tests/run-tests.sh\`, \`npm test\`" "$NL_SKILL"
 check "it delegates to the lane's agent or a new one" "or to a new agent (a temporary \`investigate\` lane)" "$NL_SKILL"
 check "a missed section goes to the gate" "lane.sh set --key gate" "$NL_SKILL"
-NL_RUN="$(cat "$PLUGIN/references/running.md")"
+NL_RUN="$(cat "$PLUGIN"/references/running/*.md)"
 check "running.md: never check a failure yourself" "**Never check a failure yourself.**" "$NL_RUN"
 check "running.md: a flaky failure is a gate retry" "A failure that looks flaky is a retry of the gate node" "$NL_RUN"
 check "gate-policy.md: the orchestrator runs no gate" "The orchestrator never runs tests, gates, builds or package managers in a lane checkout." "$(cat "$PLUGIN/references/gate-policy.md")"

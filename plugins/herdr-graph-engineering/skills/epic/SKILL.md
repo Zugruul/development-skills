@@ -1,6 +1,6 @@
 ---
 name: epic
-description: Makes, changes, shows and closes the epics and initiatives of the graph engineering lanes - an epic is one result that two or more lanes make, with a "done when" sentence, an initiative is the reason for several epics - puts a lane in an epic, and takes the last change back. Use for 'epic - faster checkout, done when a checkout takes under 2 seconds', 'initiative - sell more', '/herdr-graph-engineering:epic', 'move lane X to epic E', 'plan the epic E', 'park epic E', 'resume epic E', 'close epic E', 'merge epic A into B', 'epic E first', 'show the epics', 'which tasks belong together', 'undo the epic change'. Requires jq, yq and git.
+description: Makes, changes, shows and closes epics (one result two or more lanes make, with a done-when sentence) and initiatives (the reason for several epics).
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -78,8 +78,8 @@ Take a change back only when the user asks. Never run `undo` on your own: the la
 
 ## Close with proof
 
-When no lane of an epic is open or queued, its state is `closeable`: look for the proof of its "done when" sentence (`router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
+When no lane of an epic is open or queued, its state is `closeable`: look for the proof of its "done when" sentence (`../../references/router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
 
 ## The week of use
 
-`bash "../../scripts/epic.sh" week` shows the counts of each day, and the lanes with no epic. What you count, and when: `router.md`, "The week of use".
+`bash "../../scripts/epic.sh" week` shows the counts of each day, and the lanes with no epic. What you count, and when: `../../references/router.md`, "The week of use".

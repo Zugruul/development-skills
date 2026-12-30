@@ -81,7 +81,7 @@ HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w9"}' dc panel-action worktree-removed
 check "a removed worktree does not close a working lane" "open" "$(dcopen wk)"
 check "the panel action calls engine.sh close" 'engine.sh" close' "$(sed -n '/^worktree-removed)/,/;;/p' "$PLUGIN/scripts/panel-action.sh")"
 check_absent "and never lane.sh close" 'lane.sh" close' "$(sed -n '/^worktree-removed)/,/;;/p' "$PLUGIN/scripts/panel-action.sh")"
-recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' "$PLUGIN/references/closing.md")"
+recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' "$PLUGIN"/references/closing/*.md)"
 check "the adopt recipe closes with engine.sh close" 'engine.sh" close' "$recipe"
 check_absent "and never with lane.sh close" 'lane.sh" close' "$recipe"
 xprompt="$(grep -n "pressed close on it in the graph panel" "$PLUGIN/panel/src/source/effects.ts")"
@@ -89,7 +89,7 @@ xprompt="$(grep -n "pressed close on it in the graph panel" "$PLUGIN/panel/src/s
 check "the panel's [x] prompt closes with engine.sh close --yes" 'engine.sh close --lane ${lane} --repo ${root} --yes' "$xprompt"
 check_absent "and removes no worktree by hand" "remove its worktree" "$xprompt"
 check_absent "no prompt, skill or reference names lane.sh close" "lane.sh close" \
-    "$(cat "$PLUGIN/panel/src/source/effects.ts" "$PLUGIN/scripts/panel-action.sh" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md | sed 's/lane\.sh" close/lane.sh close/g')"
+    "$(cat "$PLUGIN/panel/src/source/effects.ts" "$PLUGIN/scripts/panel-action.sh" "$PLUGIN"/skills/*/SKILL.md "${REF_MD[@]}" | sed 's/lane\.sh" close/lane.sh close/g')"
 dc lane new --repo "$DC_REPO" --lane ad --pattern adopt --idea "what it did" >/dev/null
 dc lane node --repo "$DC_REPO" --lane ad --node work --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
 check "a finished adopt lane is done" "done" "$(yq -r .state "$DC_DIR/ad.yaml")"
@@ -106,7 +106,7 @@ check "the tick says who closes it" "WAIT iv is done; it stays until the user cl
 check "and the user's yes closes it" "CLOSED iv" "$(dc engine close --repo "$DC_REPO" --lane iv --yes 2>&1)"
 dc session autoclose off >/dev/null 2>&1
 check "the settings skill says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "references/closing.md says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/references/closing.md")"
+check "references/closing.md says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN"/references/closing/*.md)"
 
 
 echo "== directclose: a plan-only lane from a custom pattern never closes by itself (Item 4) =="

@@ -1,4 +1,4 @@
-// The CLOSED group's request to an orchestrator ("Closed lanes request v1", references/closing.md):
+// The CLOSED group's request to an orchestrator ("Closed lanes request v1", references/closing/04-closed-lanes-request.md):
 // a fixed set of short fields, no repository path, no lane name, no free text, so its size does
 // not grow with the lanes. The snapshot hash names every CLOSED lane of the view at the second
 // click; lane.sh clear-closed builds the same hash from the lane files and clears nothing when the

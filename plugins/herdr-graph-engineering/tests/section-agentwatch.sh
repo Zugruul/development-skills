@@ -58,7 +58,7 @@ A_SKEW=4000
 check_absent "no call runs (prose last): nothing" "long-call" "$(aw engine tick --repo "$A_REPO" --lane aw)"
 
 echo "== agentwatch: the roles and the docs say it =="
-check "the orchestrate skill names the events" "steer-unread" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "the orchestrate skill names the events" "steer-unread" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 
 rm -rf "${A_TMP:?}" "${A_STEERS:?}"
 unset -f aw aagent

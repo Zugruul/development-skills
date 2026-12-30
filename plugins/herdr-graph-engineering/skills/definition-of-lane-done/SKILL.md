@@ -1,6 +1,6 @@
 ---
 name: definition-of-lane-done
-description: Sets what done means for graph engineering lanes - for this session, this repository (private or committed for the team) or all repositories - with a short dialog that ends in done.sh. Use for '/herdr-graph-engineering:definition-of-lane-done', 'lanes are done when merged', 'require the review bot', 'show the definition of done'. Requires jq, yq and git.
+description: Sets what done means for lanes, per session, repository or all, ending in done.sh. Use for 'lanes are done when merged', 'require the review bot'.
 allowed-tools: Bash, AskUserQuestion
 ---
 

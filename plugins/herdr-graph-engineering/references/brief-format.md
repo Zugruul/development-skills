@@ -62,7 +62,7 @@ Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 
 ## Plan files
 
-Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running.md, "The approval question"); a plan without them still works, through its fallbacks. No section is required: use the ones that fit the plan, and leave the rest out. Other headings (`## Answer`, `## Evidence`, `## Unknowns`, `## Action items`) are fine too.
+Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running/04-when-an-event-arrives.md, "The approval question"); a plan without them still works, through its fallbacks. No section is required: use the ones that fit the plan, and leave the rest out. Other headings (`## Answer`, `## Evidence`, `## Unknowns`, `## Action items`) are fine too.
 
 ```markdown
 # <the plan's title>

@@ -323,7 +323,7 @@ else
 fi
 
 echo "-- the docs of phase 3"
-REF="$(cat "$PLUGIN/references/data-rules.md")"
+REF="$(cat "$PLUGIN"/references/data-rules/*.md)"
 check "reference: a section on agent profiles at start" "## Agent profiles at start" "$REF"
 check "reference: kind.sh --data" "kind.sh --data" "$REF"
 check "reference: the commands list pick" "data-rules.sh pick --kind" "$REF"
@@ -334,7 +334,7 @@ check "reference: the NEEDS YOU items" "Profile not verified" "$REF"
 check "reference: phase 3 is released" "3. **Profiles at agent start.** Released" "$REF"
 check "reference: phase 4 is this release" "4. **Ingest marks and the intake sanitizer.** This release" "$REF"
 check "the rule file: a second opinion of a marked lane runs on an allowed profile" "only on an allowed profile" "$(cat "$PLUGIN/references/needs-person.md")"
-SO="$(sed -n '/^### Second opinions/,/^## /p' "$PLUGIN/references/data-rules.md")"
+SO="$(sed -n '/^### Second opinions/,/^## /p' "$PLUGIN"/references/data-rules/*.md)"
 for t in "protected/verify/<agent name>.json" "remove that file before" "wait.sh" "--timeout 30 --file" '"result": "VERIFIED"' '"profile": "<the PROFILE'; do
     check "reference: second opinions name: $t" "$t" "$SO"
 done

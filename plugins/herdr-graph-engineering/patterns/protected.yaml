@@ -1,5 +1,5 @@
 # A protected request: the orchestrator, on a profile that may not read a marked source or vendor,
-# asks for data with no lane of its own (references/data-rules.md, "Protected requests"). Only
+# asks for data with no lane of its own (references/data-rules/08-data-requests.md). Only
 # data-rules.sh protected-request makes this lane: it marks the lane with the source's tags, gives it
 # the orchestrator's workspace, and raises the data request on its one node. The node is a human node
 # that the engine never asks: it runs from the start and waits for the request. On the hand-off its

@@ -33,7 +33,7 @@ check "regenerate-standup: runs the summary since the start or a day" 'standup s
 check "regenerate-standup: a project is left out only on the user's word" "ask the user before you leave it out" "$rs"
 check "regenerate-standup: never deletes a lane file or an archive line" "never deletes or edits a lane file" "$rs"
 check "regenerate-standup: says how to see it in the panel" "standup settings --repo <repository> --since start" "$rs"
-check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 
 py="$(find "$PLUGIN" -name '*.py' -not -path '*/node_modules/*' | sed "s#^$PLUGIN/##")"  # panel/node_modules is never committed (the bundle is); a package there may carry Python
 check_rc "no Python files in the plugin" 0 "${#py}"
@@ -58,7 +58,7 @@ for r in "$PLUGIN"/roles/*.md; do
     done
 done
 
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 for dep in worktree agent prompt listen; do
     check "orchestrate: uses the herdr $dep skill" "herdr:$dep" "$orch"
 done
@@ -80,7 +80,7 @@ check "display: toggles the Herdr panel" "herdr plugin action invoke herdr-graph
 check "display: falls back to text" 'bash "../../scripts/status.sh" --text' "$dsp"
 check "display: never edits the user's Herdr config" "never edit the user's Herdr config yourself" "$dsp"
 check "orchestrate: offers the panel install and asks first" "run it only if the user says yes" "$orch"
-check "orchestrate: keeps the sidebar tokens current" 'status.sh" --tokens' "$orch"
+check "orchestrate: keeps the sidebar tokens current, in the report's own call" 'status.sh" --text --tokens' "$orch"
 check "orchestrate: panel answers count as chat answers" "Answer for lane <lane>" "$orch"
 check "orchestrate: lane.sh answer only for a recorded question (review round 4)" 'A `recorded question <id>`: record it (`lane.sh answer --id <id>`)' "$orch"
 check "orchestrate: a live ask or a legacy item is never lane.sh answer" 'A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`' "$orch"
@@ -129,7 +129,7 @@ check "brief format: a false premise means stop and ask" "stop and ask" "$bf"
 check "brief format: the exact gate command" "exact gate command" "$bf"
 check "brief format: sections may be added or skipped" "Out of scope" "$bf"
 check "brief format: role-specific parts keep their own reference" "review-brief.md" "$bf"
-check "orchestrate: briefs follow the brief format" "../../references/brief-format.md" "$orch"
+check "orchestrate: briefs follow the brief format" "\`../../references/brief-format.md\`" "$orch"
 check "readme: names the brief format" "references/brief-format.md" "$(plugin_docs)"
 
 echo "== lint: reviews keep the grouped format =="

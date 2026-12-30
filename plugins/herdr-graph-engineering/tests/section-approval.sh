@@ -151,8 +151,8 @@ check "Approve, the option label, approves" "APPROVE" "$(pa plan-view answer --l
 check "Request changes: <why> is a change request with the why" "REQUEST CHANGES split the step" "$(pa plan-view answer --lane ap --dir "$P_TMP/reports" --text "Request changes: split the step")"
 check "other text stays a change request" "REQUEST CHANGES approve later" "$(pa plan-view answer --lane ap --dir "$P_TMP/reports" --text "approve later")"
 
-check "running.md records it with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN/references/running.md")"
-check "a view option is never an --option" "never an --option" "$(cat "$PLUGIN/references/running.md")"
+check "running.md records it with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN"/references/running/*.md)"
+check "a view option is never an --option" "never an --option" "$(cat "$PLUGIN"/references/running/*.md)"
 
 export XDG_STATE_HOME="$P_STATE_OLD"
 rm -rf "${P_TMP:?}"

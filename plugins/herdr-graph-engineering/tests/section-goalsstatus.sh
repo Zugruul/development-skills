@@ -86,7 +86,7 @@ out="$(og resume --repo "$O_REPO" 2>/dev/null)"
 check "resume.sh shows each open goal from the lane file" "  goal: d (open): outside" "$out"
 
 echo "== goals: the skill and the docs record them =="
-sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "${REF_MD[@]}")"
 check "a node start records its goal and its own output file" '--status running --agent <agent name> --tab <its tab id> --goal "<goal>" --output <output_path>' "$sk"
 check "with one output file for each goal" '<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md' "$sk"
 check "the goal says what is true when the work ends" "one sentence that says what is true when the work ends" "$sk"

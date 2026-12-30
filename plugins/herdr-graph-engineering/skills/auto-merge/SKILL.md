@@ -1,6 +1,6 @@
 ---
 name: auto-merge
-description: Turns auto-merge on or off for the graph engineering orchestrator (off by default), for this session, one repository or one lane - while it is on, the orchestrator may merge a lane's pull request after its gate and reviews pass; while it is off, a finished lane is reported as ready to merge. Use for '/herdr-graph-engineering:auto-merge on', '/herdr-graph-engineering:auto-merge off', 'turn auto-merge on for this lane'. Requires jq, yq, git and gh.
+description: Lets the orchestrator merge a lane's pull request once its gate and reviews pass (off by default); off, a finished lane is ready to merge.
 allowed-tools: Bash, AskUserQuestion
 ---
 

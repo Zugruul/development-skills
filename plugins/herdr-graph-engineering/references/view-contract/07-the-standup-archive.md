@@ -1,0 +1,15 @@
+## The standup archive
+
+Older standups do not grow the views. `lane.sh standup archive --run` (the engine runs it at the first tick of each local day, recorded in `standup-archive.day`) moves two things out of the current part, never deleting them:
+
+- An entry of a lane file (open, CLOSED or cleared) that is shared (at or before `standup.shared`) or whose local day is before the window (today minus `STANDUP_SUMMARY_DAYS`). A lane keeps the newest entry of each type while it runs or while that entry is in the window, and its newest `title`: the summary reads the status, the now line and the done lines from them. The lane file records `standup.archived` (`n`, the count; `top`, the highest archived id, so an id is never used twice; `at`). Monitor and ingest lanes are never archived.
+- A summary day before the window that no run archived yet, with its done lines.
+
+An archived entry record names its item's `repo` and `project`, and an archived day keeps its done lines as the summary had them. `lane.sh standup archive` groups the archive the same way (`groups`, one heading per group, then its days); a record from before the groups counts for the repository of the lane folder, with no project.
+
+Both go to `standup-archive.jsonl` beside the lane files, one record a line, appended and never rewritten (`kind` `entry`, `day` or `run`). A second run changes nothing. `standup-archive.json` holds the counts that `view-standup.json` shows. The view of a lane (`view.json` `standup`) holds only its current entries.
+
+The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileFacts`), oldest first. Only `engine.sh` `own_pr` writes it, after its identity checks, and an entry is never removed. A lane without it counts `facts.pr`. A pull request that the lane only mentions (`facts.mentioned`) never counts.
+
+The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
+

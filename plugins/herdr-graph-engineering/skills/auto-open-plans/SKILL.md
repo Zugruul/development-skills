@@ -1,6 +1,6 @@
 ---
 name: auto-open-plans
-description: Turns auto-open-plans on or off for the graph engineering orchestrator (off by default), for this session, one repository or one lane - while it is on, a lane's finished plan opens in the browser once per revision as soon as its NEEDS YOU item is recorded, never while AFK is on. Use for '/herdr-graph-engineering:auto-open-plans on', '/herdr-graph-engineering:auto-open-plans off', '/herdr-graph-engineering:auto-open-plans status', 'open plans in my browser'. Requires jq, yq and git.
+description: Opens a lane's finished plan in the browser once per revision when its NEEDS YOU item is recorded (off by default, never under AFK).
 allowed-tools: Bash, AskUserQuestion
 ---
 

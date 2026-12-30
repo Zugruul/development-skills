@@ -1,6 +1,6 @@
 ---
 name: auto-compact
-description: Turns auto-compaction of the graph engineering orchestrator's chat on or off, or shows it - on compacts the chat by itself at a share of its context, 40% recommended, so it stays fast and the state files carry the work; only the orchestrator, lane agents keep the default. Use for '/herdr-graph-engineering:auto-compact on', '/herdr-graph-engineering:auto-compact on 40', '/herdr-graph-engineering:auto-compact off', '/herdr-graph-engineering:auto-compact status', 'compact at 40%'. Requires jq.
+description: Compacts the orchestrator's chat by itself at a share of its context, 40% recommended; lane agents keep the default. Use for 'compact at 40%'.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -8,7 +8,7 @@ allowed-tools: Bash, AskUserQuestion
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text with lettered options, end your turn and wait.
 
-Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: `on` with an optional percentage (1 to 100), `off`, or `status`.
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The user runs it as `/herdr-graph-engineering:auto-compact <argument>`; the argument is `$ARGUMENTS`: `on` with an optional percentage (1 to 100), `off`, or `status`.
 
 The orchestrator's chat compacts by itself at a share of its context: early and often, so it stays fast, and the state files, not the chat, carry the work. **40% is the recommendation for the orchestrator.** Only the orchestrator: lane agents keep the default (they start in their own worktrees). The setting lives in **the folder the orchestrator starts in** (its local settings), never the global settings of the user. A plugin cannot set it by itself: the client reads it from its environment or a settings file.
 

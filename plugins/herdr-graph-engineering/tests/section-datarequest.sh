@@ -444,7 +444,7 @@ check_absent "view: and its lane needs nothing from the user" "NEED DATA" "$(jq 
 check "view: the standing-rule lane waits for data" "waits for data s1-dr1" "$(jq -r '.next_step.waits_for // ""' <<<"$ve")"
 check_eq "view: the entry matches the contract (lane)" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def lane -f "$PLUGIN/tests/view-schema.jq" <<<"$ve" 2>&1)"
 check_rc "view: the schema names data_requests" 0 "$(jq -e '."$defs".lane.properties.data_requests' "$PLUGIN/references/view.schema.json" >/dev/null 2>&1; echo $?)"
-check "view: the contract names data_requests" "data_requests" "$(cat "$PLUGIN/references/view-contract.md")"
+check "view: the contract names data_requests" "data_requests" "$(cat "$PLUGIN"/references/view-contract/*.md)"
 
 echo "-- the guard: a lane agent never decides a data request"
 gin() { jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}'; }

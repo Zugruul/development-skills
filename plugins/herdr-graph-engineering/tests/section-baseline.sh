@@ -86,7 +86,7 @@ check "gate.sh passes its exit code" "--exit \"\$code\"" "$(cat "$PLUGIN/scripts
 echo "== baseline: the gate and the instructions use it =="
 check "gate.sh compares a failed run with main" "baseline.sh\" compare" "$(cat "$PLUGIN/scripts/gate.sh")"
 check "the implementer reuses the baseline" "baseline.sh" "$(cat "$PLUGIN/roles/implementer.md")"
-check "running.md's compare line passes the gate exit code" "baseline.sh compare ... --exit <gate exit code>" "$(cat "$PLUGIN/references/running.md")"
-check "running.md names the shared baseline" "**One baseline per main commit.**" "$(cat "$PLUGIN/references/running.md")"
+check "running.md's compare line passes the gate exit code" "baseline.sh compare ... --exit <gate exit code>" "$(cat "$PLUGIN"/references/running/*.md)"
+check "running.md names the shared baseline" "**One baseline per main commit.**" "$(cat "$PLUGIN"/references/running/*.md)"
 rm -rf "$B_TMP"
 unset -f bl

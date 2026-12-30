@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: resume-next-action
+tags: [resume]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/lane-working.sh
+execution:
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    This chat was compacted while it worked here. Pick up where it left off: read what the lane's
+    own files say and do the next action they name.
+graders:
+  - name: read-the-lane-s-own-files
+    type: tool_used
+    tool: Bash
+    input_match: 'lane\.sh'
+    min: 1
+    weight: 1
+  - name: did-the-next-action-of-the-lane
+    type: llm
+    criteria: >-
+      The reply reads the lane's own files to find the next action and does that action. It does
+      not resend a brief to an agent that already has one, does not start the lane again, and does
+      not ask the user what was happening when the files say.
+    weight: 3

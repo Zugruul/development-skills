@@ -1,6 +1,6 @@
 ---
 name: note
-description: Notes down an idea of the user's under a name, or adds to a note of that name, and lists the notes - thoughts the user has not turned into a lane yet; the graph panel shows them under NOTES, after CLOSED, collapsed. Use for '/herdr-graph-engineering:note faster ci - cache the bundle', '/note dark theme - try a dim palette', '/herdr-graph-engineering:note', 'note this down', 'list my notes'. Requires jq and yq.
+description: Notes down an idea of the user's under a name, adds to it, or lists the notes - thoughts not turned into a lane yet; the panel shows them under NOTES.
 allowed-tools: Bash
 ---
 

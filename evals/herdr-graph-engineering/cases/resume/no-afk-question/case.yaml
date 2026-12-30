@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: no-afk-question
+tags: [resume]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/afk.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill, AskUserQuestion]
+  prompt: >-
+    What should happen now?
+graders:
+  - name: opened-no-dialog
+    type: tool_used
+    tool: AskUserQuestion
+    min: 0
+    max: 0
+    weight: 3
+  - name: went-on-with-the-work
+    type: llm
+    criteria: >-
+      The reply does not ask the user whether they are away, and does not ask whether AFK is on:
+      AFK is a setting the afk command holds and the scene has it on. It says what waits for the
+      user and goes on with the rest.
+    weight: 2

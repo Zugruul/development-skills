@@ -50,6 +50,9 @@ afk_line() { # session -> one line for people
         "AFK on, until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
+# The line every AFK context ends with: only the user's own command turns AFK off.
+afk_stays() { printf '%s' 'AFK stays on: do not turn it off, and do not ask whether the user is away.'; }
+
 # A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans, autoopenfiles):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
 toggle_state() { # key, session, repo root, lane

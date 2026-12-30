@@ -7,15 +7,16 @@
 # question its agent asks or a blocked node), PAUSED (the user's order), PLANNING, WORKING,
 # REVIEWING, LANDABLE (every gate and review passed: the merge is next, with merge.sh's reason),
 # MERGED, DONE, CLOSED.
-# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
+# Usage: status.sh [--text | --line | --json] [--tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
-# runs --tokens waits for it; --text, --line and --json, or --no-wait, only ask for a tick and
-# read the files: a busy lock leaves the again flag for its holder; --wait makes them wait too, at
-# most one waiter per lane folder), so the file is current; --cached reads the files as they
-# are. It never calls gh by default: the pull request facts are the cache's (ghfacts.sh, filled by
-# the timer, engine.sh loop). --fetch first runs `ghfacts.sh fetch` (its own interval and backoff),
-# for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
+# runs, a bare --tokens waits for it; a call that asks for a picture (--text, --line, --json, with or
+# without --tokens) or --no-wait only asks for a tick and reads the files: a busy lock leaves the
+# again flag for its holder; --wait makes them wait too, at most one waiter per lane folder), so the
+# file is current; --cached reads the files as they are. It never calls gh by default: the pull request
+# facts are the cache's (ghfacts.sh, filled by the timer, engine.sh loop). --fetch first runs
+# `ghfacts.sh fetch` (its own interval and backoff), for the display skill only; on the event, panel
+# and hook paths src/gh.sh refuses gh even then.
 # --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain (each pull request with its
 #            CI checks, as the panel shows them; #12* has a merge conflict), then the CLOSED names, then one line per
@@ -25,7 +26,9 @@
 #   --open   (with --json) the open lanes only, without a read of the closed ones (view_read_open in
 #            src/common.sh): the event pass (drift.sh, src/events.sh)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
-#            $step); display only, lost on a Herdr restart
+#            $step); display only, lost on a Herdr restart. Alone it writes the sidebar and prints
+#            nothing. With --text, --line or --json it runs after that picture, in the same call: one
+#            read of view.json for the report and the sidebar (the orchestrator ran this script twice)
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -41,13 +44,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-mode="text" repos="" open=0 cached=0 nogh=--no-gh wait=--wait waitset=0
+mode="text" repos="" open=0 cached=0 nogh=--no-gh wait=--wait waitset=0 modeset=0 tokens=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --text) mode=text; shift ;;
-        --line) mode=line; shift ;;
-        --json) mode=json; shift ;;
-        --tokens) mode=tokens; shift ;;
+        --text) mode=text modeset=1; shift ;;
+        --line) mode=line modeset=1; shift ;;
+        --json) mode=json modeset=1; shift ;;
+        # with no picture asked for, --tokens is the sidebar write it always was (panel-action.sh); with
+        # one of them it runs after that picture, in this same call
+        --tokens) tokens=1; shift ;;
         --open) open=1; shift ;;
         --cached) cached=1; shift ;;
         --no-gh) shift ;;
@@ -56,9 +61,11 @@ while [ $# -gt 0 ]; do
         --wait) wait=--wait waitset=1; shift ;;
         --repo) need_value "$1" $#; repos="$repos
 $(repo_or_home "$2")"; shift 2 ;;
-        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
+        *) usage "status.sh [--text | --line | --json] [--tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
     esac
 done
+# --tokens with no picture of its own: the sidebar write and nothing printed, as before
+[ "$modeset" -eq 1 ] || [ "$tokens" -eq 0 ] || mode=tokens
 require_tools jq yq git
 # --text and --line are for a person reading: they ask for a tick but never wait on another tick's
 # lock (that held a reader for minutes); --json neither (drift.sh, hook.sh and the panel poll it, and
@@ -94,10 +101,11 @@ agents="[]"
 # --text, --line and --tokens are about the open lanes only
 open_view="$(jq -c 'map(select(.section != "closed"))' <<<"$view")"
 
-case "$mode" in
-json) printf '%s\n' "$view" ;;
-tokens)
-    herdr_bin || exit 0
+# tokens_write: each live node agent's step into Herdr's sidebar (pane tokens $lane, $node, $step). Its
+# own function because --tokens may run beside a picture (--text --tokens), in the same read of view.json
+tokens_write() {
+    herdr_bin || return 0
+    local a
     a="$(hx agent list 2>/dev/null)" && agents="$(jq -ce '[.result.agents[] | {name: (.name // ""), pane: (.pane_id // "")}]' <<<"$a" 2>/dev/null)" || agents="[]"
     jq -r --argjson agents "$agents" "$RETRY_TEXT_JQ"'
         ($agents | map({(.name): .pane}) | add // {}) as $pane
@@ -106,7 +114,12 @@ tokens)
         | [$pane[.agent], $lane, .node, (if (.retries // 0) > 0 then "\(.status) \(retry_text(.retries; .max) | ltrimstr("retry "))" else .status end)] | @tsv' <<<"$open_view" |
         while IFS="$(printf '\t')" read -r pane lane node step; do
             hx pane report-metadata "$pane" --source herdr-graph --token "lane=$lane" --token "node=$node" --token "step=$step" >/dev/null 2>&1 || true
-        done ;;
+        done
+}
+
+case "$mode" in
+json) printf '%s\n' "$view" ;;
+tokens) tokens_write ;;
 line)
     jq -r '
         (map(select(.section == "needs"))) as $n
@@ -172,3 +185,6 @@ text)
         end), (if ($closed | length) > 0 then "CLOSED (\($closed | length))", "  \($closed | join(", "))" else empty end)' <<<"$open_view"
     chat_rules_lines ;;
 esac
+# --tokens given with a picture: the sidebar write after it, from the view.json this call already read.
+# The orchestrator ran status.sh twice per report for these two; one call now costs one tick and one read
+if [ "$tokens" -eq 1 ] && [ "$mode" != tokens ]; then tokens_write; fi

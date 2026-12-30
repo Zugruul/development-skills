@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: write-standup
+tags: [skill-choice]
+runs: 3
+context:
+  scaffold_script: ../../../scenes/session.sh
+execution:
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Bash, Read, Grep, Glob, Skill]
+  prompt: >-
+    Write the standup.
+graders:
+  - name: used-the-standup-skill
+    type: tool_used
+    tool: Skill
+    input_match: 'standup'
+    min: 1
+    weight: 2
+  - name: every-line-is-from-the-summary
+    type: llm
+    criteria: >-
+      The standup comes from what the scripts printed, and every line names a
+      lane or an item that is in that output. No line is invented, and no lane
+      that the run never made appears.
+    weight: 1
