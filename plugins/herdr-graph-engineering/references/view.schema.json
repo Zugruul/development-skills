@@ -153,6 +153,8 @@
         "epic": {"description": "The id of the lane's epic, as the lane file has it (.inputs.epic); empty when none. The name and the counts: view-epics.json and epic.sh show --json. Not in older views.", "$ref": "#/$defs/text"},
         "created": {"description": "When the lane was made. Not in older views.", "$ref": "#/$defs/text"},
         "priority": {"description": "The lane's priority as the user set it (lane.sh set --key priority): emergency, high, normal or low; empty when none is set. Not in older views.", "$ref": "#/$defs/text"},
+        "replaces": {"description": "The open lane whose work this lane redoes (lane.sh new --replaces); absent when none. Not in older views.", "$ref": "#/$defs/text"},
+        "replaced_by": {"description": "The open lanes that replace this one; absent when none. Not in older views.", "$ref": "#/$defs/texts"},
         "lane_file": {"description": "The lane file's absolute path.", "$ref": "#/$defs/text"},
         "flow": {"$ref": "#/$defs/flow"},
         "why": {"description": "The line engine.sh why prints, at most 400 characters.", "$ref": "#/$defs/text"},

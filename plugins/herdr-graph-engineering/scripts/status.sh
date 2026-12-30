@@ -163,7 +163,13 @@ text)
                     + (if $f.summary != "" then ": \($f.summary)" else "" end)
                     + (if $f.ref != "" then "\n    report: \($f.ref)" else "" end)
                     + "\n    fix: \($f.fix.text)" end) end;
-        def row: "  \(.lane)  \(.pattern)  \(chain)" + monline + goalline
+        # under a lane that another one replaces: the new lane with its state, NEEDS YOU mark and pull requests, as
+        # the panel (panel/src/model/rows.ts replacedLine). The new lane keeps its own row in its own section
+        def replaced($all): . as $l | (.replaced_by // []) | map(. as $n | ([$all[] | select(.root == $l.root and .lane == $n)][0]) as $new
+            | "\n    ↳ replaced by \($n)" + (if $new == null then "" else
+                " · " + (if $new.section == "needs" then "\($new.base_section // "working") · NEEDS YOU" else $new.section end)
+                + (($new.prs // []) | map(" · #\(.number)") | join("")) end)) | join("");
+        def row($all): "  \(.lane)  \(.pattern)  \(chain)" + replaced($all) + monline + goalline
                  + (if (.model // "") != "" then "\n    model: \(.model)" else "" end)
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if (.waiting_merge // "") != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
@@ -177,11 +183,11 @@ text)
                  + ([.nodes[] | select(.ref != "" and (.ref | test("/")))] | map("\n    \(.node): \(.ref)") | join(""))
                  + "\n    last: \(.last)"
                  + (.prs | map("\n    pr: #\(.number)\(if .conflict == true then "*" else "" end) \(prword)\(checkword) \(.url)") | join(""));
-        (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
+        (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else . as $all |
         ([["needs", "NEEDS YOU"], ["monitoring", "MONITORING"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]
          | [.[] | select(.section == $k)] | select(length > 0)
-         | "\($t) (\(length))", (.[] | row))
+         | "\($t) (\(length))", (.[] | row($all)))
         end), (if ($closed | length) > 0 then "CLOSED (\($closed | length))", "  \($closed | join(", "))" else empty end)' <<<"$open_view"
     chat_rules_lines ;;
 esac

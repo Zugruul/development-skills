@@ -173,6 +173,7 @@ check "--timeout is taken as given" "FAIL hold: timed out after 1 s" "$out"
 out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=1 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 hold 2>&1)"
 check "HERDR_GRAPH_TEST_TIMEOUT is taken as given" "FAIL hold: timed out after 1 s" "$out"
 # a section gets the same factor: 1 on a host of normal speed, so its own time limits stay as written there
+# shellcheck disable=SC2016  # the section that it writes expands the variable
 printf 'check "factor" "x" "x"; echo "factor ${HERDR_GRAPH_TEST_SLOW:-none}"\n' >"$TJ_P/tests/section-slow.sh"
 for v in "0 1" "2 1" "5 1" "6 2" "15 3" "90 4"; do
     check "a process start of ${v% *} ms: the section gets the factor ${v#* }" "factor ${v#* }" "$(tj_run HERDR_GRAPH_TEST_SPAWN_MS="${v% *}" bash "$TJ_P/tests/run-tests.sh" --jobs 1 slow 2>&1 | grep '^factor')"

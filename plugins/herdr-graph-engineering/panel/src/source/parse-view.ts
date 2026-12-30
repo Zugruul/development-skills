@@ -483,6 +483,8 @@ function toLane(raw: unknown): Lane | null {
     ...(str(raw['epic']) ? {epic: str(raw['epic'])} : {}),
     ...(str(raw['created']) ? {created: str(raw['created'])} : {}),
     ...(str(raw['priority']) ? {priority: str(raw['priority'])} : {}),
+    ...(str(raw['replaces']) ? {replaces: str(raw['replaces'])} : {}),
+    ...(Array.isArray(raw['replaced_by']) ? {replaced_by: raw['replaced_by'].filter((n): n is string => typeof n === 'string')} : {}),
     ...(Array.isArray(raw['orchestrators']) ? {orchestrators: raw['orchestrators'].filter(isObject).map(parseOrchestrator).filter((o): o is Orchestrator => o !== null)} : {}),
     ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
       ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),

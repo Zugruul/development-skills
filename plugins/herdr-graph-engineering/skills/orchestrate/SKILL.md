@@ -84,6 +84,7 @@ Run `bash "../../scripts/status.sh" --text`. Take over every open lane whose `ow
    An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
    A browser check adds `--input url=<url> --not-production "<the user's words>"` (../../references/running/05-browser-check.md).
    A review passes `--input pr=<url>`; a [ticket](../../README.md#tickets) `--input ticket=<id>`, an epic `--input epic=<id>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
+   A lane that redoes another lane's work: start its name with the old lane's name and pass `--replaces <old lane>` (later: `lane.sh set --key replaces`).
    Every `lane.sh new` passes `--input epic=<id>` or `--input epic=none` (../../references/router.md, "The epic of a new lane"). `EPIC CHOSEN` and `NO EPIC FIT`: that section.
 
 ## 3. The loop: `engine.sh tick`, then its lines

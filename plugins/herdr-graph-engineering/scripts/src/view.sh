@@ -1227,7 +1227,7 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: ((($l.queue.after // "user") | start_text) + ($l | never_text)),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""), priority: ($l.priority // ""),
+             section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""), priority: ($l.priority // ""), replaces: ($l.replaces // ""),
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
              # the standup timeline (src/standup.sh): the entries, In progress, the shared marker and the
              # count after it (B), or of every entry when never shared (A)
@@ -1337,6 +1337,14 @@ view_build() {
     # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
             | "queue \(.pos)/\(.of)"][0] // "")})' <<<"$view")"
+
+    # a lane that replaces another one (lane.sh new --replaces): both name each other, only while both are open
+    if v2="$(jq -c '([.[] | select(.section != "closed") | {root, lane, replaces}]) as $open
+        | map(. as $l | (.replaces // "") as $old | del(.replaces)
+            | if .section == "closed" then . else
+                (if $old != "" and any($open[]; .root == $l.root and .lane == $old) then .replaces = $old else . end)
+                | [$open[] | select(.root == $l.root and .replaces == $l.lane) | .lane] as $new
+                | if ($new | length) > 0 then .replaced_by = $new else . end end)' <<<"$view")"; then view="$v2"; fi
 
     # each open monitor lane's row facts (the MONITORING group of the panel, status.sh --text, the
     # display skill): its targets, its last check (the newest of its run's start, its output file
