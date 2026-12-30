@@ -29,6 +29,9 @@
 #               [--not-production WORDS]   with a url input: the user's words that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
 #               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
+#               [--replaces LANE]   this lane redoes the work of LANE (open or closed, of this repository): kept as
+#               .replaces; while both are open, the panel and status.sh --text say it under LANE. A missing lane, the
+#               lane itself and a cycle are refused (6). Later: lane.sh set --key replaces
 #               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
 #               --input epic=E: the epic of the lane, by id or name (src/epics.sh), any pattern. A closed epic
 #               opens again; an unknown one is a warning, never a stop. Prints a second line EPIC <lane> <id> · <name>
@@ -164,7 +167,7 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|epic|model[.<node>]|stop --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|epic|replaces|model[.<node>]|stop --value V [--gate-unchecked]
 #                                                 model, model.<node>: the model override (as --input model[.<node>]=M),
 #                                                 also on a queued lane; --value "" clears it. The next start of the
 #                                                 node uses it. Prints MODEL <lane> <key> <M>. A running agent the
@@ -187,6 +190,8 @@
 #                                                 after: a queued lane's start condition (as --after); it
 #                                                 clears a failed start (.queue.error). The user's "start it
 #                                                 now": --key after --value now
+#                                                 replaces: the lane whose work this lane redoes, checked
+#                                                 as lane.sh new --replaces; "" clears it
 #                                                 follow_up: a follow-up lane queued after the merge (work
 #                                                 planned after it; "" clears it)
 #                                                 gate: checked like lane.sh new --gate; every gate node that holds the
@@ -582,7 +587,7 @@ branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" agentcmd="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
+to="" replaces="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -654,6 +659,7 @@ while [ $# -gt 0 ]; do
         --goal) need_value "$1" $#; goal="$2"; shift 2 ;;
         --why) need_value "$1" $#; why="$2"; shift 2 ;;
         --words) need_value "$1" $#; typewords="$2"; shift 2 ;;
+        --replaces) need_value "$1" $#; replaces="$2"; shift 2 ;;
         --brief) need_value "$1" $#; brief="$2"; shift 2 ;;
         --from) need_value "$1" $#; from="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
@@ -731,6 +737,23 @@ need_lane() {
     file="$dir/$lane.yaml"
     [ "$closed" -eq 0 ] || file="$dir/closed/$lane.yaml"
     [ -f "$file" ] || die "NO LANE: $lane (no $file)" 6
+}
+# replaces_check LANE OLD: may LANE replace OLD? OLD is a lane of this repository (open or closed), not LANE
+# itself, and no chain of .replaces leads from it back to LANE. Refuses with 6; the caller holds the lock
+replaces_check() {
+    local at="$2" f seen=" "
+    [ "$1" != "$2" ] || { unlock; die "NOT LINKED: lane $1 cannot replace itself" 6; }
+    while [ -n "$at" ]; do
+        case "$seen" in *" $at "*) return 0 ;; esac
+        seen="$seen$at "
+        f="$dir/$at.yaml"; [ -f "$f" ] || f="$dir/closed/$at.yaml"
+        if [ ! -f "$f" ]; then
+            [ "$at" != "$2" ] || { unlock; die "NO LANE: $2 (a lane replaces only a lane of this repository, open or closed)" 6; }
+            return 0
+        fi
+        at="$(yq -r '.replaces // ""' "$f")" || { unlock; die "could not read $f"; }
+        [ "$at" != "$1" ] || { unlock; die "CYCLE: lane $2 already replaces $1 (directly or through other lanes)" 6; }
+    done
 }
 # lane_data_tags: the data tags of the lane file $file, comma separated ("" for no mark; references/data-rules.md)
 lane_data_tags() { yq -r '(.data.tags // []) | join(",")' "$file" 2>/dev/null; }
@@ -1117,6 +1140,7 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    [ -z "$replaces" ] || [ "$(slug "$replaces")" = "$replaces" ] || die "LANE NAME: --replaces '$replaces' is not a lane name" 2
     # the reason of the type and the words of the user that name it, each on one line. Only the user makes a
     # hotfix (no gate, no review): without their words it is refused before anything is stored
     why="$(squeeze "$why")" typewords="$(squeeze "$typewords")"
@@ -1264,6 +1288,7 @@ new)
     inputs="$(jq -c --arg e "$epic_in" 'if has("epic") then (if $e == "" then del(.epic) else .epic = $e end) else . end' <<<"$inputs")"
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
+    [ -z "$replaces" ] || replaces_check "$lane" "$replaces"
     # nothing of an earlier lane of this name counts for this one: its records, its events
     earlier_aside || { unlock; die "NO LANE MADE: the records of the earlier lane $lane could not move to $dir/earlier/$lane" 1; }
     ! grep -qF -- "|$lane|" "$(session_dir)"/*.events.json 2>/dev/null ||
@@ -1289,7 +1314,7 @@ new)
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
         --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" \
-        --arg why "$why" --arg words "$typewords" "$STATE_JQ$STEP_NORM_JQ"'
+        --arg why "$why" --arg words "$typewords" --arg replaces "$replaces" "$STATE_JQ$STEP_NORM_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
@@ -1301,6 +1326,7 @@ new)
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $why != "" then {type_why: $why} else {} end) + (if $words != "" then {type_words: $words} else {} end)
         + (if $np != "" then {not_production: $np} else {} end)
+        + (if $replaces != "" then {replaces: $replaces} else {} end)
         + (if $pbrief != "" then {brief: $pbrief} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # a hotfix lane is never held in the merge queue (src/queue.sh)
@@ -1326,6 +1352,7 @@ new)
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
+    [ -z "$replaces" ] || printf 'REPLACES %s %s\n' "$lane" "$replaces"
     # the start line: the type with its reason and the user's words
     printf 'TYPE %s %s\n' "$lane" "$(jq -rn --arg p "$pattern" --arg f "$pwhere" --arg y "$why" --arg w "$typewords" "$LANE_TYPE_JQ"' {pattern: $p, pattern_from: $f, type_why: $y, type_words: $w} | type_text')"
     if [ -n "$gpreset" ]; then printf 'GATE POLICY %s %s\n' "$lane" "$gpreset${gptext:+: $gptext}"
@@ -2125,7 +2152,7 @@ set)
     fi
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | start_why | start_late | actions | findings_open | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | start_why | start_late | actions | findings_open | targets | until | ticket | epic | replaces | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, replaces, model, model.<node> or after" 2 ;; esac
     # epic: the one epic of the lane, .inputs.epic (src/epics.sh), the field lane.sh new --input epic=E writes:
     # an id or a name; "" takes the lane out. The history line of the epics is written after the lane lock
     # is free. epic.sh undo (HERDR_GRAPH_EPIC_UNDO) puts the old value back as it was, known or not
@@ -2191,6 +2218,22 @@ set)
         ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
         update '.inputs.ticket = $v' "ticket = $value" --arg v "$value"
         printf 'TICKET %s %s\n' "$lane" "$value"
+        exit 0
+    fi
+    # replaces: the lane whose work this one redoes (.replaces), as lane.sh new --replaces; "" clears it
+    if [ "$key" = replaces ]; then
+        [ "$value_set" = 1 ] || die "--key replaces needs --value LANE; --value \"\" clears it" 2
+        if [ -z "$value" ]; then
+            update 'del(.replaces)' "replaces cleared"
+            printf 'REPLACES %s cleared\n' "$lane"
+            exit 0
+        fi
+        [ "$(slug "$value")" = "$value" ] || die "LANE NAME: '$value' is not a lane name" 2
+        lock "$repo"
+        replaces_check "$lane" "$value"
+        update_locked '.replaces = $v' "replaces = $value" --arg v "$value"
+        unlock
+        printf 'REPLACES %s %s\n' "$lane" "$value"
         exit 0
     fi
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
@@ -2420,12 +2463,13 @@ rename)
     done
     # its reads folder (monitor.sh probe --save): never a link, never onto another lane's folder
     if [ -d "$dir/reads/$lane" ] && [ ! -L "$dir/reads/$lane" ] && [ ! -e "$dir/reads/$to" ]; then mv "$dir/reads/$lane" "$dir/reads/$to"; fi
-    # the other lanes that wait for it by name
+    # the other lanes that wait for it, or replace it, by name
     for f in "$dir"/*.yaml; do
         [ -f "$f" ] && [ "$f" != "$dir/$to.yaml" ] || continue
         out="$(read_json "$f" 2>/dev/null | jq -c --arg o "$lane" --arg n "$to" --arg now "$(now)" 'objects
-            | select((.paused.until.lane // "") == $o or ((.queue.after // "") | IN("merged:" + $o, "done:" + $o)))
+            | select((.paused.until.lane // "") == $o or (.replaces // "") == $o or ((.queue.after // "") | IN("merged:" + $o, "done:" + $o)))
             | (if (.paused.until.lane // "") == $o then .paused.until.lane = $n else . end)
+            | (if (.replaces // "") == $o then .replaces = $n else . end)
             | (if ((.queue.after // "") | IN("merged:" + $o, "done:" + $o)) then .queue.after = ((.queue.after | split(":")[0]) + ":" + $n) else . end)
             | .history += ["\($now) lane \($o) renamed to \($n)"]' 2>/dev/null)" || continue
         [ -z "$out" ] || printf '%s' "$out" | write_yaml "$f"

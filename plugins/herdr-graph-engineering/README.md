@@ -340,6 +340,7 @@ Nothing is removed without your yes. The exception is auto-close, and only after
 | Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
 | Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
+| Record that a lane replaces another one (the panel and `status.sh --text` say it under the replaced lane while both are open) | `bash scripts/lane.sh set --lane <lane> --key replaces --value <old lane>` (`--value ""` clears it); at creation, `lane.sh new --replaces <old lane>` |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 

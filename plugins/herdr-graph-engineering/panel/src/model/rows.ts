@@ -315,10 +315,24 @@ function fileRows(id: string, files: readonly FileRef[] | undefined, options: re
   return fileLines(files, options, width, CHOICES_LEFT).map((l, i): Row => ({kind: 'files', id: `${id}${i ? `:${i}` : ''}`, ...(key ? {key} : {}), ...l}));
 }
 
-function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
+/**
+ * The line under a lane that another one replaces: "↳ replaced by <lane> · <state> · NEEDS YOU · #N", as status.sh --text.
+ * The new lane keeps its own row in its own section, so each section still counts each of its lanes once.
+ */
+function replacedLine(l: Lane, name: string, lanes: readonly Lane[]): string {
+  const by = lanes.find((x) => x.root === l.root && x.lane === name && x.section !== 'closed');
+  const state = !by ? [] : by.section === 'needs' ? [by.base_section ?? 'working', 'NEEDS YOU'] : [by.section];
+  return [`↳ replaced by ${name}`, ...state, ...(by?.prs ?? []).map((p) => `#${p.number}`)].join(' · ');
+}
+
+function laneRows(l: Lane, folded: boolean, width: number, now: string, lanes: readonly Lane[]): Row[] {
   const key = laneKey(l);
   const rows: Row[] = [{kind: 'lane', id: `L${key}`, key, lane: l, folded}];
   const w = Math.max(10, width - INDENT);
+  // the lanes that replace it, folded or not
+  for (const name of l.section === 'closed' ? [] : l.replaced_by ?? []) {
+    wrap(replacedLine(l, name, lanes), w - 2).forEach((text, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}by${name}${i ? `:${i}` : ''}`, key, text, first: i === 0}));
+  }
   // a queued lane says what it waits for, folded or not (as the bash panel)
   if (l.start) {
     const text = `queued: ${l.start.text}` + (l.start.error ? `; its start failed: ${l.start.error}` : '');
@@ -496,7 +510,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     shown.forEach((l, i) => {
-      rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now));
+      rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now, snap.lanes));
     });
     const hidden = sorted.length - shown.length;
     if (section !== 'closed') {

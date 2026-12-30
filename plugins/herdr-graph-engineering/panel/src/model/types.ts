@@ -604,6 +604,10 @@ export interface Lane {
   readonly created?: string;
   /** The lane's priority: emergency, high, normal or low (view.json priority); missing when none is set, or in an older view. */
   readonly priority?: string;
+  /** The open lane whose work this lane redoes (view.json replaces); missing when none, or in an older view. */
+  readonly replaces?: string;
+  /** The open lanes that replace this one (view.json replaced_by); missing when none, or in an older view. */
+  readonly replaced_by?: readonly string[];
   /** The live orchestrators (view.json orchestrators, the same list on every entry); missing in an older view. */
   readonly orchestrators?: readonly Orchestrator[];
   /** The repository's closed-keep, {value: all or N, from}; missing in an older view: all. */
