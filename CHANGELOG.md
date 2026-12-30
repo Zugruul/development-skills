@@ -6,6 +6,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr
 
+### v0.12.0 — 2026-12-30
+
+- feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
+
+### v0.11.6 — 2026-12-30
+
+- perf(herdr-graph-engineering): one pass over the plugin's token cost (#1140) (`8d6241fe`)
+
 ### v0.11.5 — 2026-12-27
 
 - fix(herdr-graph-engineering): an item of NEEDS YOU and its pane live and end together (#1131) (`dcb22f09`)
@@ -68,6 +76,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr): add the herdr and herdr-development-skills plugins (`c4c151cc`)
 
 ## herdr-graph-engineering
+
+### v0.169.0 — 2026-12-30
+
+- feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
+
+### v0.168.3 — 2026-12-30
+
+- perf(herdr-graph-engineering): one pass over the plugin's token cost (#1140) (`8d6241fe`)
 
 ### v0.168.2 — 2026-12-30
 
@@ -2068,14 +2084,19 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-datadog
 
+### v0.2.0 — 2026-12-30
+
+- feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
+
 ### v0.1.0 — 2026-12-07
 
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
 
-### Unreleased — 2026-12-18
+### v0.17.0 — 2026-12-30
 
+- feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
 - fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
 
 ### v0.16.0 — 2026-12-18
@@ -2190,6 +2211,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.8.0 — 2026-12-30
+
+- feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
 
 ### v0.7.0 — 2026-12-26
 
