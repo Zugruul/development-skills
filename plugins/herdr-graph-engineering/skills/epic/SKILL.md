@@ -16,7 +16,7 @@ Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The 
 | Epic | One result that two or more lanes make | its "done when" sentence is true, with proof, or the user closes it | one initiative, or none |
 | Lane | One idea, as today | the engine decides | one epic, or none |
 
-**Words.** For the user a task is a lane: accept both words in the chat and in a command ("move task X to epic E"; `lane.sh` takes `--task` for `--lane`). Files and code say lane. The lane type `task` is something else: `router.md`, "The word task".
+**Words.** For the user a task is a lane: accept both words in the chat and in a command ("move task X to epic E"; `lane.sh` takes `--task` for `--lane`). Files and code say lane. The lane type `task` is something else: `../../references/router.md`, "The word task".
 
 **Never type a state of the work or a count.** The scripts compute them from the lanes. Only these scripts write the files: never edit `epics.yaml` or a lane file by hand.
 
@@ -32,7 +32,7 @@ bash "../../scripts/epic.sh" make initiative --name "<name>"
 - No "done when" in the message: write a draft that a person can check. The answer line shows it, and the user corrects it only when it is wrong.
 - Give `--initiative` when one open initiative clearly fits. Else leave it out.
 - `--link` is the item in another tool as an id, for example `github:owner/repo#905`. It is never a URL.
-- One lane can do it: it is a lane, not an epic. The test is in `router.md`, "7. Epics".
+- One lane can do it: it is a lane, not an epic. The test is in `../../references/router.md`, "7. Epics".
 - Show the `EPIC ...` line as it is. Add nothing else.
 
 ## Epics setup request
@@ -40,7 +40,7 @@ bash "../../scripts/epic.sh" make initiative --name "<name>"
 `Epics setup request v1` is the message of `[set up epics]` in the graph panel: there is no epic yet. The user's words are between `<<<` and `>>>`. With no words, propose from the open lanes alone.
 
 1. Run `bash "../../scripts/epic.sh" show --json`. `none.lanes` holds the open lanes with no epic, of every repository. When an epic or an initiative exists already, say so and propose only what is missing.
-2. Propose at most 4 epics, each with a "done when" sentence that a person can check, and an initiative only when it explains several epics. Put each open lane in one epic or under "No epic". The test is in `router.md`, "An epic or a lane".
+2. Propose at most 4 epics, each with a "done when" sentence that a person can check, and an initiative only when it explains several epics. Put each open lane in one epic or under "No epic". The test is in `../../references/router.md`, "An epic or a lane".
 3. Show one list and ask **once** (AskUserQuestion): make it, change it, or make nothing. Make nothing before the answer.
 4. On yes: `epic.sh make` for each initiative, then for each epic, then set the epic of each lane ("Change one"). Show the `EPIC ...` lines as they are.
 
@@ -74,12 +74,12 @@ Take a change back only when the user asks. Never run `undo` on your own: the la
 
 ## Plan the lanes of an epic
 
-`plan the epic E`, or the user names the lanes: show one list of at most 8 lanes and ask once. The rules are in `router.md`, "7. Epics", "The list of an epic".
+`plan the epic E`, or the user names the lanes: show one list of at most 8 lanes and ask once. The rules are in `../../references/router.md`, "7. Epics", "The list of an epic".
 
 ## Close with proof
 
-When no lane of an epic is open or queued, its state is `closeable`: look for the proof of its "done when" sentence (`router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
+When no lane of an epic is open or queued, its state is `closeable`: look for the proof of its "done when" sentence (`../../references/router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
 
 ## The week of use
 
-`bash "../../scripts/epic.sh" week` shows the counts of each day, and the lanes with no epic. What you count, and when: `router.md`, "The week of use".
+`bash "../../scripts/epic.sh" week` shows the counts of each day, and the lanes with no epic. What you count, and when: `../../references/router.md`, "The week of use".

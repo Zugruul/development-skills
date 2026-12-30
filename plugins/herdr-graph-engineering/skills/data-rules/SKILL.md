@@ -8,7 +8,7 @@ allowed-tools: Bash
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message.
 
-Paths are relative to this `SKILL.md`; the script is `../../scripts/data-rules.sh`. The argument is `$ARGUMENTS`: what the user wants, in their words. The whole reference is `data-rules.md`.
+Paths are relative to this `SKILL.md`; the script is `../../scripts/data-rules.sh`. The argument is `$ARGUMENTS`: what the user wants, in their words. The whole reference is `../../references/data-rules.md`.
 
 The data rules are per computer, in the user's config folder, never in a repository. Until they are set, no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs.
 

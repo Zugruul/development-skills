@@ -24,4 +24,4 @@ The lane is `$ARGUMENTS` (a client that leaves that placeholder as it is: take i
    - Each `KEPT <path>: <why>` line: that checkout stays, with changes, ignored files or unpushed commits; it is the user's now. Say where it is.
    - `NOT CLOSED: <reason>`: the lane stays open. Show the reason (a failed agent dispose, tab close or Herdr read). Fix it, then run step 4 again.
 
-The close never force-pushes, never deletes a branch and never touches the pull request. `bash "../../scripts/restore.sh" --lane L --repo R` brings the lane back. Every rule of the close: `closing/03-close.md`, "Force close".
+The close never force-pushes, never deletes a branch and never touches the pull request. `bash "../../scripts/restore.sh" --lane L --repo R` brings the lane back. Every rule of the close: `../../references/closing/03-close.md`, "Force close".

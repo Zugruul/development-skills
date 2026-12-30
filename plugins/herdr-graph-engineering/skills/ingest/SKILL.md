@@ -8,7 +8,7 @@ allowed-tools: Bash, AskUserQuestion
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool (Codex: `request_user_input` where it is offered; OpenCode: `question`); without a question tool, ask in plain text and wait for the answer. OpenCode names a skill without its plugin: there `monitors-extended:monitors` is `monitors`.
 
-Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: what the user wants, in their words. The whole reference is `ingest.md`.
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: what the user wants, in their words. The whole reference is `../../references/ingest.md`.
 
 An ingest lane runs no agent and costs no tokens: each engine tick runs `ingest.sh tick` for it. It fetches, keeps a buffer, and when the orchestrator is idle it proposes the next item (mode propose, the default) or queues its lane (mode auto). It shows in the panel's INGESTION section, under MONITORING, grouped by source. A proposal shows the ingest lane under NEEDS YOU with the options start and skip.
 
@@ -33,7 +33,7 @@ The ingest lane never writes upstream. The setting `writeback` says who writes i
 | the next item now | `bash "../../scripts/ingest.sh" start --repo <repo> --lane L [--item ID]` (the open proposal first; no idle trigger, no caps: it is the user's word) |
 | skip an item | `bash "../../scripts/ingest.sh" skip --repo <repo> --lane L --item ID --reason WHY` |
 | answer a proposal | `bash "../../scripts/lane.sh" answer --repo <repo> --lane L --id N --text start`, or `--text "skip: why"` |
-| a setting | `bash "../../scripts/ingest.sh" set --repo <repo> --lane L --key KEY --value V` (the table is in `ingest.md`); `mode auto` only on the user's word |
+| a setting | `bash "../../scripts/ingest.sh" set --repo <repo> --lane L --key KEY --value V` (the table is in `../../references/ingest.md`); `mode auto` only on the user's word |
 | fetch now | `bash "../../scripts/ingest.sh" fetch --repo <repo> --lane L` |
 | stop it | `bash "../../scripts/ingest.sh" stop --repo <repo> --lane L`: DONE, its files stay |
 | run a stopped one again | `bash "../../scripts/ingest.sh" resume --repo <repo> --lane L`: MONITORING again, its buffer and board as they were |

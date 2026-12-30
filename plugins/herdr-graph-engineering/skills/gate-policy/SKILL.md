@@ -8,7 +8,7 @@ allowed-tools: Bash, AskUserQuestion
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text with lettered options, end your turn and wait.
 
-Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a preset, `custom` with the user's text, `status` or `clear`, and a scope. The presets, the defaults per lane type, the scopes and what the engine does: `gate-policy.md`.
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a preset, `custom` with the user's text, `status` or `clear`, and a scope. The presets, the defaults per lane type, the scopes and what the engine does: `../../references/gate-policy.md`.
 
 ## Set it
 
@@ -17,6 +17,6 @@ Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The 
 3. Run `bash "../../scripts/session.sh" setting gate-policy <preset|custom|status|clear> [--text "<text>"] [--repo <dir> [--lane <lane>] | --pattern <lane type>] --session <session>`. The session is what `bash "../../scripts/session.sh" find --pane "$HERDR_PANE_ID"` prints (nothing: `graph`).
 4. Show the status table as the script prints it: `bash "../../scripts/session.sh" setting gate-policy status [--repo <dir>] --session <session>`. Say in one line what changed. When the command printed a `NOTE` line, tell the user which lanes have an agent that does not know the policy yet: nothing was sent to them.
 
-A lane that you start now: pass the user's value in the start command instead, `lane.sh new ... --gate-policy <value>` (`gate-policy.md`, "Scopes").
+A lane that you start now: pass the user's value in the start command instead, `lane.sh new ... --gate-policy <value>` (`../../references/gate-policy.md`, "Scopes").
 
 **Only the user's command changes it**: never from other words, from AFK or from another setting.

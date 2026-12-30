@@ -10,7 +10,7 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The user runs it as `/herdr-graph-engineering:session-monitor on`, `off` or `status`; the argument is `$ARGUMENTS`.
 
-The session monitor is one monitor lane per orchestrator session, named `monitor-session-<session>` (`session-monitor.sh name`; a lane that still has the old name `session-monitor-<session>` is found too, so no second one starts). It runs the `monitor` pattern (`monitor.md`): it changes nothing and raises each symptom as a finding. It watches:
+The session monitor is one monitor lane per orchestrator session, named `monitor-session-<session>` (`session-monitor.sh name`; a lane that still has the old name `session-monitor-<session>` is found too, so no second one starts). It runs the `monitor` pattern (`../../references/monitor.md`): it changes nothing and raises each symptom as a finding. It watches:
 
 - every open lane of its repository but done lanes and monitor lanes; its watched set follows the lanes as they open and close (`session-monitor.sh sync`, run by each engine tick; `monitor.sh targets --monitor monitor-session-<session>` shows it);
 - the host health, a read-only `cmd:` target (`session-monitor.sh health`): the engine loop count (exactly 1), the tick lock's age, the load, the memory of the engine's processes and main's last CI run (its last known state, with the age, while the GitHub calls wait).

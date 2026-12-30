@@ -8,7 +8,7 @@ allowed-tools: Bash, Read, Write, AskUserQuestion
 
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text with lettered options, end your turn and wait.
 
-The argument is `$ARGUMENTS`: nothing or `show`, `new`, `check`, `use`, `mark`, `share`. Everything a lifecycle is and does is in `lifecycle.md`; read it first. The script is `bash "../../scripts/lifecycle.sh"`.
+The argument is `$ARGUMENTS`: nothing or `show`, `new`, `check`, `use`, `mark`, `share`. Everything a lifecycle is and does is in `../../references/lifecycle.md`; read it first. The script is `bash "../../scripts/lifecycle.sh"`.
 
 A lifecycle is the user's own: never put one, or a company's status names, into a repository or the plugin. It lives in `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/lifecycles/`.
 
