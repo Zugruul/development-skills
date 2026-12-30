@@ -41,6 +41,8 @@ agentcmd_installed() {
 # an alias there wins over PATH and over the user's own alias, in bash, zsh and fish. The command's own
 # call of claude (a wrapper script) does not see it. It waits until the shell says that the alias
 # is set, so the plain executable never starts in its place. 1 with a reason on stdout otherwise.
+# PANE is the pane of a lane's agent, which the engine made for it, and the alias is part of the agent's
+# start: it is no second way to a pane for a step of the user (terminal.sh add, setup.sh open).
 agentcmd_pane() {
     local run schema deadline=$((SECONDS + ${4:-30})) out
     schema="$(agentcmd_get "$2" schema)"
@@ -63,18 +65,21 @@ agentcmd_missing() {
 # agentcmd_of LANE-JSON AGENT: the registered name that the lane's agent AGENT started with, or nothing
 agentcmd_of() { jq -r --arg a "$2" '[(.owned // [])[] | select(.kind == "agent" and .name == $a)] | last | .command // empty' <<<"$1"; }
 
-# agentcmd_save JQ-FILTER [jq args]: changes .commands under a lock, whole or not at all
+# agentcmd_save JQ-FILTER [jq args]: changes .commands under a lock (src/lockid.sh: a dead
+# holder's lock is taken over), whole or not at all
 agentcmd_save() {
     local f cur out rc=0 i=0 filter="$1"; shift
     f="$(agentcmd_file)"
     mkdir -p "$(dirname "$f")" || return 1
-    while ! mkdir "$f.lock" 2>/dev/null; do
-        i=$((i + 1)); [ "$i" -lt 50 ] || { echo "$f is locked: when no kind.sh runs, remove the empty folder $f.lock" >&2; return 1; }
+    while ! lock_mkdir "$f.lock"; do
+        lock_reap "$f.lock" && continue
+        i=$((i + 1)); [ "$i" -lt 50 ] || { echo "LOCKED: $f.lock is held by process $(cat "$f.lock/pid" 2>/dev/null || echo '?'); try again when it ends" >&2; return 1; }
         sleep 0.1
     done
+    lock_pid_write "$f.lock"
     if cur="$(agentcmd_json)" && out="$(jq "$@" "{version: 1, commands: ($filter)}" <<<"$cur")"; then
         printf '%s\n' "$out" >"$f.$$" && mv "$f.$$" "$f" || rc=1
     else echo "$f is not a valid file of agent commands; it is not touched" >&2; rc=1; fi
-    rmdir "$f.lock"
+    rm -rf "${f:?}.lock"
     return "$rc"
 }

@@ -30,6 +30,7 @@ plugins/herdr-graph-engineering/scripts/terminal.sh|exec --id|the one way
 plugins/herdr-graph-engineering/scripts/setup.sh|run --id $id|the one way
 plugins/herdr-graph-engineering/scripts/gate.sh|--exec --repo|the tab of a gate
 plugins/herdr-graph-engineering/scripts/gate.sh|herdr pane run failed|the tab of a gate
+plugins/herdr-graph-engineering/scripts/src/agentcmd.sh|hx pane run "$1" "alias $schema=$run|the pane of an agent: its command, right before its start
 LIST
 # o_scan ROOT: each line that shows a way to a pane: file, number, text. A comment of a script is no way
 o_scan() {
