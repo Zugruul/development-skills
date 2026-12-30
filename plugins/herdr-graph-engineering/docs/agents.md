@@ -33,7 +33,17 @@ In a chat: `/herdr-graph-engineering:kind-register claude-unsloth claude` and `/
 
 Then use the name where a kind goes: `engine.sh start --kind claude-unsloth`, `/herdr-graph-engineering:preferred-agents claude-unsloth only`, a role's `kind:` list. The agent gets the arguments, the brief, the hooks and the resume of its schema's kind. As for every kind, `--kind` counts for one start: for a retry too, name it in `preferred-agents`.
 
-- **The command** is an executable on PATH or an absolute path that passes its arguments on (`exec claude "$@"`). An alias in your shell's start file does not count: make it a script. When it is missing, the start is refused (`NOT INSTALLED`); the plain client never runs in its place.
+**The command must be an executable on PATH** (or an absolute path). A shell alias or function from `.zshrc` or `.bashrc` is not found. Write a small script instead, for example `~/.local/bin/claude-unsloth`, and make it executable (`chmod +x`):
+
+```bash
+#!/usr/bin/env bash
+export ANTHROPIC_BASE_URL="http://localhost:8000"
+exec claude "$@"
+```
+
+Set the environment that your setup needs. `"$@"` passes on the arguments of the engine.
+
+- **A missing command.** The start is refused (`NOT INSTALLED`); the plain client never runs in its place.
 - **How it starts.** Herdr starts only its own kinds. So the engine first sets an alias in the new pane (`alias claude=<your command>`), and Herdr then starts `claude` there. This needs bash, zsh or fish. An agent that Herdr itself brings back after a restart of its server runs the plain client: use `reopen.sh` or a new start for it.
 - **It runs only when you name it.** The list shows it as `on-request`. In a review it counts as its schema's kind. The agent's name, the lane's `kind` and the panel show the schema's kind; the lane's history and its agent entry name the command.
 - **Protected data.** No data-rules profile covers a registered command, so work with a data mark never runs on it. A [profile](../references/data-rules.md) is the other way to use a second account: the same client with another environment.

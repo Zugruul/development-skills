@@ -48,6 +48,27 @@ acno "a command with shell characters" "no arguments" x1 --schema claude --comma
 acno "a relative path" "no arguments" x1 --schema claude --command ./claude
 check "a refused call changes nothing" "$before" "$(cat "$AC_FILE")"
 
+echo "== agent commands: one writer at a time, and a dead writer's lock is taken over =="
+acreg() { ac kind register "$1" --schema claude --command claude; }
+for i in 1 2 3 4; do acreg "at-once-$i" >"$AC_TMP/reg.$i" & AC_PIDS="${AC_PIDS:-} $!"; done
+# shellcheck disable=SC2086  # a list of pids
+wait $AC_PIDS
+check "registrations at once: each one is kept" "at-once-1 at-once-2 at-once-3 at-once-4" "$(jq -r '[.commands | keys[] | select(startswith("at-once-"))] | join(" ")' "$AC_FILE")"
+sleep 0 & AC_DEAD=$!
+wait "$AC_DEAD"
+mkdir -p "$AC_FILE.lock" && echo "$AC_DEAD" >"$AC_FILE.lock/pid"
+check "a lock whose process is gone is taken over" "REGISTERED after-dead" "$(acreg after-dead)"
+check "and given back" "absent" "$([ -d "$AC_FILE.lock" ] && echo present || echo absent)"
+mkdir -p "$AC_FILE.lock" && echo "$$" >"$AC_FILE.lock/pid"
+before="$(cat "$AC_FILE")"
+out="$(acreg too-late)"; rc=$?
+check_rc "a live holder: refused after the wait" 1 "$rc"
+check "it names the holder" "is held by process $$" "$out"
+check_eq "nothing is written" "$before" "$(cat "$AC_FILE")"
+check "the holder keeps its lock" "$$" "$(cat "$AC_FILE.lock/pid" 2>/dev/null)"
+rm -rf "${AC_FILE:?}.lock"
+for i in at-once-1 at-once-2 at-once-3 at-once-4 after-dead; do ac kind unregister "$i" >/dev/null; done
+
 echo "== agent commands: kind.sh picks one only when it is named =="
 out="$(ac kind --role implementer --list)"
 check "the list offers it on request" "CANDIDATE claude-unsloth on-request" "$out"
@@ -122,5 +143,10 @@ check_absent "and starts nothing" "agent start claude-u" "$(cat "$AC_TMP/calls.l
 echo "== agent commands: the skills run the script =="
 check "kind-register registers" 'scripts/kind.sh" register <name> --schema <schema>' "$(cat "$PLUGIN/skills/kind-register/SKILL.md")"
 check "kind-unregister unregisters" 'scripts/kind.sh" unregister <name>' "$(cat "$PLUGIN/skills/kind-unregister/SKILL.md")"
+for f in skills/kind-register/SKILL.md docs/agents.md; do
+    check "$f: a shell alias is not found" "is not found" "$(grep -F .zshrc "$PLUGIN/$f")"
+    # shellcheck disable=SC2016  # literal text of the script
+    check "$f: it shows the script that works" 'exec claude "$@"' "$(cat "$PLUGIN/$f")"
+done
 declare -F stop_loops >/dev/null 2>&1 && stop_loops
 rm -rf "${AC_TMP:?}"
