@@ -20,7 +20,8 @@ al_state() { printf '%s' "$1" >"$AL_TMP/state.json"; : >"$AL_TMP/calls.log"; }
 al_rows() { yq -p=toml -o=json '.' "$AL_CFG" | jq -c '.ui.sidebar.agents.rows'; }
 al_reloads() { grep -c 'server reload-config' "$AL_TMP/calls.log" || :; }
 al_same() { cmp "$AL_CFG" "$AL_TMP/was" 2>&1; } # nothing when the file is as it was
-al_put() { printf "$@" >"$AL_CFG"; cp "$AL_CFG" "$AL_TMP/was"; : >"$AL_TMP/calls.log"; }
+# shellcheck disable=SC2059  # the argument is the text of the file, with its \n
+al_put() { printf "$1" >"$AL_CFG"; cp "$AL_CFG" "$AL_TMP/was"; : >"$AL_TMP/calls.log"; }
 AL_TYPE='[["state_icon","machine","workspace","$task_step"]]'
 AL_CLI='[["state_icon","machine","workspace","$task_step","$task_cli"]]'
 AL_NAMES="$(bash -c '. "$1/scripts/src/layouts.sh"; layout_names' _ "$PLUGIN")"
@@ -61,7 +62,7 @@ for pair in "type|$AL_TYPE" "type-cli|$AL_CLI"; do
     check_eq "$n, no file, then default: no file" "no" "$([ -e "$AL_CFG" ] && echo yes || echo no)"
     # an empty file, comments and other tables, a last line with no end, CRLF, a table with only row_gap
     # (first, last, and at the end with no line end)
-    i=0
+    i=0; al_state '{"reload":"down"}' # no server: only the file counts here
     for text in '' '# mine\n[ui]\nsidebar_width = 30 # wide\n\n[ui.sidebar.spaces]\nrows = [["workspace"]] # "[ui.sidebar.agents]"\n[keys]\nprefix = "ctrl+b"\n' \
         '[keys]\nprefix = "a"' '[ui]\r\nsidebar_width = 30\r\n' '[ui.sidebar.agents]\n# gap\nrow_gap = 1\n\n[[keys.command]]\nkey = "x"\n' '[ui]\n[ui.sidebar.agents]' \
         'x = """\n[ui.sidebar.agents]\nrows = 1\n"""\n'; do
@@ -69,10 +70,11 @@ for pair in "type|$AL_TYPE" "type-cli|$AL_CLI"; do
         al apply "$n" >/dev/null
         check_eq "$n, file $i: the rows" "$want" "$(al_rows)"
         check_eq "$n, file $i: one table" 1 "$(grep -v '^rows' "$AL_CFG" | tr -d '\r' | sed '/"""/,/"""/d' | grep -c '^\[ui\.sidebar\.agents\]')"
-        check_eq "$n, file $i: every other line stays" "" "$(diff "$AL_TMP/was" "$AL_CFG" | grep '^<' | grep -v 'prefix = "a"$\|agents\]$')"
+        check_eq "$n, file $i: every other line stays" "" "$(diff "$AL_TMP/was" "$AL_CFG" | grep '^<' | grep -vE 'prefix = "a"$|agents\]$')"
         al apply default >/dev/null
         check_eq "$n, file $i, then default: the same bytes" "" "$(al_same)"
     done
+    al_state '{}'
 done
 al_put '[ui]\n'; al apply type >/dev/null; al apply type-cli >/dev/null
 check_eq "from one layout to the other" "$AL_CLI 1" "$(al_rows) $(grep -c '^rows' "$AL_CFG")"
@@ -96,8 +98,8 @@ out="$(al apply type)"; check_rc "rows_by_agent: refused" 6 $?
 check "rows_by_agent: named" "rows_by_agent" "$out"
 check_eq "rows_by_agent: nothing changed" "" "$(al_same)"
 al apply type --replace >/dev/null
-check_eq "rows_by_agent after a yes: gone, the rest stays" '{"ui":{"sidebar":{"agents":{"rows":[["state_icon","machine","workspace","$task_step"]],"row_gap":1}}},"keys":{"prefix":"a"}} 1' \
-    "$(yq -p=toml -o=json '.' "$AL_CFG" | jq -c '{ui: {sidebar: {agents: {rows: .ui.sidebar.agents.rows, row_gap: .ui.sidebar.agents.row_gap} + (.ui.sidebar.agents | del(.rows, .row_gap))}}, keys}') $(grep -c '^# kept' "$AL_CFG")"
+check_eq "rows_by_agent after a yes: gone, the rest stays" '{"keys":{"prefix":"a"},"ui":{"sidebar":{"agents":{"row_gap":1,"rows":[["state_icon","machine","workspace","$task_step"]]}}}} 1' \
+    "$(yq -p=toml -o=json '.' "$AL_CFG" | jq -cS .) $(grep -c '^# kept' "$AL_CFG")"
 
 echo "== agents layout: files it does not touch =="
 al_put 'this is [not toml\n'
@@ -115,7 +117,7 @@ echo "== agents layout: a symlink, the mode, the reload =="
 al_put '[ui]\n'; chmod 640 "$AL_CFG"; mkdir -p "$AL_TMP/dot"; mv "$AL_CFG" "$AL_TMP/dot/real.toml"; ln -s ../../dot/real.toml "$AL_CFG"
 al apply type >/dev/null
 check_eq "a symlink stays one, and its file has the rows" "../../dot/real.toml $AL_TYPE" "$(readlink "$AL_CFG") $(al_rows)"
-check_eq "the mode stays" "-rw-r-----" "$(ls -l "$AL_TMP/dot/real.toml" | cut -c1-10)"
+check_eq "the mode stays" "$AL_TMP/dot/real.toml" "$(find "$AL_TMP/dot/real.toml" -perm 640)"
 check_eq "no temporary file is left" "real.toml" "$(ls -A "$AL_TMP/dot")"
 rm -f "$AL_CFG"
 al_state '{"reload":"refuse_once"}'; al_put '[ui]\n'
@@ -136,7 +138,7 @@ check_eq "and the file is written" "$AL_TYPE" "$(al_rows)"
 echo "== agents layout: the type and the cli of each agent =="
 printf '{"version":1,"commands":{"claude-unsloth":{"schema":"claude","command":"claude"}}}\n' >"$AL_TMP/config/herdr-graph/agent-commands.json"
 al_sh lane new --repo "$AL_REPO" --lane unsloth-pay --pattern solo --idea x --gate true >/dev/null
-al_sh lane own --repo "$AL_REPO" --lane unsloth-pay --kind agent --name worker --pane w2:p1 --command claude-unsloth >/dev/null
+al_sh lane own --repo "$AL_REPO" --lane unsloth-pay --kind agent --id worker --pane w2:p1 --agent-command claude-unsloth >/dev/null
 AL_AGENTS='{"workspaces":[{"workspace_id":"w1","label":"shop"},{"workspace_id":"w2","label":"unsloth-pay"}],
  "tabs":{"w1:t2":{"tab_id":"w1:t2","workspace_id":"w1","label":"browser-trial"}},"agents":{
  "o":{"name":"graph","pane_id":"w1:p1","workspace_id":"w1","agent":"codex","agent_status":"idle"},
