@@ -16,6 +16,9 @@
 #                A bolded name at the head of a line or list item (`**Question dialogs.** ...`) is a
 #                heading too: these documents mark a sub-section that way and pointers name it.
 #   ORPHAN       a references/**.md no model-context source names -- nothing loads it
+#   SKILL-PATH   a skill that names a reference file names it by a path that opens from the skill's own
+#                folder (`../../references/router.md`): "Paths are relative to this SKILL.md", so a bare
+#                `router.md` or `running/03-listen-and-check.md` sends the reader to a file that is not there
 #   DESCRIPTION  a skill description is present, has no angle brackets, holds no colon and a space, and
 #                is at most 150 characters
 #
@@ -102,12 +105,41 @@ is_pointer() {
     [ -n "$2" ]
 }
 
+# names_reference TARGET: the mention means a file of references/ (by its path below that folder, or a
+# section file by its name alone), whatever folder is written in front of it. Builtins only: it runs for
+# every mention of a skill
+ref_names=" $(cd "$PLUGIN" && find references -type f -name '*.md' 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')"
+names_reference() {
+    case "$1" in
+        references/* | */references/*) [ -f "$PLUGIN/references/${1##*references/}" ] ;;
+        */*) [ -f "$PLUGIN/references/${1#./}" ] ;;
+        *) case "$ref_names" in *" $1 "*) return 0 ;; esac; return 1 ;;
+    esac
+}
+
+# outside_label SRC LINE TARGET: the line names TARGET outside the label of a link: in
+# `[router.md](../../references/router.md)` the reader opens the link's target, not its label
+outside_label() {
+    sed -n -e "$2{s/\\[[^]]*\\](/(/g;p;}" "$PLUGIN/$1" \
+        | grep -qE "(^|[^A-Za-z0-9._/-])$(printf '%s' "$3" | sed 's/\./\\./g')"
+}
+
 checked=0
 bare=0
 : >"$TMP/named"
 while IFS=$'\t' read -r _kind src line target hint; do
     [ -n "${target:-}" ] || continue
     printf '%s\n' "${target##*/}" >>"$TMP/named"
+    case "$src" in
+        skills/*/*)
+            own="${src#skills/}"
+            own="skills/${own%%/*}"
+            if [ ! -f "$PLUGIN/$own/$target" ] && names_reference "$target" \
+                && outside_label "$src" "$line" "$target"; then
+                fail "SKILL-PATH $src:$line names $target, which does not open from $own/ (write ../../references/...)"
+            fi
+            ;;
+    esac
     if ! is_pointer "$target" "$hint"; then
         bare=$((bare + 1))
         continue

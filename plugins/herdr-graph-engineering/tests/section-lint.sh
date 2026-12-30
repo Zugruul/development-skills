@@ -129,7 +129,7 @@ check "brief format: a false premise means stop and ask" "stop and ask" "$bf"
 check "brief format: the exact gate command" "exact gate command" "$bf"
 check "brief format: sections may be added or skipped" "Out of scope" "$bf"
 check "brief format: role-specific parts keep their own reference" "review-brief.md" "$bf"
-check "orchestrate: briefs follow the brief format" "\`brief-format.md\`" "$orch"
+check "orchestrate: briefs follow the brief format" "\`../../references/brief-format.md\`" "$orch"
 check "readme: names the brief format" "references/brief-format.md" "$(plugin_docs)"
 
 echo "== lint: reviews keep the grouped format =="

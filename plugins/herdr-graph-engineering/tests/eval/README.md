@@ -2,12 +2,13 @@
 
 These scripts measure the plugin's context cost and the integrity of its pointers. They are **not**
 `section-*.sh` files: `run-tests.sh` does not run them, because they read git history and count bytes
-rather than exercise behaviour. Run them by hand, before a change and after it.
+rather than exercise behaviour. Run them by hand, before a change and after it. One exception:
+`section-doclint.sh` runs `doclint.sh` on this plugin, so CI refuses a dead pointer.
 
 | Tool | Answers | Exit |
 | --- | --- | --- |
 | `pointer-inventory.sh [PLUGIN]` | every `.md` pointer a loaded skill can send the model to, as CSV on stdout | 0 |
-| `doclint.sh [PLUGIN]` | does each pointer name a real file and a real heading; is any reference file unreferenced; is each skill description at most 150 characters | 0 clean, 1 with failures listed |
+| `doclint.sh [PLUGIN]` | does each pointer name a real file and a real heading; does each reference a skill names open from that skill's own folder; is any reference file unreferenced; is each skill description at most 150 characters | 0 clean, 1 with failures listed |
 | `content-preserve.sh [PLUGIN] <file.md>` | did splitting one monolith lose a single content line, or grow a section past its source | 0 lossless, 1 with the missing lines |
 | `token-ledger.sh [PLUGIN]` | what each skill costs in context: description, body, the documents its pointers name, and their transitive closure; plus the target lines | 0 |
 | `token-ledger.sh --diff BEFORE.csv AFTER.csv` | the change per row between two trees, biggest drop first, `TOTAL` last | 0 |
