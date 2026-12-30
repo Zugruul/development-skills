@@ -78,7 +78,7 @@ rewrite() {
 
 set_version() { # plugin, version
     local f
-    for f in "plugins/$1/.claude-plugin/plugin.json" "plugins/$1/.codex-plugin/plugin.json"; do
+    for f in "plugins/$1/.claude-plugin/plugin.json" "plugins/$1/.codex-plugin/plugin.json" "plugins/$1/.antigravity-plugin/plugin.json"; do
         [ -f "$f" ] || continue
         rewrite "$f" -v v="$2" '!done && /^[[:space:]]*"version"[[:space:]]*:/ { sub(/:[[:space:]]*"[^"]*"/, ": \"" v "\""); done = 1 } { print }'
         [ "$(jq -r .version "$f")" = "$2" ] || die "could not set the version in $f"
