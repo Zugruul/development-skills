@@ -15,7 +15,7 @@
  ▸ draw-maze  pair · garden
 
  WORKING (2)                           [expand]
- ▸ sweep-yard  pair · garden
+ ▸ sweep-yard  pair · impl · garden
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  inf  obs  sta  7 data ›

@@ -22,7 +22,7 @@ interface Props {
   readonly look?: string | undefined;
 }
 
-/** A lane's first line: chevron, name, pattern, repository, its pull request numbers (links), "<node> failing", and badges on the right. */
+/** A lane's first line: chevron, name, pattern, step, repository, its pull request numbers (links), "<node> failing", and badges on the right. */
 export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false, start, startOff = false, look: given}: Props) {
   const right = laneBadges(lane);
   const line = laneHeadLine(lane, {folded, width, changed, start, look: given ?? laneLook(lane), cursor: selected && NO_COLOR ? 2 : 0});
