@@ -69,12 +69,14 @@ rm -f "$DS_CFG"
 ds_layout "no configuration file" default
 printf '[ui.sidebar.agents]\nrows = [["agent"]]\n' >"$DS_CFG"
 ds_layout "rows of the user" "own rows"
+# shellcheck source=/dev/null
+DS_LAYOUTS="$(. "$PLUGIN/scripts/src/layouts.sh"; layouts_table)"
 while IFS='|' read -r n rows _; do
     [ "$n" != default ] || continue
     printf '[ui.sidebar.agents]\nrows = %s\n' "$rows" >"$DS_CFG"
     ds_layout "the rows of $n" "$n"
     check "and the agents list is on with them" "AGENTS-LIST on (by priority; " "$(ds herdr-lists status)"
-done < <(. "$PLUGIN/scripts/src/layouts.sh"; layouts_table)
+done <<<"$DS_LAYOUTS"
 printf '[ui.sidebar.agents]\nrows = [["workspace", "$task_cli"]]\n' >"$DS_CFG"
 check "the program alone turns the agents list on too" "AGENTS-LIST on (by priority; " "$(ds herdr-lists status)"
 
