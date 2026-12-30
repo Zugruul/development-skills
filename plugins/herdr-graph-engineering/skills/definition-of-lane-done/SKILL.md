@@ -1,6 +1,6 @@
 ---
 name: definition-of-lane-done
-description: Sets what done means for lanes, per session, repository or all, with a short dialog that ends in done.sh. Use for 'lanes are done when merged'.
+description: Sets what done means for lanes, per session, repository or all, ending in done.sh. Use for 'lanes are done when merged', 'require the review bot'.
 allowed-tools: Bash, AskUserQuestion
 ---
 
