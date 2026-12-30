@@ -79,7 +79,7 @@ for i in $(seq 1 "$TC_N"); do
     [ "$l" = l007 ] || sed "s/l007/$l/g" "$TC_DIR/l007.yaml" >"$TC_DIR/$l.yaml"
 done
 tick >/dev/null
-tick >/dev/null
+out4="$(tick)"                              # a run that is read: only that one records what it showed
 sed 's/^idea: .*/idea: y/' "$TC_DIR/l003.yaml" >"$TC_TMP/l003.yaml" && cat "$TC_TMP/l003.yaml" >"$TC_DIR/l003.yaml"
 out4="$(tick)"
 check_eq "the lane whose entry changed runs; the other $((TC_N - 1)) are skipped" "l003:false $((TC_N - 1)) skipped" \
