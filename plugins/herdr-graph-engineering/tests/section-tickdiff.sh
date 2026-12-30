@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # section-tickdiff.sh -- sourced by run-tests.sh; do not run standalone.
 # What a tick prints to the one who ran it (engine.sh tick, src/tickskip.sh skip_seen/skip_shown): a
-# pass over all repositories that a reader runs shows each lane's lines once, names the lanes whose
-# lines it already showed in one SAME line, and keeps each lane's DO lines for notify.sh either way.
+# pass over all repositories that a reader runs shows each lane's lines once and names the lanes whose
+# lines it already showed in one SAME line. A lane with a DO or an ASK line is never in that line: it
+# prints on every pass, and its DO lines reach notify.sh.
 # --full (HERDR_GRAPH_TICK_FULL=1) prints every lane again; --lane prints its lane whole and records
 # nothing; a run whose lines go to /dev/null shows every lane and records nothing, so it hides no line
 # from the reader that comes after it. status.sh --text --tokens gives the picture and the sidebar in
@@ -27,6 +28,9 @@ tdc session set --key pane --value w1:p1 >/dev/null 2>&1
 tdc session set --key orchestrator --value graph >/dev/null 2>&1
 tdc lane new --repo "$TD_REPO" --lane tda --pattern solo --idea x --owner graph --gate true >/dev/null 2>&1
 tdc lane new --repo "$TD_REPO" --lane tdb --pattern solo --idea y --owner graph --gate true >/dev/null 2>&1
+tdc lane new --repo "$TD_REPO" --lane tdo --pattern solo --idea z --owner graph --gate true >/dev/null 2>&1
+# tda and tdb have nothing to do (paused); tdo has a DO line on every tick (it owns no workspace)
+for l in tda tdb; do tdc lane pause --repo "$TD_REPO" --lane "$l" --value pause --text quiet >/dev/null 2>&1; done
 sleep 2                                    # let the detached ticks of lane new end
 TD_DIR="$TD_REPO/.git/herdr-graph"
 TD_SEEN="$TD_DIR/.tick-skip"
@@ -35,18 +39,27 @@ echo "== tickdiff: a reader's first pass shows every lane =="
 out="$(td_tick)"
 check_eq "the line of the first lane" "yes" "$(td_shown tda "$out")"
 check_eq "the line of the second lane" "yes" "$(td_shown tdb "$out")"
+td_do="$(grep '^DO tdo ' <<<"$out")"
+check "the DO line of the third lane" "DO tdo start impl" "$td_do"
 check_absent "nothing was shown to this reader before, so nothing is hidden" "SAME " "$out"
 
 echo "== tickdiff: the next identical pass hides what its reader saw =="
 out="$(td_tick)"
-check_eq "one SAME line names both lanes" "SAME 2 lanes unchanged since their last tick: tda tdb (--full prints their lines)" "$out"
+check_eq "one SAME line names both quiet lanes, and only them" "SAME 2 lanes unchanged since their last tick: tda tdb (--full prints their lines)" "$(grep '^SAME ' <<<"$out")"
+check_eq "and no line of theirs prints" "no no" "$(td_shown tda "$out") $(td_shown tdb "$out")"
 
-echo "== tickdiff: a hidden lane still says its DO line to notify.sh =="
-# an action the engine waits for is kept while the tick says it again and dropped once it does not, so
-# hiding printed lines must not drop them from the notify.sh do pass
-ev="$(tdc notify list --session graph 2>&1)"
-check "the first lane's pending action survives the hidden pass" "tda/impl do-start" "$ev"
-check "the second lane's pending action survives the hidden pass" "tdb/impl do-start" "$ev"
+echo "== tickdiff: a lane with a DO or an ASK line is never folded =="
+check_eq "its DO line prints on the second identical pass" "$td_do" "$(grep '^DO tdo ' <<<"$out")"
+out="$(td_tick)"
+check_eq "and on the third" "$td_do" "$(grep '^DO tdo ' <<<"$out")"
+check "its pending action stays with notify.sh" "tdo/impl do-start" "$(tdc notify list --session graph 2>&1)"
+# the lines of the lane's last run, with a line that asks: the next pass repeats them, read or not
+cp "$TD_SEEN/tda.tick" "$TD_TMP/tda.tick"
+echo 'ASK tda impl: which colour?' >>"$TD_SEEN/tda.tick"
+out="$(td_tick)"
+check "an ASK line prints, also when its reader saw it" "ASK tda impl: which colour?" "$out"
+check "the lane beside it stays folded" "SAME 1 lane unchanged since their last tick: tdb (--full prints their lines)" "$out"
+cp "$TD_TMP/tda.tick" "$TD_SEEN/tda.tick"
 
 echo "== tickdiff: --full prints every lane again =="
 out="$(td_tick --full)"
@@ -68,7 +81,7 @@ seen1="$(cat "$TD_SEEN/tda.tick.seen" 2>/dev/null)"
 check_eq "it keeps no seen record: a question about one lane may not hide a line from the next reader" "$seen0" "$seen1"
 
 echo "== tickdiff: the lane that changed prints alone =="
-tdc lane pause --repo "$TD_REPO" --lane tdb --value pause --text probe >/dev/null 2>&1
+tdc lane pause --repo "$TD_REPO" --lane tdb --value resume --text probe >/dev/null 2>&1
 sleep 1
 out="$(td_tick)"
 check_eq "its own line, with what changed" "yes" "$(td_shown tdb "$out")"
@@ -78,12 +91,12 @@ check "and is named in the SAME line" "SAME 1 lane unchanged since their last ti
 echo "== tickdiff: a run no one reads hides nothing =="
 # the loop's own run, and every script that calls a tick with >/dev/null: it shows every lane as before
 # and records nothing, so the reader after it still gets the line that run computed
-tdc lane pause --repo "$TD_REPO" --lane tdb --value resume --text probe >/dev/null 2>&1
+tdc lane pause --repo "$TD_REPO" --lane tdb --value pause --text probe >/dev/null 2>&1
 sleep 1
-seen_paused="$(td_seen tdb)"
+seen_before="$(td_seen tdb)"
 td_tick >/dev/null 2>&1
 check_eq "the silent run records nothing: what its reader was shown is still what a reader last saw" \
-    "$seen_paused" "$(td_seen tdb)"
+    "$seen_before" "$(td_seen tdb)"
 out="$(td_tick)"
 check_eq "the lane whose lines no reader had seen comes back" "yes" "$(td_shown tdb "$out")"
 check_eq "and the lane that stayed is named, not printed again" "no" "$(td_shown tda "$out")"

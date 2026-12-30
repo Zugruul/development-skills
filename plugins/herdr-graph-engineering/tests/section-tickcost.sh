@@ -53,9 +53,10 @@ tc engine pause --lane l007 --repo "$TC_REPO" --text "hold it" >/dev/null 2>&1
 out2="$(tick)"
 check "the paused lane's line follows its change" "paused" "$(grep '^[A-Z]* l007 ' <<<"$out2")"
 out2="$(tick)"
-check_eq "and the next identical tick prints nothing but the line that names what it hides" "" \
-    "$(grep -v '^SAME ' <<<"$out2")"
-check "which names every lane" "SAME $TC_N lanes unchanged since their last tick:" "$out2"
+check_eq "and the next identical tick folds it, and prints each lane that has a DO line whole" \
+    "$(HERDR_GRAPH_TICK_FULL=1 tick | grep -v ' l007 ')" "$(grep -v '^SAME ' <<<"$out2")"
+check_eq "with one line that names what it hides" "SAME 1 lane unchanged since their last tick: l007 (--full prints their lines)" \
+    "$(grep '^SAME ' <<<"$out2")"
 # an agent of the stub herdr changes: the view changes, so every lane runs again
 jq '.agents.o.agent_status = "working"' "$TC_TMP/state.json" >"$TC_TMP/s.json" && mv "$TC_TMP/s.json" "$TC_TMP/state.json"
 tick >/dev/null
@@ -72,6 +73,11 @@ check "a session file written: every lane runs again (many jq: $n)" "full" "$([ 
 echo "== tickcost: a change to one lane's view entry runs that lane only =="
 # each lane's key holds its own view entry, not the whole view: a live lane (a gate's progress, a
 # monitor's clock) changed the view on every tick, so no settled lane was ever skipped
+# every lane paused, as l007 is: a lane with nothing to do is one a tick may fold
+for i in $(seq 1 "$TC_N"); do
+    l="$(printf 'l%03d' "$i")"
+    [ "$l" = l007 ] || sed "s/l007/$l/g" "$TC_DIR/l007.yaml" >"$TC_DIR/$l.yaml"
+done
 tick >/dev/null
 tick >/dev/null
 sed 's/^idea: .*/idea: y/' "$TC_DIR/l003.yaml" >"$TC_TMP/l003.yaml" && cat "$TC_TMP/l003.yaml" >"$TC_DIR/l003.yaml"

@@ -138,6 +138,7 @@ check "refused for a merged or done lane" "REFUSED" "$(bd "done" reapply --repo 
 echo "== definition: test_done_skill_points (F.4) =="
 SK="$PLUGIN/skills/definition-of-lane-done/SKILL.md"
 check "the skill exists" "name: definition-of-lane-done" "$(cat "$SK" 2>/dev/null)"
+check "its description names the review bot phrase" "'require the review bot'" "$(grep '^description:' "$SK" 2>/dev/null)"
 check "it asks For what, with This session" "This session" "$(cat "$SK" 2>/dev/null)"
 check "it ends with done.sh set --level" 'done.sh" set --level' "$(cat "$SK" 2>/dev/null)"
 check "it points to the done row of the settings skill" "the \`done\` row" "$(cat "$SK" 2>/dev/null)"
