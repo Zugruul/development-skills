@@ -5,7 +5,7 @@
 import {serverCount, serverMatches, serverRowId, serverState} from './servers.js';
 import {listedTerminals, terminalMatches, terminalRowId} from './terminals.js';
 import {lifecycleRowText} from './lifecycle.js';
-import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {chainText, currentStep, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {MARK_SEG, seg, type Line, type Seg} from './lines.js';
 import {withMarks} from './pr-mark.js';
 import {SECTION_COLOR} from './tones.js';
@@ -56,16 +56,22 @@ export interface HeadPr {
   readonly conflict?: true;
 }
 
+/** The grey metadata segment on a lane head: "<pattern> · <step> · <repo>", omitting empty parts. */
+export function laneHeadMeta(lane: Lane): string {
+  const repo = lane.repo.split('/').at(-1) ?? '';
+  return [lane.pattern_name, currentStep(lane), repo].filter(Boolean).join(' · ');
+}
+
 /**
- * The pull request numbers of a lane head (ui/LaneHead.tsx), right after "<pattern> · <repo>"; state/hit.ts
+ * The pull request numbers of a lane head (ui/LaneHead.tsx), right after "<pattern> · [<step> · ]<repo>"; state/hit.ts
  * reads the same columns for its clicks. The lane's main pull request first (flow.post.pr, else its own one),
  * then the others in their order: as many whole " #N" as fit before the failing tag's short form, [start] and
  * the badges, and " +N" for the hidden ones when that fits too. None for a lane without a pull request.
  */
 export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: string | undefined): {readonly prs: readonly HeadPr[]; readonly more: string} {
   const right = laneBadges(lane);
-  const repo = lane.repo.split('/').at(-1) ?? '';
-  const head = `▸ ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`.length;
+  const meta = laneHeadMeta(lane);
+  const head = `▸ ${changed ? '• ' : ''}${lane.lane}${meta ? `  ${meta}` : ''}`.length;
   // 2 columns kept for the NO_COLOR ◂ mark, so the numbers do not change when the cursor comes
   const tail = (right ? right.length + 1 : 0) + 2 + (start ? start.length + 1 : 0);
   const short = failingTag(lane, 0);
@@ -100,17 +106,17 @@ export interface HeadLook {
 }
 
 /**
- * The left part of a lane head, up to its [start] and badges: chevron, name, pattern, repository, its pull request
+ * The left part of a lane head, up to its [start] and badges: chevron, name, pattern, current step, repository, its pull request
  * numbers (links in the colour of their merge status, a red * after one that conflicts), "<node> failing", the note, the Look, and the spaces to the
  * right part. ui/LaneHead.tsx draws it; state/hit.ts finds the number under a click in it.
  */
 export function laneHeadLine(lane: Lane, {folded, width, changed = false, start, look = '', cursor = 0}: HeadLook): Line {
   const right = laneBadges(lane);
-  const repo = lane.repo.split('/').at(-1) ?? '';
+  const meta = laneHeadMeta(lane);
   const note = lane.addressedNote ? ` · ${lane.addressedNote}` : '';
   const tail = (right ? right.length + 1 : 0) + cursor + (start ? start.length + 1 : 0);
   const {prs, more} = laneHeadPrs(lane, width, changed, start);
-  const base: Seg[] = [seg(`${folded ? '▸' : '▾'} `, SECTION_COLOR[lane.section]), ...(changed ? [seg('• ', 'cyan')] : []), seg(lane.lane, 'fg', true), seg(`  ${lane.pattern_name} · ${repo}`, 'grey'),
+  const base: Seg[] = [seg(`${folded ? '▸' : '▾'} `, SECTION_COLOR[lane.section]), ...(changed ? [seg('• ', 'cyan')] : []), seg(lane.lane, 'fg', true), ...(meta ? [seg(`  ${meta}`, 'grey')] : []),
     ...prs.flatMap((p): Seg[] => [seg(' '), {text: p.text, pr: p.tone, open: p.url, ...(p.conflict ? {conflict: true} : {})}]), seg(more, 'dim')];
   const len = (segs: readonly Seg[]): number => segs.reduce((n, s) => n + s.text.length, 0);
   const tag = failingTag(lane, width - len(base) - note.length - tail - 4);

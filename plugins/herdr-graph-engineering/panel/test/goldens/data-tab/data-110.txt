@@ -15,11 +15,11 @@
  ▸ draw-maze  pair · garden                         │   640.0┤                              ╭╮
                                                     │   568.8┤                              ││
  WORKING (2)                               [expand] │   497.5┤                              ││
- ▸ sweep-yard  pair · garden                        │   426.3┤ ╭──╮           ╭──╮          │╰──╮          ╭
- ▸ post-holes  pair · shed                          │   355.0┤╭╯  ╰─╮       ╭─╯  ╰─╮       ╭╯   ╰╮        ╭╯
+ ▸ sweep-yard  pair · impl · garden                 │   426.3┤ ╭──╮           ╭──╮          │╰──╮          ╭
+ ▸ post-holes  pair · dig · shed                    │   355.0┤╭╯  ╰─╮       ╭─╯  ╰─╮       ╭╯   ╰╮        ╭╯
                                                     │   283.8┼╯     ╰╮    ╭─╯      ╰╮    ╭─╯     ╰─╮    ╭─╯
  REVIEWING (1)                             [expand] │   212.5┤       ╰────╯         ╰────╯         ╰────╯
- ▸ fill-beds  pair · garden                         │   141.3┼──────────╮         ╭──────────╮         ╭────
+ ▸ fill-beds  pair · review-code · garden           │   141.3┼──────────╮         ╭──────────╮         ╭────
                                                     │    70.0┤          ╰─────────╯          ╰─────────╯
  QUEUED (1)                                [expand] │         11:45       11:48       11:52       11:56 11:59
  ▸ dig-pond  pair · garden                          │

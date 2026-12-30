@@ -59,10 +59,27 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
 ## Turn it on
 
 1. Run `bash scripts/herdr-lists.sh config`. It prints the exact text. It also says when you have a `rows` setting already: TOML takes a table only once.
-2. Add the text to your Herdr configuration (`~/.config/herdr/config.toml`). The plugin never writes that file.
+2. Add the text to your Herdr configuration (`~/.config/herdr/config.toml`). This command does not write that file. Only the skill `agents-sidebar-layout` does, and only the agents rows ([below](#choose-the-rows-of-the-agents-list)).
 3. Run `herdr server reload-config`.
 
 To have only one of the two lists, add only its table.
+
+## Choose the rows of the agents list
+
+`/herdr-graph-engineering:agents-sidebar-layout` (OpenCode: `agents-sidebar-layout`) shows each layout with a preview, asks once and writes your choice. With a layout name it applies that one at once; with `status` it names the current one. `bash scripts/agents-sidebar-layout.sh show` prints the same previews.
+
+| Layout | Each agent |
+| --- | --- |
+| `default` | Herdr's own two lines: the space and the tab, then the agent's name. In Herdr's own order |
+| `type` | `shop · orchestrator`, `pay-button · impl`: the rows of the text above |
+| `type-cli` | `pay-button · impl · codex`: also the program, by its registered name ([your own agent commands](agents.md#your-own-agent-commands)) |
+
+- It changes only `rows` of `[ui.sidebar.agents]`. Every other byte of the file stays. `default` takes out what it added.
+- It asks before it replaces rows that you wrote, or `[ui.sidebar.agents.rows_by_agent]`.
+- It keeps a backup in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/agents-sidebar-layout/`. When Herdr refuses the new file, the old one comes back.
+- An agent of no task shows the label of its tab as its type; with no label, the type is left out.
+- An orchestrator that you started by hand with your own command shows the base program (`claude`), because Herdr sees only that. It shows the registered name when its Herdr agent name is that name, or starts with it and a `-`.
+- A new layout is one line in `scripts/src/layouts.sh`.
 
 ## Go back to the plain lists
 

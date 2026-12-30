@@ -476,6 +476,15 @@ case "$cmd" in
         st | jq -e --arg t "${3:-}" '(.tabs // {}) | has($t)' >/dev/null || fail tab_not_found "tab ${3:-} not found"
         save "$(st | jq -c --arg t "${3:-}" 'del(.tabs[$t]) | .tabs_closed += [$t]')"
         ok '{"type":"tab_closed"}' ;;
+    "server reload-config")
+        # state.reload: "down" (no server), "failed" or "partial" (as Herdr 0.9.5: exit 0 with that status), or
+        # "refuse_once": failed, and the next reload is applied
+        r="$(st | jq -r '.reload // "applied"')"
+        case "$r" in
+            down) fail server_not_running "no herdr server is running" ;;
+            refuse_once) save "$(st | jq -c 'del(.reload)')"; r=failed ;;
+        esac
+        ok "$(st | jq -c --arg r "$r" '{type: "config_reload", status: $r, diagnostics: (if $r == "applied" then [] else [.reload_why // "invalid ui config: stub"] end)}')" ;;
     "config check")
         if [ "$(st | jq -r '.config_check // "ok"')" = "fail" ]; then echo "config: issues found"; exit 1; fi
         echo "config: ok"
