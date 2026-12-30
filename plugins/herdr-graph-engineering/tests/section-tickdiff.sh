@@ -15,9 +15,11 @@ TD_TMP="$(cd "$(mktemp -d)" && pwd -P)"
 TD_REPO="$TD_TMP/repo"
 git init -q -b main "$TD_REPO" && git -C "$TD_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 jq -cn '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "x"}}}' >"$TD_TMP/state.json"
+# an entry stays fresh for the whole section, however slow the machine is: past HERDR_GRAPH_TICK_SKIP_MAX
+# (300 s) the lane runs again, and its new lines replace the ones a check put in the entry
 tdc() { local s="$1"; shift; (cd "$TD_TMP" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" \
     HERDR_STUB_DIR="$TD_TMP" GH_STUB_DIR="$TD_TMP" \
-    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+    HERDR_GRAPH_TICK_SKIP_MAX=86400 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 # td_tick: a tick of this repository, with --act (a background tick of the lane new calls must not take it)
 td_tick() { tdc engine tick --repo "$TD_REPO" --no-gh --act "$@"; }
 # td_shown NAME OUT: yes when OUT prints a line of that lane (the SAME footer names lanes; it is not one)

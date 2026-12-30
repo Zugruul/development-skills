@@ -17,8 +17,9 @@ mkdir -p "$TC_TMP/shim"
 printf '#!/usr/bin/env bash\necho x >>"%s/jq.count"\nexec "%s" "$@"\n' "$TC_TMP" "$(command -v jq)" >"$TC_TMP/shim/jq"
 chmod +x "$TC_TMP/shim/jq"
 jq -cn '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "x"}}}' >"$TC_TMP/state.json"
+# an entry stays fresh for the whole section on a slow machine too; a check that is about its age sets its own
 tc() { local s="$1"; shift; (cd "$TC_TMP" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="${TC_SHIM:+$TC_TMP/shim:}$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$TC_TMP" GH_STUB_DIR="$TC_TMP" \
-    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_JSON_CACHE="$TC_TMP/jcache" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+    HERDR_GRAPH_TICK_SKIP_MAX="${HERDR_GRAPH_TICK_SKIP_MAX:-86400}" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_JSON_CACHE="$TC_TMP/jcache" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 tick() { tc engine tick --repo "$TC_REPO" --no-gh 2>&1; }
 tc session set --key pane --value w1:p1 >/dev/null
 tc session set --key orchestrator --value graph >/dev/null
