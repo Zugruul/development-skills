@@ -4,7 +4,7 @@
 // its promise resolves with the line for the footer.
 
 import {spawn} from 'node:child_process';
-import {existsSync, statSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cleanText, PANE_LINK} from '../model/markdown.js';
@@ -235,6 +235,75 @@ async function toClipboard(text: string, programs: readonly string[], env: NodeJ
   return false;
 }
 
+/** Unquotes a single-line YAML scalar value (plain, single-quoted, or double-quoted). */
+function unquoteYaml(raw: string): string {
+  const v = raw.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try { return String(JSON.parse(v)); } catch { return v.slice(1, -1); }
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+}
+
+/**
+ * Finds the unique recorded Herdr pane for an orchestrator name from the session directory.
+ * Reads `<session>.json` mirrors first (written by session.sh), falling back to top-level
+ * `pane:` / `orchestrator:` lines in `<session>.yaml`. Returns null when none match or when
+ * multiple sessions conflict on the pane or owner.
+ */
+function sessionPaneFor(sessionDir: string, owner: string): string | null {
+  let names: string[];
+  try {
+    names = readdirSync(sessionDir);
+  } catch {
+    return null;
+  }
+  const bySession = new Map<string, {readonly owner: string; readonly pane: string}>();
+  const take = (session: string, orch: string, pane: string): void => {
+    if (!pane) return;
+    bySession.set(session, {owner: orch || session, pane});
+  };
+  for (const file of names) {
+    if (!file.endsWith('.json') || file.endsWith('.events.json') || file.endsWith('.prompt.json')) continue;
+    const session = file.slice(0, -'.json'.length);
+    try {
+      const data = JSON.parse(readFileSync(join(sessionDir, file), 'utf8')) as Record<string, unknown>;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      const pane = typeof data['pane'] === 'string' ? data['pane'].trim() : '';
+      const orch = typeof data['orchestrator'] === 'string' ? data['orchestrator'].trim() : '';
+      take(session, orch, pane);
+    } catch {
+      // ignore unreadable or partial session mirror
+    }
+  }
+  for (const file of names) {
+    if (!file.endsWith('.yaml')) continue;
+    const session = file.slice(0, -'.yaml'.length);
+    if (bySession.has(session)) continue;
+    try {
+      const text = readFileSync(join(sessionDir, file), 'utf8');
+      let pane = '';
+      let orch = '';
+      for (const line of text.split(/\r?\n/)) {
+        const pm = /^pane:[ \t]+(.+)$/.exec(line);
+        if (pm?.[1]) pane = unquoteYaml(pm[1]);
+        const om = /^orchestrator:[ \t]+(.+)$/.exec(line);
+        if (om?.[1]) orch = unquoteYaml(om[1]);
+      }
+      take(session, orch, pane);
+    } catch {
+      // ignore unreadable session file
+    }
+  }
+  const entries = [...bySession.values()];
+  const panes = [...new Set(entries.filter((e) => e.owner === owner).map((e) => e.pane))];
+  if (panes.length !== 1) return null;
+  const [pane] = panes;
+  if (!pane) return null;
+  if (entries.some((e) => e.pane === pane && e.owner !== owner)) return null;
+  return pane;
+}
+
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
   const reporters = new Set<(message: string, session?: string) => void>();
@@ -301,6 +370,37 @@ export function realEffects(opt: RealEffectsOptions): Effects {
   const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
 
   /**
+   * Sends a prompt to an orchestrator by name. When Herdr reports `agent_not_found` (nothing was
+   * delivered, e.g. after a Herdr restart or manual resume of a client without a SessionStart hook
+   * such as agy), checks whether an unnamed agent sits in that orchestrator's recorded session pane,
+   * restores its Herdr name (falling back to the pane id if rename fails), and submits once.
+   */
+  const promptOrchestrator = async (owner: string, message: string): Promise<RunResult> => {
+    const first = await herdr(['agent', 'prompt', owner, message]);
+    if (first.code === 0 || !/agent_not_found/.test(first.out)) return first;
+    const pane = sessionPaneFor(opt.sessionDir, owner);
+    if (!pane) return first;
+    const got = await herdr(['agent', 'get', pane]);
+    if (got.code !== 0) return first;
+    let agentName: string | null = null;
+    try {
+      const parsed = JSON.parse(got.out) as {result?: {agent?: {name?: unknown}}};
+      const agent = parsed?.result?.agent;
+      if (!agent || typeof agent !== 'object') return first;
+      agentName = typeof agent.name === 'string' && agent.name !== '' ? agent.name : null;
+    } catch {
+      return first;
+    }
+    if (agentName !== null && agentName !== owner) return first;
+    let target = owner;
+    if (agentName === null) {
+      const renamed = await herdr(['agent', 'rename', pane, owner]);
+      if (renamed.code !== 0) target = pane;
+    }
+    return herdr(['agent', 'prompt', target, message]);
+  };
+
+  /**
    * One message to the first live orchestrator: the next one only when Herdr says this one does not
    * exist, so nothing was delivered; any other failure may have delivered it, so nothing is sent again.
    */
@@ -308,7 +408,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
     const gone: string[] = [];
     const said = (): string => gone.map((g) => `${g} is gone; `).join('');
     for (const name of targets) {
-      const {code, out} = await herdr(['agent', 'prompt', name, message]);
+      const {code, out} = await promptOrchestrator(name, message);
       if (code === 0) return ok(`${said()}asked ${name} to ${what}`);
       if (/agent_not_found/.test(out)) { gone.push(name); continue; }
       return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
@@ -396,7 +496,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
-          const {code, out} = await herdr(['agent', 'prompt', owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text)]);
+          const {code, out} = await promptOrchestrator(owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text));
           return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; answer in its chat`);
         }
         case 'typePrompt': {
@@ -454,16 +554,16 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
           // the panel sends this only after its own confirm ([confirm?] or the confirm popup): the orchestrator asks no second time
-          const {code, out} = await herdr(['agent', 'prompt', owner,
-            `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`]);
+          const {code, out} = await promptOrchestrator(owner,
+            `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`);
           return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
         }
         case 'doneLane': {
           // [move to DONE], confirmed in the panel: the lane's owner releases its agents (dispose.sh), the lane moves to DONE
           const {lane, root, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; mark it done in its chat`);
-          const {code, out} = await herdr(['agent', 'prompt', owner,
-            `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`]);
+          const {code, out} = await promptOrchestrator(owner,
+            `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`);
           return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; mark ${lane} done in its chat`);
         }
         case 'dismiss': {
@@ -586,7 +686,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));
-          const {code, out} = await herdr(['agent', 'prompt', effect.owner, effect.message]);
+          const {code, out} = await promptOrchestrator(effect.owner, effect.message);
           return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code})${fenced(code, out)}; start it in its chat`);
         }
         case 'addressAll': {
@@ -594,7 +694,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // stops the rest, so nothing is sent twice when the user presses it again
           const done: string[] = [];
           for (const s of effect.sends) {
-            const {code, out} = await herdr(['agent', 'prompt', s.owner, s.message]);
+            const {code, out} = await promptOrchestrator(s.owner, s.message);
             if (code !== 0) return bad(`${done.length ? `${done.join(', ')}; ` : ''}could not reach ${s.owner} (exit ${code})${fenced(code, out)}; address its items in its chat`);
             done.push(`${s.count} item${s.count === 1 ? '' : 's'} sent to ${s.owner}`);
           }

@@ -203,6 +203,19 @@ if [ -n "$session" ]; then
     sfile="$(session_dir)/$session.yaml"
     [ -f "$sfile" ] && sess="$(read_json "$sfile")"
 fi
+# Clients without a SessionStart hook (such as agy) run resume.sh directly: restore a dropped
+# Herdr agent name on this pane when it matches the session's recorded pane and no other live agent holds it.
+if [ -n "${HERDR_PANE_ID:-}" ] && [ -n "$session" ] && herdr_bin; then
+    spane="$(jq -r '.pane // ""' <<<"$sess")"
+    sorch="$(jq -r --arg s "$session" 'if (.orchestrator // "") != "" then .orchestrator else $s end' <<<"$sess")"
+    if [ "$spane" = "$HERDR_PANE_ID" ] && [ -n "$sorch" ]; then
+        slist="$(hx agent list 2>/dev/null || true)"
+        if jq -e --arg p "$HERDR_PANE_ID" --arg n "$sorch" \
+            'all(.result.agents[]?; .name != $n) and any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' <<<"$slist" >/dev/null 2>&1; then
+            hx agent rename "$HERDR_PANE_ID" "$sorch" >/dev/null 2>&1 || true
+        fi
+    fi
+fi
 
 # Every repository that may hold lanes.
 repos="$repos
