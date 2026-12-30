@@ -55,7 +55,7 @@ check "rows for one agent kind win: it names the kind" "AGENTS-LIST on (by prior
 printf 'this is [not toml\n' >"$DS_CFG"
 out="$(ds herdr-lists status)"; rc=$?
 check_rc "not valid TOML: exit 0" 0 "$rc"
-DS_BAD="AGENTS-LIST, SPACES-LIST, TAB-BAR cannot read (Herdr's config is not valid TOML)"
+DS_BAD="AGENTS-LIST, SPACES-LIST, TAB-BAR cannot read Herdr's config as TOML"
 check_eq "not valid TOML: one line, cannot read" "$DS_BAD" "$out"
 printf 'ui = "x"\n' >"$DS_CFG"
 ds_is "valid TOML that is no Herdr configuration: cannot read" "$DS_BAD"
@@ -93,7 +93,7 @@ while IFS= read -r t; do
     row="$(grep -F "\`$t\`" <<<"$st" | grep '^| `' | head -1)"
     check "the settings table has a row for $t" "this computer: Herdr's config" "$row"
     n="$(sed -n 's/^| `\([a-z-]*\)`.*/\1/p' <<<"$row")"
-    check "the description of the settings skill names it" "${n:-no name}," "$(sed -n 's/^description: //p' <<<"$st")"
+    check "the description of the settings skill names it" ", ${n:-no name}" "$(sed -n 's/^description: //p' <<<"$st")"
     check "herdr-lists.sh status reports it" "$(tr '[:lower:]' '[:upper:]' <<<"${n:-no name}") off" "$state"
 done <<<"$tables"
 check_absent "the settings skill holds no second copy of the text" "\$epic_head" "$st"
