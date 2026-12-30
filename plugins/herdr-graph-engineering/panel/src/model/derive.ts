@@ -198,6 +198,21 @@ export function focusNode(l: Lane): GraphNode | null {
   return l.nodes.find((n) => n.status === 'blocked') ?? l.nodes.find((n) => n.status === 'running') ?? null;
 }
 
+/**
+ * The lane's current inner-graph step for its head row ("<pattern> · <step> · <repo>"):
+ * the active node (blocked, else running, else starting, else paused), or '' when none
+ * is active (queued, all nodes done/skipped, done/closed, or specialized monitor/ingest).
+ */
+export function currentStep(l: Lane): string {
+  if (l.section === 'done' || l.section === 'closed' || l.monitor || l.ingest) return '';
+  const active =
+    l.nodes.find((n) => n.status === 'blocked')
+    ?? l.nodes.find((n) => n.status === 'running')
+    ?? l.nodes.find((n) => n.status === 'starting')
+    ?? l.nodes.find((n) => n.status === 'paused');
+  return active?.node.trim() ?? '';
+}
+
 /** Text after the ISO time of a "recent" line, and that time (ISO, "" when none): draw it with stats.ts clockText. */
 export function splitRecent(line: string): {iso: string; text: string} {
   const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s+(.*)$/.exec(line);

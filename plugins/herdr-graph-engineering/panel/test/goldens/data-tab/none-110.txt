@@ -15,11 +15,11 @@
  ▸ draw-maze  pair · garden                         │
                                                     │
  WORKING (2)                               [expand] │
- ▸ sweep-yard  pair · garden                        │
- ▸ post-holes  pair · shed                          │
+ ▸ sweep-yard  pair · impl · garden                 │
+ ▸ post-holes  pair · dig · shed                    │
                                                     │
  REVIEWING (1)                             [expand] │
- ▸ fill-beds  pair · garden                         │
+ ▸ fill-beds  pair · review-code · garden           │
                                                     │
  QUEUED (1)                                [expand] │
  ▸ dig-pond  pair · garden                          │

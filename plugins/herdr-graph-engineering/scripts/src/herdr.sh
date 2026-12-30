@@ -326,22 +326,46 @@ screen() { # target source lines
 }
 
 # Whether the client's input box on this screen (with its styles) is recognisably empty: the last
-# prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule.
+# prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule;
+# agy's sits between two rules at the bottom, above at most two footer lines.
 # Anything else (a draft, a dialog, an unknown screen) is not: unsure means no push.
 box_empty() { # screen text with ANSI styles, client kind
     printf '%s' "$1" | jq -Rse --arg kind "$2" '
         def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
         def undim: gsub("\u001b\\[2m.*?(\u001b\\[(0|22)?m|$)"; "");
         [split("\n")[]] as $lines
-        | ([range(0; $lines | length) as $i | select($lines[$i] | plain | test("^\\s*[❯›]")) | $i] | last) as $at
-        | $at != null
-          and ($lines[$at] | undim | plain | test("^\\s*[❯›][\\s ]*$"))
-          and ($kind != "claude" or ($at > 0 and ($lines[$at - 1] | plain | test("^[\\s╭─]*───"))
-               and (($lines[$at + 1] // "───") | plain | test("^[\\s╰─]*───"))))' >/dev/null 2>&1
+        | if $kind == "agy" then
+              ([range(0; $lines | length) as $i | select(($lines[$i] | plain | test("^[>❯]( |$)"))
+                  and $i > 0 and ($lines[$i - 1] | plain | test("^──────────"))) | $i] | last) as $at
+              | $at != null
+                and ($lines[$at] | undim | plain | test("^[>❯][\\s\u00a0]*$"))
+                and (($lines[$at + 1] // "") | plain | test("^──────────"))
+                and ([$lines[($at + 2):][] | plain | select(test("\\S"))] as $foot
+                     | ($foot | length) <= 2
+                       and all($foot[]; (test("^──────────") or test("^[ \\t]*([0-9]+[.)]|>|❯|›|●|○)")) | not))
+          else
+              ([range(0; $lines | length) as $i | select($lines[$i] | plain | test("^\\s*[❯›]")) | $i] | last) as $at
+              | $at != null
+                and ($lines[$at] | undim | plain | test("^\\s*[❯›][\\s ]*$"))
+                and ($kind != "claude" or ($at > 0 and ($lines[$at - 1] | plain | test("^[\\s╭─]*───"))
+                     and (($lines[$at + 1] // "───") | plain | test("^[\\s╰─]*───"))))
+          end' >/dev/null 2>&1
 }
 # box_text: whether the box on this screen holds text: a prompt glyph is there, and it is not recognisably
 # empty. A screen with no prompt glyph (still drawing, an unknown client) shows no text.
 box_text() { # screen text with ANSI styles, client kind
+    if [ "${2:-}" = agy ]; then
+        local p
+        p="$(sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$1")"
+        awk '
+            { l = ($0 ~ /^──────────/) }
+            r && /^[>❯]( |$)/ { at = "draft"; r = 0; next }
+            at == "draft" { if (l) { at = "footer"; n = 0 } else if (NF && !/^  /) at = ""; r = l; next }
+            at == "footer" && NF { if (l || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
+            { r = l }
+            END { exit (at != "footer") }' <<<"$p" && ! box_empty "$1" agy
+        return
+    fi
     # shellcheck disable=SC2001  # a pattern with a class and a repeat
     grep -qE '^[^[:alnum:]]*[❯›]' <<<"$(sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' <<<"$1")" && ! box_empty "$1" "$2"
 }

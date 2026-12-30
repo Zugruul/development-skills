@@ -77,6 +77,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.171.1 — 2026-12-30
+
+- fix(herdr-graph-engineering): reach unnamed agy orchestrators from panel and scripts (#1148) (`3d3c4bf3`)
+
+### v0.171.0 — 2026-12-30
+
+- feat(herdr-graph-engineering): show current step on panel lane rows (#1147) (`fd328b23`)
+
+### v0.170.0 — 2026-12-30
+
+- feat(herdr-graph-engineering): choose how Herdr's agents list shows each agent (#1145) (`79dd9c61`)
+
 ### v0.169.0 — 2026-12-30
 
 - feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
