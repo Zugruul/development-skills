@@ -162,19 +162,23 @@ test('too narrow for a name and the button: the button goes, the name stays, not
   assert.deepEqual([next.noteArmed, e], [null, null]);
 });
 
-test('the button shows its effect: … while it runs, ✗ when it failed', async () => {
-  let done: (o: {ok: boolean; message: string}) => void = () => undefined;
-  const app = render(<App source={new MockSource(SNAP)} effects={{run: () => new Promise((r) => { done = r; })}} size={{columns: 92, rows: 50}} mouse initial={at('q-one')} />);
-  const line = (): string => lineOf(strip(app.lastFrame()).split('\n'), 'q-one');
-  const y = strip(app.lastFrame()).split('\n').findIndex((l) => l.includes('q-one'));
-  const x = line().indexOf('[start]') + 2;
-  app.stdin.write(`\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`);
-  await new Promise((r) => setTimeout(r, 40));
-  assert.match(line(), /\[start …\]/);
-  done({ok: false, message: 'no'});
-  await new Promise((r) => setTimeout(r, 40));
-  assert.match(line(), /\[start ✗\]/);
-  app.unmount();
+test('each drawn cell of a button is one a click acts on, and the cells beside it are not (one column of margin)', () => {
+  for (const c of CASES) {
+    const from = lineOf(drawn(c.one), c.one).indexOf(c.label) - 1;
+    const acts = (col: number): boolean => { const [s, e] = click(at(c.one), c.one, 90 - col); return e !== null || s.noteArmed !== null; };
+    assert.deepEqual([acts(from - 1), acts(from), acts(from + c.label.length - 1), acts(from + c.label.length)], [false, true, true, false], c.section);
+  }
+});
+
+test('the button shows its effect: … while it runs, ✓ or ✗ after it; a press while it runs sends nothing', () => {
+  const key = `start:lane:${laneKey(LANES[0] as Lane)}`;
+  const pending = new Map([[key, 'startLane' as const]]);
+  assert.match(lineOf(drawn('q-one', 92, SNAP, {pending}), 'q-one').trimEnd(), /\[start …\]$/);
+  for (const [ok, mark] of [[true, '✓'], [false, '✗']] as const) {
+    assert.ok(lineOf(drawn('q-one', 92, SNAP, {outcomes: new Map([[key, {ok, message: ''}]])}), 'q-one').trimEnd().endsWith(`[start ${mark}]`));
+  }
+  const [s, e] = click({...at('q-one'), pending}, 'q-one', 2);
+  assert.deepEqual([e, s.message], [null, 'already running']);
 });
 
 // ---- the effects ----

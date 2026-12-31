@@ -16,6 +16,8 @@ import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type Panel
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import {isTextPopup, type Extent, type Popup} from '../state/update.js';
 import type {ColorName, Line, Seg} from './lines.js';
+import {laneAction} from './lane-action.js';
+import {CARD_CONFIRM} from './next-move.js';
 import {CONFLICT_MARK, flagNumbers, withMarks} from './pr-mark.js';
 import {START_MARK, type Row} from './row-model.js';
 import {PR_COLOR} from './tones.js';
@@ -607,4 +609,38 @@ export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcome
   const badges = laneBadges(lane);
   const to = width - (badges ? badges.length + 1 : 0);
   return {text, line: -1, from: to - text.length, to, intent: {type: 'start'}};
+}
+
+/** The columns a lane head keeps for its chevron and the start of its name beside the button of its row. */
+const NAME_ROOM = 12;
+
+/** The button of a lane head as drawn, with its columns; row: the button of the selected row (model/lane-action.ts), else [start] of a NEEDS YOU lane. */
+export interface HeadButton {
+  readonly text: string;
+  readonly from: number;
+  readonly to: number;
+  readonly row: boolean;
+  /** Grey: it does nothing now. */
+  readonly off: boolean;
+}
+
+/**
+ * The button of the selected lane row, right-aligned before the badges, as [start] of a NEEDS YOU lane:
+ * [confirm?] while it asks (armed). Null in a section without one, and in a list too narrow for a name beside it.
+ */
+export function laneRowButton(lane: Lane, width: number, armed: boolean, pending: Marks, outcomes: Outcomes): HeadButton | null {
+  const a = laneAction(lane);
+  if (!a) return null;
+  const text = armed ? CARD_CONFIRM : markedLabel(a.label, [a.key], pending, outcomes);
+  const badges = laneBadges(lane);
+  const to = width - (badges ? badges.length + 1 : 0);
+  const from = to - text.length;
+  return from - 1 < NAME_ROOM ? null : {text, from, to, row: true, off: a.off !== ''};
+}
+
+/** The one button of a lane head: [start] of a NEEDS YOU lane, else the button of the selected row. */
+export function laneHeadButton(lane: Lane, width: number, sel: {readonly selected: boolean; readonly armed: boolean}, pending: Marks, outcomes: Outcomes): HeadButton | null {
+  const start = laneHeadStart(lane, width, pending, outcomes);
+  if (start) return {text: start.text ?? '', from: start.from, to: start.to, row: false, off: false};
+  return sel.selected ? laneRowButton(lane, width, sel.armed, pending, outcomes) : null;
 }
