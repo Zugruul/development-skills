@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.175.1 — 2026-12-31
+
+- fix(herdr-graph-engineering): the focus button finds an agent that lost its name (#1153) (`a66ab57e`)
+
 ### v0.175.0 — 2026-12-31
 
 - feat(herdr-graph-engineering): leave Herdr's spaces list at its default (#1155) (`c85d3e48`)
