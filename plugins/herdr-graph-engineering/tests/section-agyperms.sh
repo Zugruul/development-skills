@@ -166,7 +166,7 @@ check "rules that are no list: nothing changed" "nothing was changed" "$out"
 rm -f -- "$V_SET"
 mkdir -p "$V_TMP/dots" && printf '{"model":"m"}\n' >"$V_TMP/dots/agy.json" && ln -s "$V_TMP/dots/agy.json" "$V_SET"
 vv agy-permissions on >/dev/null 2>&1
-check_rc "a linked settings file stays a link" 0 "$([ -L "$V_SET" ]; echo $?)"
+check_eq "a linked settings file stays a link" "link" "$(if [ -L "$V_SET" ]; then echo link; else echo file; fi)"
 check "and its target has the rules" "command(yq)" "$(cat "$V_TMP/dots/agy.json")"
 vv agy-permissions off >/dev/null 2>&1
 rm -f -- "$V_SET"
