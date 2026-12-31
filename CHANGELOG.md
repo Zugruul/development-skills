@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.174.1 — 2026-12-31
+
+- fix(herdr-graph-engineering): disambiguate shared orchestrator panes and surface prompt errors (#1152) (`220af4ef`)
+
 ### v0.174.0 — 2026-12-31
 
 - feat(herdr-graph-engineering): allow rules for the routine commands of an orchestrator in agy (#1154) (`87a299f3`)

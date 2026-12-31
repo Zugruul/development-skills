@@ -170,6 +170,7 @@ export interface RealEffectsOptions {
 interface RunResult {
   readonly code: number;
   readonly out: string;
+  readonly stdout?: string;
 }
 
 const TIMEOUT_MS = 120_000;
@@ -213,6 +214,40 @@ const tail = (s: string): string => (lastLine(s) ? `: ${lastLine(s)}` : '');
 /** The epoch fence's own line (hx.sh exit 9: PLUGIN TOO OLD), else nothing: a Herdr failure keeps its plain line. */
 const fenced = (code: number, out: string): string => (code === 9 ? tail(out) : '');
 
+/** Plain-English reason for a Herdr JSON error code returned by `herdr agent prompt`. */
+const HERDR_PROMPT_ERRORS: Readonly<Record<string, string>> = {
+  agent_blocked: 'blocked on a dialog',
+  agent_not_found: 'agent not found',
+  agent_not_ready: 'not ready yet',
+  agent_launch_pending: 'still starting',
+  agent_target_ambiguous: 'ambiguous agent target',
+  agent_prompt_failed: 'prompt failed',
+  empty_agent_prompt: 'empty prompt',
+};
+
+/** Extracts Herdr's JSON `error.code` from command output, or null when absent. */
+function herdrErrorCode(out: string): string | null {
+  for (const line of out.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as {error?: {code?: unknown}};
+      if (typeof parsed?.error?.code === 'string' && parsed.error.code !== '') return parsed.error.code;
+    } catch {
+      // not a JSON error line
+    }
+  }
+  return null;
+}
+
+/** Epoch fence reason (exit 9), else a Herdr JSON error reason (e.g. `: blocked on a dialog`), else ''. */
+function promptWhy(code: number, out: string): string {
+  if (code === 9) return tail(out);
+  const errCode = herdrErrorCode(out);
+  if (!errCode) return '';
+  return `: ${HERDR_PROMPT_ERRORS[errCode] ?? cleanText(errCode)}`;
+}
+
 /** The options that name exactly this server: a local one by its repository, each other one by its project. */
 const serverArgs = (s: Server): string[] => ['--type', s.type, '--id', s.id, ...(s.type === 'local' ? ['--repo', s.repo] : ['--project', s.project])];
 
@@ -247,11 +282,29 @@ function unquoteYaml(raw: string): string {
   return v;
 }
 
+/** Authoritative orchestrator owner recorded in `<state>/panes/<pane_key>.orch`, or null when absent. */
+function paneOrchOwner(
+  sessionDir: string,
+  pane: string,
+  bySession: ReadonlyMap<string, {readonly owner: string; readonly pane: string}>,
+): string | null {
+  const key = pane.replace(/[^A-Za-z0-9]/g, '_');
+  try {
+    const session = readFileSync(join(sessionDir, '..', 'panes', `${key}.orch`), 'utf8').trim();
+    if (!session) return null;
+    return bySession.get(session)?.owner ?? session;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Finds the unique recorded Herdr pane for an orchestrator name from the session directory.
  * Reads `<session>.json` mirrors first (written by session.sh), falling back to top-level
- * `pane:` / `orchestrator:` lines in `<session>.yaml`. Returns null when none match or when
- * multiple sessions conflict on the pane or owner.
+ * `pane:` / `orchestrator:` lines in `<session>.yaml`. When multiple session files mention the
+ * same pane (e.g. an older session left a stale `pane:` after another session took over the pane),
+ * `<state>/panes/<pane_key>.orch` (written by `session.sh set --key pane`) disambiguates the
+ * active owner. Returns null when none match or when ownership remains ambiguous.
  */
 function sessionPaneFor(sessionDir: string, owner: string): string | null {
   let names: string[];
@@ -298,11 +351,16 @@ function sessionPaneFor(sessionDir: string, owner: string): string | null {
     }
   }
   const entries = [...bySession.values()];
-  const panes = [...new Set(entries.filter((e) => e.owner === owner).map((e) => e.pane))];
+  const panes = [...new Set(entries.filter((e) => e.owner === owner).map((e) => e.pane))].filter((p) => {
+    const active = paneOrchOwner(sessionDir, p, bySession);
+    return active === null || active === owner;
+  });
   if (panes.length !== 1) return null;
   const [pane] = panes;
   if (!pane) return null;
-  if (entries.some((e) => e.pane === pane && e.owner !== owner)) return null;
+  if (entries.some((e) => e.pane === pane && e.owner !== owner)) {
+    if (paneOrchOwner(sessionDir, pane, bySession) !== owner) return null;
+  }
   return pane;
 }
 
@@ -321,7 +379,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
   const run = (cmd: string, args: readonly string[]): Promise<RunResult> =>
     new Promise((resolve) => {
       setTimeout(() => {
-        void runGroup(cmd, args, {env, timeoutMs: TIMEOUT_MS}).then((r) => resolve({code: r.code, out: r.all}));
+        void runGroup(cmd, args, {env, timeoutMs: TIMEOUT_MS}).then((r) => resolve({code: r.code, out: r.all, stdout: r.out}));
       }, 0);
     });
 
@@ -386,7 +444,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
     if (got.code !== 0) return first;
     let agentName: string | null = null;
     try {
-      const parsed = JSON.parse(got.out) as {result?: {agent?: {name?: unknown}}};
+      const parsed = JSON.parse(got.stdout ?? got.out) as {result?: {agent?: {name?: unknown}}};
       const agent = parsed?.result?.agent;
       if (!agent || typeof agent !== 'object') return first;
       agentName = typeof agent.name === 'string' && agent.name !== '' ? agent.name : null;
@@ -413,7 +471,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
       const {code, out} = await promptOrchestrator(name, message);
       if (code === 0) return ok(`${said()}asked ${name} to ${what}`);
       if (/agent_not_found/.test(out)) { gone.push(name); continue; }
-      return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
+      return bad(`${said()}could not reach ${name} (exit ${code})${promptWhy(code, out)}; not sent again; ask in its chat`);
     }
     return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
   };
@@ -499,7 +557,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {lane, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
           const {code, out} = await promptOrchestrator(owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text));
-          return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; answer in its chat`);
+          return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code})${promptWhy(code, out)}; answer in its chat`);
         }
         case 'typePrompt': {
           // notify.sh types it in the orchestrator's input box, never with Enter, or says why not
@@ -558,7 +616,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // the panel sends this only after its own confirm ([confirm?] or the confirm popup): the orchestrator asks no second time
           const {code, out} = await promptOrchestrator(owner,
             `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`);
-          return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
+          return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${promptWhy(code, out)}; close ${lane} in its chat`);
         }
         case 'doneLane': {
           // [move to DONE], confirmed in the panel: the lane's owner releases its agents (dispose.sh), the lane moves to DONE
@@ -566,7 +624,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (!owner) return bad(`no orchestrator owns ${lane}; mark it done in its chat`);
           const {code, out} = await promptOrchestrator(owner,
             `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`);
-          return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; mark ${lane} done in its chat`);
+          return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${promptWhy(code, out)}; mark ${lane} done in its chat`);
         }
         case 'startLane': {
           // the user's "start it now": lane.sh asks the engine for a tick of the lane, which starts it
@@ -705,7 +763,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));
           const {code, out} = await promptOrchestrator(effect.owner, effect.message);
-          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code})${fenced(code, out)}; start it in its chat`);
+          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code})${promptWhy(code, out)}; start it in its chat`);
         }
         case 'addressAll': {
           // one message per orchestrator, typed and submitted by herdr agent prompt, as [start]; a failure
@@ -713,7 +771,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const done: string[] = [];
           for (const s of effect.sends) {
             const {code, out} = await promptOrchestrator(s.owner, s.message);
-            if (code !== 0) return bad(`${done.length ? `${done.join(', ')}; ` : ''}could not reach ${s.owner} (exit ${code})${fenced(code, out)}; address its items in its chat`);
+            if (code !== 0) return bad(`${done.length ? `${done.join(', ')}; ` : ''}could not reach ${s.owner} (exit ${code})${promptWhy(code, out)}; address its items in its chat`);
             done.push(`${s.count} item${s.count === 1 ? '' : 's'} sent to ${s.owner}`);
           }
           return ok(`address all: ${done.join(', ')}`);
