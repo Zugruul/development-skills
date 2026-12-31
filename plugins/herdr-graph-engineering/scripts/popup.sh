@@ -72,9 +72,14 @@ answer)
         msg="Answer for lane $lane, legacy item (no question id, no agent: \"$q\"): $answer. It is no recorded question: find the asking agent (lane.sh item $at), send it the answer, then lane.sh note $at --text \"<the answer>\". Never lane.sh answer."
     fi
     prompt_owner() { # owner, message
-        local o="$1" m="$2" out f s oname spane pane="" list target
+        local o="$1" m="$2" out f s oname spane pane="" list target pdir ofile osess oowner
         if out="$(hx agent prompt "$o" "$m" 2>&1)"; then return 0; fi
-        case "$out" in *agent_not_found*) ;; *) return 1 ;; esac
+        case "$out" in
+            *agent_blocked*) PROMPT_WHY=" (blocked on a dialog)"; return 1 ;;
+            *agent_not_found*) ;;
+            *) return 1 ;;
+        esac
+        pdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
         for f in "$(session_dir)"/*.yaml; do
             [ -f "$f" ] || continue
             s="$(path_base "$f" .yaml)"
@@ -82,29 +87,50 @@ answer)
             spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
             [ -n "$spane" ] || continue
             if [ "$oname" = "$o" ]; then
+                ofile="$pdir/${spane//[^A-Za-z0-9]/_}.orch"
+                if [ -f "$ofile" ]; then
+                    osess="$(tr -d '\r\n' <"$ofile" 2>/dev/null)"
+                    if [ -n "$osess" ]; then
+                        oowner="$osess"
+                        [ ! -f "$(session_dir)/$osess.yaml" ] || oowner="$(read_json "$(session_dir)/$osess.yaml" 2>/dev/null | jq -r --arg s "$osess" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+                        [ "$oowner" = "$o" ] || continue
+                    fi
+                fi
                 [ -z "$pane" ] || [ "$pane" = "$spane" ] || return 1
                 pane="$spane"
             fi
         done
         [ -n "$pane" ] || return 1
-        for f in "$(session_dir)"/*.yaml; do
-            [ -f "$f" ] || continue
-            s="$(path_base "$f" .yaml)"
-            oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
-            spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
-            [ "$spane" = "$pane" ] && [ "$oname" != "$o" ] && return 1
-        done
+        ofile="$pdir/${pane//[^A-Za-z0-9]/_}.orch"
+        osess=""
+        [ ! -f "$ofile" ] || osess="$(tr -d '\r\n' <"$ofile" 2>/dev/null)"
+        if [ -n "$osess" ]; then
+            oowner="$osess"
+            [ ! -f "$(session_dir)/$osess.yaml" ] || oowner="$(read_json "$(session_dir)/$osess.yaml" 2>/dev/null | jq -r --arg s "$osess" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+            [ "$oowner" = "$o" ] || return 1
+        else
+            for f in "$(session_dir)"/*.yaml; do
+                [ -f "$f" ] || continue
+                s="$(path_base "$f" .yaml)"
+                oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+                spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
+                [ "$spane" = "$pane" ] && [ "$oname" != "$o" ] && return 1
+            done
+        fi
         list="$(hx agent list 2>/dev/null)" || return 1
         jq -e --arg p "$pane" --arg n "$o" 'all(.result.agents[]?; .name != $n) and any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' <<<"$list" >/dev/null 2>&1 || return 1
         target="$o"
         hx agent rename "$pane" "$o" >/dev/null 2>&1 || target="$pane"
-        hx agent prompt "$target" "$m" >/dev/null 2>&1
+        out="$(hx agent prompt "$target" "$m" 2>&1)" && return 0
+        case "$out" in *agent_blocked*) PROMPT_WHY=" (blocked on a dialog)" ;; esac
+        return 1
     }
+    PROMPT_WHY=""
     if prompt_owner "$owner" "$msg"; then
         printf '\n  %sSent to %s.%s\n' "$S_GREY" "$owner" "$S_FG"
         sleep 1
     else
-        pause "Could not reach $owner; answer in its chat. Press any key."
+        pause "Could not reach $owner$PROMPT_WHY; answer in its chat. Press any key."
     fi ;;
 viewer)
     url="${GRAPH_URL:-}"
