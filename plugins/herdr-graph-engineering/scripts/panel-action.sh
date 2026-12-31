@@ -113,7 +113,8 @@ orchestrator_pane() { # the pane of the live graph orchestrator, if any
 
 # The recorded pane of an unnamed live orchestrator matching NAME, if unique and unambiguous.
 orchestrator_unnamed_pane() { # name
-    local f s oname spane found="" list
+    local f s oname spane found="" list pdir ofile osess oowner
+    pdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
     for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
         s="$(path_base "$f" .yaml)"
@@ -121,18 +122,36 @@ orchestrator_unnamed_pane() { # name
         spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
         [ -n "$spane" ] || continue
         if [ "$oname" = "$1" ]; then
+            ofile="$pdir/${spane//[^A-Za-z0-9]/_}.orch"
+            if [ -f "$ofile" ]; then
+                osess="$(tr -d '\r\n' <"$ofile" 2>/dev/null)"
+                if [ -n "$osess" ]; then
+                    oowner="$osess"
+                    [ ! -f "$(session_dir)/$osess.yaml" ] || oowner="$(read_json "$(session_dir)/$osess.yaml" 2>/dev/null | jq -r --arg s "$osess" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+                    [ "$oowner" = "$1" ] || continue
+                fi
+            fi
             [ -z "$found" ] || [ "$found" = "$spane" ] || return 1
             found="$spane"
         fi
     done
     [ -n "$found" ] || return 1
-    for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] || continue
-        s="$(path_base "$f" .yaml)"
-        oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
-        spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
-        [ "$spane" = "$found" ] && [ "$oname" != "$1" ] && return 1
-    done
+    ofile="$pdir/${found//[^A-Za-z0-9]/_}.orch"
+    osess=""
+    [ ! -f "$ofile" ] || osess="$(tr -d '\r\n' <"$ofile" 2>/dev/null)"
+    if [ -n "$osess" ]; then
+        oowner="$osess"
+        [ ! -f "$(session_dir)/$osess.yaml" ] || oowner="$(read_json "$(session_dir)/$osess.yaml" 2>/dev/null | jq -r --arg s "$osess" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+        [ "$oowner" = "$1" ] || return 1
+    else
+        for f in "$(session_dir)"/*.yaml; do
+            [ -f "$f" ] || continue
+            s="$(path_base "$f" .yaml)"
+            oname="$(read_json "$f" 2>/dev/null | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+            spane="$(read_json "$f" 2>/dev/null | jq -r '.pane // empty')"
+            [ "$spane" = "$found" ] && [ "$oname" != "$1" ] && return 1
+        done
+    fi
     list="$(hx agent list 2>/dev/null)" || return 1
     jq -e --arg p "$found" --arg n "$1" 'all(.result.agents[]?; .name != $n) and any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' <<<"$list" >/dev/null 2>&1 || return 1
     printf '%s\n' "$found"

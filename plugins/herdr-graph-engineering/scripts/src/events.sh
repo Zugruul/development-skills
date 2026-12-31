@@ -44,7 +44,7 @@ orchestrator_name() { # session
 # message never reaches another agent that took the name, or whatever runs in the pane now.
 # No agent there: a Herdr restart moved it, and session_rebind records its pane by name.
 orchestrator_agent() { # session -> the agent's JSON
-    local pane name list hit f other
+    local pane name list hit f other orch_file orch_sess
     pane="$(session_json "$1" | jq -r '.pane // ""')" name="$(orchestrator_name "$1")"
     [ -n "$pane" ] && herdr_bin || return 1
     list="$(hx agent list 2>/dev/null)" || return 1
@@ -52,15 +52,22 @@ orchestrator_agent() { # session -> the agent's JSON
     session_rebind "$1" "$list" && return 0
     # Herdr drops an agent's name at a restart or manual resume (clients without a SessionStart
     # hook, such as agy): when an unnamed agent sits in this session's pane, no live agent holds
-    # the name, and no other session claims the pane with a different name, give the name back.
+    # the name, and panes/<pane>.orch (else unique session claim) agrees on this owner, give the name back.
     hit="$(jq -ce --arg p "$pane" --arg n "$name" 'select(all(.result.agents[]?; .name != $n))
         | [.result.agents[]? | select(.pane_id == $p and (.name // "") == "")][0] // empty' <<<"$list" 2>/dev/null)" || return 1
-    for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] || continue
-        other="$(path_base "$f" .yaml)"
-        [ "$other" != "$1" ] || continue
-        [ "$(session_json "$other" | jq -r '.pane // ""')" = "$pane" ] && [ "$(orchestrator_name "$other")" != "$name" ] && return 1
-    done
+    orch_file="$(panes_dir)/$(pane_key "$pane").orch"
+    orch_sess=""
+    [ ! -f "$orch_file" ] || orch_sess="$(tr -d '\r\n' <"$orch_file" 2>/dev/null)"
+    if [ -n "$orch_sess" ]; then
+        [ "$(orchestrator_name "$orch_sess")" = "$name" ] || return 1
+    else
+        for f in "$(session_dir)"/*.yaml; do
+            [ -f "$f" ] || continue
+            other="$(path_base "$f" .yaml)"
+            [ "$other" != "$1" ] || continue
+            [ "$(session_json "$other" | jq -r '.pane // ""')" = "$pane" ] && [ "$(orchestrator_name "$other")" != "$name" ] && return 1
+        done
+    fi
     hx agent rename "$pane" "$name" >/dev/null 2>&1 || return 1
     jq -c --arg n "$name" '.name = $n' <<<"$hit"
 }

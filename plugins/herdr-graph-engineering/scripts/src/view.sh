@@ -523,11 +523,17 @@ names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its 
 
 # orch_names_back: an orchestrator whose name Herdr dropped (a restart, or a manual resume in a
 # client without a SessionStart hook, such as agy) gets its session's orchestrator name back when
-# an unnamed live agent sits in its recorded pane and no live agent already holds that name. A pane
-# claimed by two sessions with different names, or an agent that already has a name, is left alone.
+# an unnamed live agent sits in its recorded pane and no live agent already holds that name. When
+# multiple sessions mention the same pane, panes/<pane>.orch (written by session.sh set --key pane)
+# names the active session; without it, an ambiguous pane or an already-named agent is left alone.
 ORCH_NAMES_BACK_JQ='($al[0].result.agents // []) as $live
     | (.panes // [])
-    | group_by(.pane) | map(select((map(.name) | unique | length) == 1) | .[0])
+    | group_by(.pane)
+    | map((.[0].pane | gsub("[^A-Za-z0-9]"; "_")) as $pk
+        | ($om[$pk] // "") as $os
+        | if $os != "" then ([.[] | select(.session == $os)] | if length == 1 then .[0] else empty end)
+          elif (map(.name) | unique | length) == 1 then .[0]
+          else empty end)
     | group_by(.name) | map(select(length == 1) | .[0])
     | .[] | . as $s
     | select(all($live[]; .name != $s.name))
@@ -535,10 +541,17 @@ ORCH_NAMES_BACK_JQ='($al[0].result.agents // []) as $live
     | select(length == 1) | .[0]
     | "\(.pane_id)\t\($s.name)"'
 orch_names_back() { # agent list JSON, smap JSON -> 0 when an orchestrator got its name back
-    local pane name rc=1
+    local pane name rc=1 pdir omap='{}' f k v
+    pdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
+    for f in "$pdir"/*.orch; do
+        [ -f "$f" ] || continue
+        k="$(path_base "$f" .orch)"
+        v="$(tr -d '\r\n' <"$f" 2>/dev/null)"
+        [ -n "$v" ] && omap="$(jq -c --arg k "$k" --arg v "$v" '.[$k] = $v' <<<"$omap")"
+    done
     while IFS=$'\t' read -r pane name; do
         [ -n "$pane" ] && [ -n "$name" ] && hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1 && rc=0
-    done < <(jq -r --slurpfile al <(printf '%s' "$1") "$ORCH_NAMES_BACK_JQ" <<<"$2" 2>/dev/null)
+    done < <(jq -r --slurpfile al <(printf '%s' "$1") --argjson om "$omap" "$ORCH_NAMES_BACK_JQ" <<<"$2" 2>/dev/null)
     return "$rc"
 }
 
@@ -579,7 +592,7 @@ view_build() {
                 [ -f "$f" ] || continue
                 read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" --arg now "$(now)" 'objects
                     | (.afk // {}) as $a | {names: (if (.orchestrator // "") != "" then {(.orchestrator): $s} else {} end),
-                      panes: (if (.pane // "") != "" then [{pane: .pane, name: (if (.orchestrator // "") != "" then .orchestrator else $s end)}] else [] end),
+                      panes: (if (.pane // "") != "" then [{pane: .pane, name: (if (.orchestrator // "") != "" then .orchestrator else $s end), session: $s}] else [] end),
                       afk: {($s): ($a.state == "on" and (($a.until // "") == "" or $now < $a.until))},
                       digest: {($s): ([(.decisions // [])[] | select(.class == "needs-person" and .seen != true)] | length)}}' 2>/dev/null
             done | jq -cs '{names: (map(.names) | add // {}), panes: (map(.panes) | add // []), afk: (map(.afk) | add // {}), digest: (map(.digest) | add // {})}' 2>/dev/null)" || smap=""
