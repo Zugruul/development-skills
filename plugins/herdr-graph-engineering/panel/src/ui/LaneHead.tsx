@@ -5,6 +5,7 @@ import {laneBadges} from '../model/targets.js';
 import {laneLook} from '../model/look-cells.js';
 import {laneHeadLine} from '../model/rows.js';
 import {PrNumber} from './PrLink.js';
+import {ButtonText} from './ButtonText.js';
 import {StartButton} from './StartButton.js';
 import {color, NO_COLOR, theme} from './theme.js';
 
@@ -15,7 +16,7 @@ interface Props {
   readonly width: number;
   /** Changed since the last key press: • before the name. */
   readonly changed?: boolean;
-  /** [start] left of the badges: a NEEDS YOU lane with no recorded question. */
+  /** The button left of the badges: [start] of a NEEDS YOU lane with no recorded question, or the one of the selected row (model/lane-action.ts). */
   readonly start?: string | undefined;
   readonly startOff?: boolean;
   /** The Look part (model/look-cells.ts laneLook); absent: from the Look as drawn now. */
@@ -35,9 +36,10 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
         </Text>
       </Box>
       <Box flexShrink={0}>
-        {start ? <><Text> </Text><StartButton text={start} off={startOff} /></> : null}
+        {selected && NO_COLOR && start ? <Text> ◂</Text> : null}
+        {start ? <><Text> </Text>{start.startsWith('[start') ? <StartButton text={start} off={startOff} /> : <ButtonText text={start} off={startOff} />}</> : null}
         <Text color={lane.manual ? theme.red : theme.amber}>{right ? ` ${right}` : ''}</Text>
-        {selected && NO_COLOR && <Text> ◂</Text>}
+        {selected && NO_COLOR && !start && <Text> ◂</Text>}
       </Box>
     </Box>
   );

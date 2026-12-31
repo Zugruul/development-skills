@@ -10,10 +10,11 @@ import {laneHeadLine} from '../model/rows.js';
 import {windowFor} from '../model/scroll.js';
 import {standupShareable} from '../model/standup-summary.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
-import {actionBarLine, actionButtons, laneHeadStart} from '../model/targets-cells.js';
+import {actionBarLine, actionButtons, laneHeadButton} from '../model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {FullContext} from './context.js';
-import {chosenNode, listScroll, type PanelState} from './update.js';
+import {laneArmKey} from './lane-action.js';
+import {chosenNode, cursorIndex, listScroll, type PanelState} from './update.js';
 
 const laneConflicts = (l: Lane): boolean => l.prs.some((p) => p.conflict) || l.flow?.post.pr?.conflict === true;
 
@@ -28,11 +29,12 @@ function shown<T>(lines: readonly T[], scroll: number, rows: number): readonly T
 function listHasMark(state: PanelState, ctx: FullContext): boolean {
   const {listRows, listWidth} = ctx.layout;
   const top = listScroll(state, ctx);
+  const selected = ctx.rows[cursorIndex(state, ctx.rows)]?.id;
   return ctx.rows.slice(top, top + listRows).some((r) => {
     if (r.kind === 'pr') return r.conflict === true;
     if (r.kind !== 'lane' || r.lane.monitor || r.lane.ingest || !laneConflicts(r.lane)) return false;
     const changed = state.seen ? state.seen.get(r.key) !== laneSignature(r.lane) : false;
-    const start = laneHeadStart(r.lane, listWidth, state.pending, state.outcomes)?.text;
+    const start = laneHeadButton(r.lane, listWidth, {selected: r.id === selected, armed: state.noteArmed === laneArmKey(r)}, state.pending, state.outcomes)?.text;
     return hasMark([laneHeadLine(r.lane, {folded: r.folded, width: listWidth, changed, start})]);
   });
 }

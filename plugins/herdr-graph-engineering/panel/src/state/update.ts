@@ -213,6 +213,10 @@ export type Effect =
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** [move to DONE] of a merged lane, confirmed in the panel: its owner runs dispose.sh --yes. */
   | {readonly type: 'doneLane'; readonly lane: Lane}
+  /** [start] of a queued lane: its start condition becomes now (lane.sh set --key after), and the engine starts it. */
+  | {readonly type: 'startLane'; readonly lane: Lane}
+  /** [dispose of worktree] of a CLOSED lane, confirmed in the panel: engine.sh dispose-worktree --yes, which keeps a checkout with work in it. */
+  | {readonly type: 'disposeWorktree'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
@@ -477,6 +481,8 @@ export function effectTarget(e: Effect): string {
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
     case 'doneLane': return `done:${laneKey(e.lane)}`;
+    case 'startLane': return `start:lane:${laneKey(e.lane)}`;
+    case 'disposeWorktree': return `dispose:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
     case 'lifecycleMark': return `lifecycle:${e.event}:${laneKey(e.lane)}`;

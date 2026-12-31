@@ -85,6 +85,8 @@ function mockLine(effect: Effect): string {
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
       case 'doneLane': return `mock: asked ${effect.lane.owner} to mark ${effect.lane.lane} done`;
+      case 'startLane': return `mock: lane.sh set --lane ${effect.lane.lane} --key after --value now`;
+      case 'disposeWorktree': return `mock: engine.sh dispose-worktree --lane ${effect.lane.lane} --yes`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
@@ -623,6 +625,22 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await promptOrchestrator(owner,
             `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`);
           return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${promptWhy(code, out)}; mark ${lane} done in its chat`);
+        }
+        case 'startLane': {
+          // the user's "start it now": lane.sh asks the engine for a tick of the lane, which starts it
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lane.sh', ['set', '--repo', root, '--lane', lane, '--key', 'after', '--value', 'now']);
+          return code === 0 ? ok(`${lane} starts now: the engine makes its worktree and starts its first step`) : bad(`could not start ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
+        case 'disposeWorktree': {
+          // confirmed in the panel; the script checks the checkout and never forces: KEPT <path>: <why> (exit 6)
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('engine.sh', ['dispose-worktree', '--repo', root, '--lane', lane, '--yes']);
+          const said = (start: string): string[] => out.split('\n').filter((l) => l.startsWith(start)).map((l) => cleanText(l.slice(start.length)));
+          const kept = said('KEPT ');
+          if (code !== 0) return bad(kept.length ? `worktree of ${lane} not removed: ${kept.join('; ')}` : `could not remove the worktree of ${lane}: ${lastLine(cleanText(out)) || `exit ${code}`}`);
+          const removed = said(`WORKTREE REMOVED ${lane}: `);
+          return ok(removed.length ? `removed ${removed.join(', ')}; the branch stays` : `${lane} has no worktree left: nothing to remove`);
         }
         case 'dismiss': {
           const {target} = effect;

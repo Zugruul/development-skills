@@ -251,6 +251,13 @@
 #       checkout with changes, ignored files that are not build output or unpushed commits is kept, its
 #       entry transferred to the user, and the close goes on: it prints KEPT <path>: <why>. The branch
 #       and the pull request stay as they are: never a force-push, never a branch deletion.
+#   engine.sh dispose-worktree --lane L --yes [--repo DIR]   a CLOSED lane whose checkout stayed on disk
+#       (KEPT): removes that checkout, only on the user's word (the graph panel's [dispose of worktree]).
+#       Only a recorded linked worktree on the lane's own branch, by the worktree checks of a close
+#       (uncommitted changes, ignored files that are not build output, unpushed commits, another open
+#       lane), with no agent in it; herdr worktree remove when its workspace is open, else git worktree
+#       remove, never --force. The branch stays. Prints WORKTREE REMOVED <lane>: <path>, KEPT <path>:
+#       <why> (exit 6) or NO WORKTREE <lane>: ... when none is left.
 #   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
 #       pull request a new read shows MERGED and with no work planned after the merge (a node marked
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
@@ -401,7 +408,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L [--node N [--kind K] [--force]] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] [--full] | view [--repo DIR]... | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L [--node N [--kind K] [--force]] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] [--full] | view [--repo DIR]... | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]] | dispose-worktree --lane L --yes [--repo DIR]"
 # always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
@@ -5939,6 +5946,80 @@ close_lane() {
     elif [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
 }
 
+# dispose_worktree: the checkout that a CLOSED lane left on disk, on the user's word (the graph panel's
+# [dispose of worktree]). Only a worktree entry that the close did not release (owned, or transferred to
+# the user), a linked worktree of its repository, on the lane's branch, by the keep rules of a close
+# (worktree_kept), and with nobody in it. Never --force; the branch stays.
+dispose_worktree() {
+    local r n="$lane" f lj ent path extra why al rc=0 removed=0
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    f="$(lane_dir "$r")/closed/$n.yaml"
+    if [ ! -f "$f" ]; then
+        [ ! -f "$(lane_file "$r" "$n")" ] || die "NOT REMOVED: lane $n is open; only a CLOSED lane's worktree goes this way (engine.sh close releases an open one's)" 6
+        die "NO LANE: $n" 6
+    fi
+    [ "$yes" -eq 1 ] || die "NOT REMOVED: the worktree of lane $n goes only on the user's word; ask the user, then engine.sh dispose-worktree --lane $n --yes" 6
+    lj="$(read_json "$f")" || die "could not read $f"
+    [ "$(jq -r '.adopted // false' <<<"$lj")" != true ] || die "NOT REMOVED: lane $n was adopted; its checkout was never the graph's" 6
+    if ! al="$(hx agent list 2>/dev/null)" || ! jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al"; then
+        die "NOT REMOVED: READ FAILED (herdr agent list)" 6
+    fi
+    while IFS=$'\x1f' read -r ent extra path; do
+        [ -n "$ent" ] || continue
+        if [ ! -e "$path" ]; then
+            lane_sh own --closed --repo "$r" --lane "$n" --kind worktree --entry "$ent" --released "found absent" >/dev/null; continue
+        fi
+        if why="$(dispose_checkout "$r" "$lj" "$path" "$extra" "$al")"; then
+            removed=1
+            lane_sh own --closed --repo "$r" --lane "$n" --kind worktree --entry "$ent" --released "worktree removed on the user's word" >/dev/null
+            printf 'WORKTREE REMOVED %s: %s\n' "$n" "$path"
+        else
+            rc=6; printf 'KEPT %s: %s\n' "$path" "$why"
+        fi
+    done < <(jq -r '(.owned // [])[] | select(.kind == "worktree" and (.path // "") != "" and (.adopted // false | not) and (.status | IN("owned", "transferred")))
+        | [(.n | tostring), (.extra // false | tostring), .path] | join("\u001f")' <<<"$lj")
+    [ "$rc" -ne 0 ] || [ "$removed" -eq 1 ] || printf 'NO WORKTREE %s: no worktree of the lane is left on disk; nothing to remove\n' "$n"
+    return "$rc"
+}
+
+# dispose_checkout REPO LANE-JSON PATH EXTRA AGENT-LIST: removes one checkout of dispose_worktree, or fails
+# and prints why it stays
+dispose_checkout() {
+    local r="$1" lj="$2" p="$3" extra="$4" cdir own br want why ws wl out
+    cdir="$(extra_common "$p")"
+    [ -n "$cdir" ] || { echo "not a linked git worktree, left as it is"; return 1; }
+    br="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || br=""
+    if [ "$extra" = true ]; then
+        lj="$(jq -c --arg b "$br" '.branch = $b | del(.facts.pr)' <<<"$lj")"
+    else
+        # the same path can hold another checkout by now: only the lane's own branch is the lane's
+        own="$(git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+        [ "$cdir" = "$own" ] || { echo "it belongs to another repository"; return 1; }
+        want="$(jq -r '.branch // ""' <<<"$lj")"
+        [ -n "$want" ] && [ "$br" = "$want" ] || { echo "it is on ${br:+branch }${br:-no branch}, not on the lane's branch ${want:-(none recorded)}"; return 1; }
+    fi
+    # no lane name: an open lane of the same name counts as another lane
+    why="$(worktree_kept "$r" "$(jq -c '.lane = ""' <<<"$lj")" "$p")"
+    [ -z "$why" ] || { printf '%s\n' "$why"; return 1; }
+    why="$(jq -r --arg p "$p" '[.result.agents[] | select([.cwd, .foreground_cwd] | any(. != null and (. == $p or startswith($p + "/")))) | .name // .pane_id // "?"][0] // empty' <<<"$5")"
+    [ -z "$why" ] || { echo "agent $why works in it"; return 1; }
+    if ! wl="$(hx workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then echo "READ FAILED (herdr workspace list)"; return 1; fi
+    ws="$(jq -r --arg p "$p" '[.result.workspaces[] | select((.worktree.checkout_path // .checkout_path // "") == $p) | .workspace_id][0] // empty' <<<"$wl")"
+    if [ -n "$ws" ]; then
+        why="$(space_kept "$lj" "$ws")"
+        [ -z "$why" ] || { printf '%s\n' "$why"; return 1; }
+    fi
+    out="$(git -C "$p" rev-parse --path-format=absolute --git-dir 2>/dev/null)"
+    [ "$extra" = true ] || reviewr_clear "$r" "${out##*/}"
+    if [ -n "$ws" ]; then out="$(hx worktree remove --workspace "$ws" 2>&1)"
+    else out="$(git --git-dir="$cdir" worktree remove "$p" 2>&1)"; fi
+    # the folder decides: git can fail on its own record only, after the checkout is gone
+    [ -e "$p" ] || return 0
+    printf 'the removal failed: %s\n' "$(head -1 <<<"${out:-no reason given}")"
+    return 1
+}
+
 why_lane() { # one line: shown, reason, next, since
     local r f v w def='{}'
     r="$(repo_list | head -1)"
@@ -6074,6 +6155,7 @@ done)
 ticktime) ticktime_report ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; ot_begin; close_lane; ot_end close ;;
+dispose-worktree) [ -n "$lane" ] || usage "engine.sh dispose-worktree --lane L --yes [--repo DIR]"; dispose_worktree ;;
 start)
     [ -n "$lane" ] || usage "engine.sh start --lane L [--node N [--kind K] [--force]] [--repo DIR]"
     r="$(repo_list | head -1)"

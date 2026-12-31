@@ -58,6 +58,7 @@ data model/pr-abbrev.ts
 data model/keep.ts
 data model/editor.ts
 data model/button-state.ts
+data model/lane-action.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts
@@ -66,6 +67,7 @@ data state/in-place.ts
 data state/servers.ts
 data model/servers.ts
 data state/terminals.ts
+data state/lane-action.ts
 data model/terminals.ts
 data state/screen-state.ts
 
