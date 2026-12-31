@@ -37,6 +37,7 @@ case "\${1:-} \${2:-}" in
   "agent get")
     k="$(find_key "\${3:-}")"
     [ -n "$k" ] || { echo '{"id":"stub","error":{"code":"agent_not_found","message":"no agent"}}' >&2; exit 1; }
+    [ ! -f "${stubDir}/get-warn" ] || echo "warning: transient stderr note" >&2
     jq -c --arg k "$k" '{id:"stub",result:{type:"agent",agent:.agents[$k]}}' "$st"
     exit 0 ;;
   "agent rename")
@@ -76,7 +77,9 @@ function setup(agents: Record<string, unknown>, extra: Record<string, unknown> =
   writeFileSync(join(stubDir, 'state.json'), JSON.stringify({agents, ...extra}));
   writeFileSync(join(stubDir, 'calls.log'), '');
   rmSync(join(stubDir, 'rename-fail'), {force: true});
-  for (const f of ['graph.json', 'graph.yaml', 'other.json', 'other.yaml']) rmSync(join(sessions, f), {force: true});
+  rmSync(join(stubDir, 'get-warn'), {force: true});
+  rmSync(join(state, 'herdr-graph', 'panes'), {recursive: true, force: true});
+  for (const f of ['graph.json', 'graph.yaml', 'other.json', 'other.yaml', 'graph-2.json', 'graph-2.yaml', 'main.json', 'main.yaml']) rmSync(join(sessions, f), {force: true});
 }
 const readState = (): {agents: Record<string, {name?: string | null; last_prompt?: string}>} => JSON.parse(readFileSync(join(stubDir, 'state.json'), 'utf8'));
 const calls = (): string[] => readFileSync(join(stubDir, 'calls.log'), 'utf8').split('\n').filter((l) => l !== '');
@@ -145,7 +148,7 @@ test('safety: refuses to touch a pane that now hosts a differently named agent',
   setup({other: {name: 'claude-other', agent: 'claude', agent_status: 'idle', pane_id: 'w8:pJA', tab_id: 'w8:t11', workspace_id: 'w8'}});
   writeFileSync(join(sessions, 'graph.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph'}));
   const res = await fx.run({type: 'startItem', item: needItem, owner: 'graph', message: 'Start NEEDS YOU item v1'});
-  assert.deepEqual(res, {ok: false, message: 'could not reach graph (exit 1); start it in its chat'});
+  assert.deepEqual(res, {ok: false, message: 'could not reach graph (exit 1): agent not found; start it in its chat'});
   assert.equal(readState().agents['other']?.name, 'claude-other', 'the other agent keeps its name');
   assert.equal(readState().agents['other']?.last_prompt, undefined, 'nothing sent to the other agent');
 });
@@ -160,10 +163,43 @@ test('safety: refuses when two sessions claim the same pane with different orche
   assert.equal(readState().agents['orch']?.last_prompt, undefined);
 });
 
-test('safety: agent_blocked is never retried or sent twice', async () => {
+test('sendAnswer: stale second session on the same pane is disambiguated by panes/<pane>.orch', async () => {
+  setup({orch: {name: null, agent: 'agy', agent_status: 'idle', pane_id: 'w8:pJA', tab_id: 'w8:t11', workspace_id: 'w8'}});
+  writeFileSync(join(sessions, 'graph.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph'}));
+  writeFileSync(join(sessions, 'graph-2.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph-2'}));
+  mkdirSync(join(state, 'herdr-graph', 'panes'), {recursive: true});
+  writeFileSync(join(state, 'herdr-graph', 'panes', 'w8_pJA.orch'), 'graph\n');
+  const l = lane('checkout-retry');
+  // The stale session (graph-2) is still refused
+  const stale = await fx.run({type: 'sendAnswer', lane: {...l, owner: 'graph-2'}, ref: {kind: 'live', node: 'impl', agent: 'claude-checkout-retry-impl', gen: '1'}, title: 'Upload?', text: 'yes'});
+  assert.equal(stale.ok, false, 'stale owner is refused');
+  assert.equal(readState().agents['orch']?.name, null, 'stale owner does not rename pane');
+  // The authoritative owner (graph) recovers and delivers the live-ask answer
+  const res = await fx.run({type: 'sendAnswer', lane: l, ref: {kind: 'live', node: 'impl', agent: 'claude-checkout-retry-impl', gen: '1'}, title: 'Upload?', text: 'yes'});
+  assert.deepEqual(res, {ok: true, message: 'answer sent to graph for checkout-retry'});
+  assert.equal(readState().agents['orch']?.name, 'graph', 'authoritative owner gets its Herdr name back');
+  assert.match(readState().agents['orch']?.last_prompt ?? '', /Answer for lane checkout-retry, live ask of node impl/);
+});
+
+test('sendAnswer and other sends: agent_blocked reports blocked on a dialog and never retries', async () => {
   setup({orch: {name: 'graph', agent: 'agy', agent_status: 'blocked', pane_id: 'w8:pJA', tab_id: 'w8:t11', workspace_id: 'w8'}}, {prompt: 'blocked'});
   writeFileSync(join(sessions, 'graph.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph'}));
-  const res = await fx.run({type: 'startItem', item: needItem, owner: 'graph', message: 'Start NEEDS YOU item v1'});
-  assert.deepEqual(res, {ok: false, message: 'could not reach graph (exit 1); start it in its chat'});
-  assert.equal(calls().filter((l) => l.startsWith('agent prompt ')).length, 1, 'sent at most once');
+  const l = lane('checkout-retry');
+  const ans = await fx.run({type: 'sendAnswer', lane: l, ref: {kind: 'live', node: 'impl', agent: 'claude-checkout-retry-impl', gen: '1'}, title: 'Upload?', text: 'yes'});
+  assert.deepEqual(ans, {ok: false, message: 'could not reach graph (exit 1): blocked on a dialog; answer in its chat'});
+  const st = await fx.run({type: 'startItem', item: needItem, owner: 'graph', message: 'Start NEEDS YOU item v1'});
+  assert.deepEqual(st, {ok: false, message: 'could not reach graph (exit 1): blocked on a dialog; start it in its chat'});
+  assert.equal(calls().filter((l) => l.startsWith('agent prompt ')).length, 2, 'each send tried at most once');
+});
+
+test('sendAnswer: custom session name via panes/<pane>.orch and stderr noise on agent get still recover', async () => {
+  setup({orch: {name: null, agent: 'agy', agent_status: 'working', pane_id: 'w8:pJA', tab_id: 'w8:t11', workspace_id: 'w8'}});
+  writeFileSync(join(sessions, 'main.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph'}));
+  writeFileSync(join(sessions, 'graph-2.json'), JSON.stringify({pane: 'w8:pJA', orchestrator: 'graph-2'}));
+  mkdirSync(join(state, 'herdr-graph', 'panes'), {recursive: true});
+  writeFileSync(join(state, 'herdr-graph', 'panes', 'w8_pJA.orch'), 'main\n');
+  writeFileSync(join(stubDir, 'get-warn'), '');
+  const res = await fx.run({type: 'sendAnswer', lane: lane('checkout-retry'), ref: {kind: 'question', id: 1}, title: 'Retry or fail?', text: 'retry'});
+  assert.deepEqual(res, {ok: true, message: 'answer sent to graph for checkout-retry'});
+  assert.equal(readState().agents['orch']?.name, 'graph');
 });
