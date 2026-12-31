@@ -450,6 +450,10 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     bySection.set(l.section, list);
   }
   const keep = keepSeen(snap.lanes, snap.repos).hint;
+  // a lane closed and started again under its name gives two lanes with one key. The first in the list
+  // (the open one: CLOSED is last) keeps the plain ids, the next one's ids get a suffix: the list draws
+  // by id, and with one id twice React leaves old copies of the row on the screen
+  const drawn = new Map<string, number>();
   for (const section of SECTION_ORDER) {
     const lanes = bySection.get(section) ?? [];
     const needs = section === 'needs' && !opt.filter ? snap.needs : [];
@@ -496,7 +500,10 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     shown.forEach((l, i) => {
-      rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now));
+      const own = laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now);
+      const twin = drawn.get(laneKey(l)) ?? 0;
+      drawn.set(laneKey(l), twin + 1);
+      rows.push(...(twin ? own.map((r): Row => ({...r, id: `${r.id}${ID_SEP}twin${twin}`})) : own));
     });
     const hidden = sorted.length - shown.length;
     if (section !== 'closed') {
