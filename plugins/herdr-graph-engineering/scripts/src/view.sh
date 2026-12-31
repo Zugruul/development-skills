@@ -491,33 +491,66 @@ view_decisions() {
 }
 
 # names_back: a client that the user closes and resumes (Ctrl+C, then claude --resume ID) comes back in
-# Herdr without its name, and the engine finds agents by name. Here each running or blocked node whose
-# agent has no live name gives its recorded name back to the one unnamed live agent of the recorded kind
-# that has the session id the lane recorded (.agents, lane.sh record_agents). When Herdr shows no
-# session id, or the lane recorded none, the pane the lane owns with the recorded folder is enough; not
-# for a Claude Code agent whose id the lane knows (it reports its id at each start, so the next tick has
-# it), and not for a session id that another agent name recorded. An agent two names could take, a name
-# two agents could take, and an agent that has a name are left alone.
-# stdin: the lanes; $al[0]: the agent list. One "pane<TAB>name" line for each agent to name
-NAMES_BACK_JQ='($al[0].result.agents) as $live
+# Herdr without its name, and the engine finds agents by name. Here each running, blocked or done node of
+# an open lane whose agent has no live name gives its recorded name back to one unnamed live agent. The
+# evidence, the best first; a worse one counts only when the better one finds nothing:
+#   1. the recorded kind and session id (.agents, lane.sh record_agents). When Herdr shows no session id,
+#      or the lane recorded none, the pane the lane owns with the recorded folder is enough; not for a
+#      Claude Code agent whose id the lane knows (it reports its id at each start, so the next tick has it)
+#   2. the tab the node recorded, in the workspace of the lane (and in its checkout, when Herdr shows it)
+#   3. a folder in the checkout of the lane's workspace, never the repository's own checkout: any chat runs there
+# 2 and 3 name an agent only when the lane recorded no session id for it, never one the engine released or
+# whose tab it closed, never the pane of an orchestrator or one that another agent owns, and never when two
+# lanes could take it. An agent whose session id another name recorded, an agent two names could take, a
+# name two agents could take, and an agent that has a name are left alone.
+# NAMES_NODES_JQ names_nodes: the nodes of a lane that may get a name back; .over: only 1 counts for it
+NAMES_NODES_JQ='def names_nodes: . as $l | select(.closed_file | not) | (.nodes // {})[] | select((.agent // "") != "") | .agent as $name
+    | (.tab_closed == true or $l.disposed != null or $l.state == "closed"
+        or ([($l.owned // [])[] | select(.kind == "agent" and .name == $name) | .status] | length > 0 and all(.[]; . != "owned"))) as $over
+    | select(.status == "running" or .status == "blocked" or (.status == "done" and ($over | not))) | . + {over: $over}; '
+# stdin: the lanes; $al[0]: the agent list, $ws[0]: the workspace list, $orch: the panes of the sessions.
+# One "pane<TAB>name<TAB>root<TAB>lane" line for each agent to name; root and lane are empty for evidence 1
+NAMES_BACK_JQ="$NAMES_NODES_JQ"'def in_dir($d): (. // "") as $c | $d != "" and ($c == $d or ($c | startswith($d + "/")));
+    ($al[0].result.agents) as $live
     | [.[] | (.agents // {}) | to_entries[] | {name: .key, session: (.value.session // "")} | select(.session != "")] as $known
-    | [.[] | select(.closed_file | not) | . as $l | (.nodes // {})[]
-        | select((.status == "running" or .status == "blocked") and (.agent // "") != "") | .agent as $name
+    | [.[] | select(.closed_file | not) | (.owned // [])[] | select(.kind == "agent" and .status == "owned") | {name, pane}] as $owns
+    | [.[] | . as $l | names_nodes | . as $n | .agent as $name
         | select(all($live[]; .name != $name))
-        | ($l.agents[$name] // {}) as $r | select(($r.kind // "") != "")
+        | ($l.agents[$name] // {}) as $r
         | ([($l.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $name) | .pane // empty] | last // "") as $pane
-        | [$live[] | select(.agent == $r.kind) | (.agent_session.value // "") as $s
+        | (if ($r.kind // "") == "" then [] else [$live[] | select(.agent == $r.kind) | (.agent_session.value // "") as $s
             | select(if $s != "" and ($r.session // "") != "" then $s == $r.session
                 else $pane != "" and .pane_id == $pane and (.cwd // "") == ($r.cwd // "")
                     and ($s != "" or ($r.session // "") == "" or $r.kind != "claude")
-                    and all($known[]; .session != $s or .name == $name) end)]
-        | select(length == 1) | .[0] | select((.name // "") == "" and (.pane_id // "") != "") | {pane: .pane_id, name: $name}]
-    | unique | group_by(.pane)[] | select(length == 1) | .[0] | "\(.pane)\t\(.name)"'
-names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its name back
-    local pane name rc=1
-    while IFS=$'\t' read -r pane name; do
-        [ -n "$pane" ] && [ -n "$name" ] && hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1 && rc=0
-    done < <(jq -r --slurpfile al <(printf '%s' "$1") "$NAMES_BACK_JQ" 2>/dev/null)
+                    and all($known[]; .session != $s or .name == $name) end)] end) as $sure
+        | (if ($sure | length) > 0 then {tier: 1, hits: $sure, ok: true}
+           elif $n.over or ($l.workspace // "") == "" then empty
+           else ([($ws[0].result.workspaces // [])[] | select(.workspace_id == $l.workspace)][0] // {}) as $w
+             | ($w.worktree.checkout_path // $w.checkout_path // "" | rtrimstr("/")) as $co
+             | [$live[] | select((.name // "") == "" and (.pane_id // "") != "") | .pane_id as $p | (.agent_session.value // "") as $s
+                 | select(($r.kind // $n.kind // "") as $k | $k == "" or .agent == $k)
+                 | select($s == "" or ($r.session // "") == "")
+                 | select(all($known[]; .session != $s or .name == $name))
+                 | select((IN($p; $orch[]) or any($owns[]; .pane == $p and .name != $name)) | not)] as $free
+             | [$free[] | select(.tab_id == $n.tab and .workspace_id == $l.workspace and ($co == "" or (.cwd | in_dir($co))))] as $tab
+             # a recorded session id that Herdr does not show yet: this agent may be the one, so no other name takes it
+             | {ok: (($r.session // "") == "")} + (if ($n.tab // "") != "" and ($tab | length) > 0 then {tier: 2, hits: $tab}
+                 else {tier: 3, hits: [$free[] | select($co != "" and $co != ($l.root // "") and $co != ($w.worktree.repo_root // "") and (.cwd | in_dir($co)))]} end) end)
+        | select(.hits | length == 1) | {tier, ok, pane: .hits[0].pane_id, named: ((.hits[0].name // "") != ""), name: $name, root: ($l.root // ""), lane: ($l.lane // "")}
+        | select((.named | not) and (.pane // "") != "")]
+    | [group_by(.pane)[] | (map(.tier) | min) as $best | select($best == 1 or (map([.root, .lane]) | unique | length) == 1)
+        | map(select(.tier == $best)) | select((map(.name) | unique | length) == 1 and all(.[]; .ok)) | .[0]]
+    | group_by(.name)[] | (map(.tier) | min) as $best | map(select(.tier == $best)) | select(length == 1) | .[0]
+    | [.pane, .name] + (if .tier == 1 then ["", ""] else [.root, .lane] end) | join("\u001f")'
+names_back() { # agent list JSON, JSON array of the sessions' panes; the lanes on stdin -> 0 when an agent got its name back
+    local pane name root lane ws rc=1
+    ws="$(hx workspace list </dev/null 2>/dev/null)" && jq -e '.result | objects' >/dev/null 2>&1 <<<"$ws" || ws='{}'
+    while IFS=$'\x1f' read -r pane name root lane; do
+        if [ -z "$pane" ] || [ -z "$name" ] || ! hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1; then continue; fi
+        rc=0
+        # found by its place: its kind and session id are recorded now, for the next time and for its tokens (costs.sh)
+        [ -z "$lane" ] || HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" agents --repo "$root" --lane "$lane" </dev/null >/dev/null 2>&1 || :
+    done < <(jq -r --slurpfile al <(printf '%s' "$1") --slurpfile ws <(printf '%s' "$ws") --argjson orch "${2:-[]}" "$NAMES_BACK_JQ" 2>/dev/null)
     return "$rc"
 }
 
@@ -698,9 +731,8 @@ view_build() {
         if [ ${#files[@]} -gt 0 ]; then
             mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         fi
-        # a second line: the agent names of the running and blocked nodes (names_back)
-        out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]
-            | select(.status == "running" or .status == "blocked") | .agent // empty] | join(" "))')"
+        # a second line: the agent names of the nodes that may get one back (names_back)
+        out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs "$NAMES_NODES_JQ"'add | ., ([.[] | names_nodes | .agent] | unique | join(" "))')"
         { IFS= read -r lanes; IFS= read -r names; } <<<"$out" || :
         # the auto-merge toggle of each open lane with a pull request (the why line, the merge step,
         # the merge queue), and the pull request facts the lane file does not keep (its opened
@@ -715,7 +747,7 @@ view_build() {
     case "$agents" in *'"name":""'*)
         for n in $names; do
             case "$agents" in *"\"name\":\"$n\""*) continue ;; esac
-            names_back "$a" <<<"$lanes" && view_agents
+            names_back "$a" "$(jq -c '[(.panes // [])[].pane]' <<<"$smap")" <<<"$lanes" && view_agents
             break
         done ;;
     esac
