@@ -42,7 +42,7 @@ alane() { # lane agent: a hotfix lane on branch fix/<lane>, its worktree with on
     git -C "$A_REPO" worktree add -q -b "fix/$1" "$A_TMP/wt-$1" 2>/dev/null
     git -C "$A_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix: $1"
     git -C "$A_TMP/wt-$1" push -q -u origin "HEAD:refs/heads/fix/$1" 2>/dev/null
-    ax lane node --repo "$A_REPO" --lane "$1" --node impl --status running --goal "fix it" --agent "$2" >/dev/null
+    with_live "$A_TMP" "$2" ax lane node --repo "$A_REPO" --lane "$1" --node impl --status running --goal "fix it" --agent "$2" >/dev/null
 }
 aclaim() { # lane ref: the impl node's hook claim of this run, a pass
     local run

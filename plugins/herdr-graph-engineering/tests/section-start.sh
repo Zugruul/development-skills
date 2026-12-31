@@ -69,7 +69,7 @@ echo "== start: a node's brief names the files of the nodes it needs =="
 elane p1 preview
 mkdir -p "$E_DIR/reports"
 printf '# plan\n' >"$E_DIR/reports/p1-plan-20260101T000000.md"
-es lane node --repo "$E_REPO" --lane p1 --node plan --status running --agent claude-p1-plan >/dev/null
+with_live "$E_TMP" claude-p1-plan es lane node --repo "$E_REPO" --lane p1 --node plan --status running --agent claude-p1-plan >/dev/null
 es lane node --repo "$E_REPO" --lane p1 --node plan --status "done" --result pass --ref "$E_DIR/reports/p1-plan-20260101T000000.md" >/dev/null
 es engine start --repo "$E_REPO" --lane p1 --node review >/dev/null 2>&1
 brief="$(jq -r --arg a "$(el p1 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"
@@ -81,7 +81,7 @@ elane p2 preview
 printf '# old\n' >"$E_DIR/reports/p2-plan-20260101T000000.md"
 printf '# new\n' >"$E_DIR/reports/p2-plan-20260102T000000.md"
 printf 'brief\n' >"$E_DIR/reports/p2-plan-20260103T000000.brief.md"
-es lane node --repo "$E_REPO" --lane p2 --node plan --status running --agent claude-p2-plan >/dev/null
+with_live "$E_TMP" claude-p2-plan es lane node --repo "$E_REPO" --lane p2 --node plan --status running --agent claude-p2-plan >/dev/null
 es lane node --repo "$E_REPO" --lane p2 --node plan --status "done" --result pass >/dev/null
 es engine start --repo "$E_REPO" --lane p2 --node review >/dev/null 2>&1
 brief="$(jq -r --arg a "$(el p2 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"

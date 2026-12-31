@@ -22,7 +22,7 @@ ks session set --key orchestrator --value graph >/dev/null
 # shellcheck disable=SC2016
 kagent() { ksm --arg l "$1" --arg s "$2" --arg t "$3" '.agents[$l] = {name: "claude-\($l)", pane_id: "w2-\($l):p1", agent: "claude", agent_status: $s, state_change_seq: ((.agents[$l].state_change_seq // 0) + 1), screen: $t}'; }
 klane() { ks lane new --repo "$K_REPO" --lane "$1" --pattern investigate --idea x --owner graph >/dev/null
-    ks lane node --repo "$K_REPO" --lane "$1" --node investigate --status running --agent "claude-$1" ${2:+--output "$2"} >/dev/null; }
+    with_live "$K_TMP" "claude-$1" ks lane node --repo "$K_REPO" --lane "$1" --node investigate --status running --agent "claude-$1" ${2:+--output "$2"} >/dev/null; }
 krec() { ks notify reconcile --session graph >/dev/null 2>&1; }
 ktake() { ks notify take --session graph 2>&1; }
 kat() { K_CLOCK="$1"; krec; ktake; }

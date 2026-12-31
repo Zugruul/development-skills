@@ -45,7 +45,7 @@ Use `--global`. A lane agent works in a new worktree, and a project install does
 
 ### A lane agent that you close and resume
 
-When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back. It finds the agent by the session id that Herdr shows. A Codex, OpenCode or agy agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder.
+When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back, also when the step of the agent is already done. It finds the agent by the session id that Herdr shows. A Codex, OpenCode or agy agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder. An agent whose lane recorded no session id is also found by the tab of its step in the lane's workspace, or by the lane's own checkout. The engine names an agent only when exactly one fits and that agent has no name. Else name it yourself: `herdr agent list` shows its pane id, then run `herdr agent rename <pane id> <name>`.
 
 ### The standup skill's name
 

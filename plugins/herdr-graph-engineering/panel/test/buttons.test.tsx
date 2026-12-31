@@ -104,6 +104,21 @@ test('[focus] with no live agent: f says so on the list too, and sends nothing',
   assert.deepEqual([next.message, effect], ['no live agent in a to focus', null]);
 });
 
+test('[focus] with an agent that Herdr does not show by its name: the footer names it and says what to do', () => {
+  const says = (nodes: GraphNode[]): string => buttonOff({act: 'focus', lane: mk('a', 'working', {nodes})});
+  const lost = (name: string): string => `no agent named ${name} is live in Herdr; if it still runs, it lost its name: herdr agent list shows its pane id, then run herdr agent rename <pane id> ${name}`;
+  const gone = agent('claude', '');
+  const lane = mk('a', 'working', {nodes: [gone]});
+  const s: PanelState = {...INITIAL, cursorId: `L${laneKey(lane)}`};
+  const [next, effect] = update(s, {type: 'goTo'}, ctxFor(s, snapOf([lane])));
+  assert.deepEqual([next.message, effect], [lost('claude-a-impl'), null]);
+  const old = {...gone, node: 'plan', agent: 'claude-a-plan', status: 'done'} as GraphNode;
+  assert.equal(says([gone, old]), lost('claude-a-impl'), 'the one that runs, before a finished one');
+  assert.equal(says([old, {...gone, status: 'done'}]), lost('claude-a-impl'), 'all finished: the last one');
+  assert.equal(says([{...gone, agent: ''}]), 'no live agent in a to focus', 'no agent recorded: nothing to name');
+  assert.equal(says([gone, agent('codex')]), '', 'another agent of the lane is live');
+});
+
 test('[‹][›] are grey while the card has one item', () => {
   const step = (lanes: Lane[]): (string | undefined)[] => (ctxFor(INITIAL, snapOf(lanes)).card.lines[0] ?? []).filter((s) => /^\[[‹›]\]$/.test(s.text)).map((s) => s.tone);
   const one = mk('a', 'needs', {questions: [q(1)]});

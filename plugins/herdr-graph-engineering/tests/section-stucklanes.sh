@@ -89,7 +89,7 @@ echo "== stuck lanes: 2 hours in flight, but the lane works =="
 kold_agent() { # status
     jq -cn --arg s "$1" '{agents: {"claude-old": {name: "claude-old", pane_id: "w3:p1", agent: "claude", agent_status: $s, state_change_seq: 1, screen: ""}}}' >"$K_TMP/state.json"
 }
-kx lane node --repo "$K_REPO" --lane old --node impl --status running --agent claude-old >/dev/null 2>&1
+with_live "$K_TMP" claude-old kx lane node --repo "$K_REPO" --lane old --node impl --status running --agent claude-old >/dev/null 2>&1
 kold_agent working
 check "a working agent: not stuck" "[]" "$(kold)"
 kold_agent idle
@@ -138,12 +138,12 @@ check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGI
 echo "== stuck lanes: a review loop that does not converge says what to do =="
 kx lane new --repo "$K_REPO" --lane kp --pattern preview --idea x --gate true >/dev/null
 for _ in 1 2 3; do
-    kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
+    with_live "$K_TMP" claude-kp-plan kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
     kx lane node --repo "$K_REPO" --lane kp --node plan --status "done" --result pass >/dev/null 2>&1
-    kx lane node --repo "$K_REPO" --lane kp --node review --status running --agent codex-kp-review >/dev/null 2>&1
+    with_live "$K_TMP" codex-kp-review kx lane node --repo "$K_REPO" --lane kp --node review --status running --agent codex-kp-review >/dev/null 2>&1
     kx lane node --repo "$K_REPO" --lane kp --node review --status "done" --result changes >/dev/null 2>&1
 done
-kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
+with_live "$K_TMP" claude-kp-plan kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
 kps="$(kx status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "kp") | .stuck')"
 check "a plan review loop is stuck" "stuck: 3 rounds" "$kps"
 check "and says what to do: a full sweep by the reviewer" "do: ask review for one full sweep" "$kps"

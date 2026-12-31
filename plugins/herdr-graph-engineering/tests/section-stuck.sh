@@ -139,7 +139,7 @@ ks lane new --repo "$K_REPO" --lane rl --pattern solo --idea x --gate true >/dev
 ks lane node --repo "$K_REPO" --lane rl --node impl --status "done" --result pass >/dev/null 2>&1
 K_HOLD=1 ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 ks lane retry --repo "$K_REPO" --lane rl --node tests >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane rl --node impl --status running --agent claude-rl-impl >/dev/null 2>&1
+with_live "$K_TMP" claude-rl-impl ks lane node --repo "$K_REPO" --lane rl --node impl --status running --agent claude-rl-impl >/dev/null 2>&1
 kwait 121
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a retry and the working plus reviewing limit: one note" "advice: retried 1 times" "$(kl rl '[.notes[].text] | join(" ")')"
@@ -159,7 +159,7 @@ K_OLD="$K_OLD" K_START="$K_START" yq -i '.history[0] |= sub("^[^ ]+"; strenv(K_O
 ks lane node --repo "$K_REPO" --lane rq --node impl --status "done" --result pass >/dev/null 2>&1
 K_HOLD=1 ks lane node --repo "$K_REPO" --lane rq --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 ks lane retry --repo "$K_REPO" --lane rq --node tests >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane rq --node impl --status running --agent claude-rq-impl >/dev/null 2>&1
+with_live "$K_TMP" claude-rq-impl ks lane node --repo "$K_REPO" --lane rq --node impl --status running --agent claude-rq-impl >/dev/null 2>&1
 kwait 61
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "the retry clock counts from the lane's start, not its creation (Addition 11)" "0" "$(kl rq '[(.notes // [])[] | select(.text | test("^advice"))] | length')"
@@ -167,7 +167,7 @@ kwait 61
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "past the limit from its start: the note names the time since the start" "retried 1 times in 2 min" "$(kl rq '[(.notes // [])[].text] | join(" ")')"
 ks lane new --repo "$K_REPO" --lane nr --pattern solo --idea x --gate true >/dev/null
-ks lane node --repo "$K_REPO" --lane nr --node impl --status running --agent claude-nr-impl >/dev/null 2>&1
+with_live "$K_TMP" claude-nr-impl ks lane node --repo "$K_REPO" --lane nr --node impl --status running --agent claude-nr-impl >/dev/null 2>&1
 kwait 121
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a long first round with no retry gets no note" "0" "$(kl nr '[(.notes // [])[] | select(.text | test("^advice"))] | length')"

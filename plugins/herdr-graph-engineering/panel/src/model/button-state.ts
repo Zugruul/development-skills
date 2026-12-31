@@ -14,6 +14,14 @@ export function focusTarget(lane: Lane): string | undefined {
   return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
 }
 
+/** Why f finds no agent: it names the one Herdr does not show by its name (the blocked or running node's, else the last). */
+function focusWhy(lane: Lane): string {
+  const named = lane.nodes.filter((n) => n.agent);
+  const agent = (named.find((n) => n.status === 'blocked') ?? named.find((n) => n.status === 'running') ?? named[named.length - 1])?.agent;
+  if (!agent) return `no live agent in ${lane.lane} to focus`;
+  return `no agent named ${agent} is live in Herdr; if it still runs, it lost its name: herdr agent list shows its pane id, then run herdr agent rename <pane id> ${agent}`;
+}
+
 /** A button and what decides whether it does something. A lane of null: an item of an orchestrator, which always has one. */
 export type ButtonQuery =
   | {readonly act: 'focus' | 'close' | 'toDone'; readonly lane: Lane | null}
@@ -46,7 +54,7 @@ export function buttonOff(q: ButtonQuery): string {
       return q.handed ? `${q.lane.owner} has it already: nothing sent again` : noOwner(q.lane, 'start it');
     case 'focus':
       if (!q.lane) return 'no lane agent for this one';
-      return focusTarget(q.lane) ? '' : `no live agent in ${q.lane.lane} to focus`;
+      return focusTarget(q.lane) ? '' : focusWhy(q.lane);
     case 'answer': {
       if (!q.lane) return 'nothing to answer here';
       if (q.ref?.kind === 'block') return PANE_ONLY;

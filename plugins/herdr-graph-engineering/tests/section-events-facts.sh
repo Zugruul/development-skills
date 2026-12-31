@@ -39,7 +39,7 @@ lane_close_fixture fx "$F_REPO" lk >/dev/null
 
 echo "== events: an agent that printed its RESULT line with background work still running has finished =="
 fx lane new --repo "$F_REPO" --lane bg --pattern investigate --idea x --owner graph >/dev/null
-fx lane node --repo "$F_REPO" --lane bg --node investigate --status running --agent claude-bg >/dev/null
+with_live "$F_TMP" claude-bg fx lane node --repo "$F_REPO" --lane bg --node investigate --status running --agent claude-bg >/dev/null
 fbg() { # screen lines above and below the input box, [the agent's turn]
     jq -cn --argjson q "${3:-1}" --arg s "$(printf 'NODE investigate RESULT: pass abc1234\n%s\n────────────\n❯ \n────────────\n%s\n' "$1" "$2")" \
         '{agents: {graph: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "working"},

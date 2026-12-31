@@ -59,6 +59,8 @@
 #                                                 A pr node is done only with --ref <pull request URL>
 #                                                 A node recorded done keeps the lane branch's head (--head SHA: the
 #                                                 commit it really ran on, as gate.sh gives it)
+#                                                 --agent: the name of a live agent; a name that no live agent has is
+#                                                 refused (6): herdr agent rename <pane id> <name> gives it one
 #                                                 --tab: the Herdr tab the node runs in (a new tab clears tab_closed)
 #                                                 [--output PATH] the agent's output file; PATH.result.json is its result file.
 #                                                 A node that starts running (or gets another agent) gets a new run id,
@@ -1481,6 +1483,15 @@ node)
     if [ "$status" = running ] && [ -n "$nrun" ]; then
         IFS=$'\t' read -r x k < <(read_json "$file" | jq -r --arg n "$node" '.nodes[$n] | [(.status // "-"), (.run // "-")] | @tsv')
         if [ "$k" = "$nrun" ]; then case "$x" in waiting | starting) ;; *) printf 'RUN %s\n' "$nrun"; exit 0 ;; esac; fi
+    fi
+    # a name that no live agent has is refused: focus, briefs, watching and dispose find an agent only by its
+    # name. Not for a start of the engine (--run-id: it named that agent itself), not for the agent an ended
+    # node already names, and not when Herdr does not answer or shows no agent at all (no evidence)
+    if [ -n "$agent" ] && [ -z "$nrun" ] && herdr_bin 2>/dev/null; then
+        if { [ "$status" = running ] || [ "$(N="$node" yq -r '.nodes[strenv(N)].agent // ""' "$file")" != "$agent" ]; } &&
+            hx agent list 2>/dev/null | jq -e --arg a "$agent" '.result.agents | arrays | length > 0 and all(.[]; .name != $a)' >/dev/null 2>&1; then
+            die "NO AGENT: no live agent is named $agent, so nothing is recorded. Take the name from herdr agent list; an agent there without a name gets one first: herdr agent rename <pane id> $agent" 6
+        fi
     fi
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024
