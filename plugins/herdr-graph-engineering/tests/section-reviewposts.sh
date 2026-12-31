@@ -370,7 +370,7 @@ check "pair.yaml: the comment" "Review rounds of a lane" "$(cat "$PLUGIN/pattern
 echo "== reviewposts: post-copy.sh writes the posting copy from GitHub, and post-check.sh passes it at once =="
 rplane cy pair "$RP_PR"
 rpround cy changes
-rpn --lane cy --node review-post --status running --agent claude-cy-review-post
+with_live "$RP_TMP" claude-cy-review-post rpn --lane cy --node review-post --status running --agent claude-cy-review-post
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
 # a round of 5 inline comments and 2 replies by the poster; a bot's comment, the poster's reply of an
 # earlier round and an outdated comment of the same review's thread are no part of this post

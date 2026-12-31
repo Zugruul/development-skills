@@ -68,7 +68,7 @@ rlane() { # lane: a lane whose node impl runs with agent claude-<lane>-impl (pan
     local e
     e="$(rq own --repo "$R_REPO" --lane "$1" --kind agent --intent --id "claude-$1-impl" | awk '/^ENTRY/ {print $2}')"
     rq own --repo "$R_REPO" --lane "$1" --kind agent --entry "$e" --id "claude-$1-impl" --pane "w-$1:p1" --profile claude-default >/dev/null
-    rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t1" --kind claude --goal "build it" >/dev/null
+    with_live "$R_TMP" "claude-$1-impl" rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t1" --kind claude --goal "build it" >/dev/null
 }
 needs_q() { rl "$1" "[(.questions // [])[] | select(.kind == \"data-request\" and .answer == null)] | length"; }
 

@@ -112,7 +112,7 @@ echo "== tickdiff: status.sh --text --tokens is one call for the picture and the
 # a lane with a live node agent, so the sidebar write has something to write: the node records its agent
 # (as the engine does when it starts one) and the stub Herdr knows that agent, in a pane of its own
 td_agent="claude-tda-impl"
-tdc lane node --repo "$TD_REPO" --lane tda --node impl --status running --agent "$td_agent" >/dev/null 2>&1
+with_live "$TD_TMP" "$td_agent" tdc lane node --repo "$TD_REPO" --lane tda --node impl --status running --agent "$td_agent" >/dev/null 2>&1
 sleep 2                       # the detached tick that write started ends before the agent list is replaced
 jq -cn --arg n "$td_agent" '{agents: {o: {name: $n, pane_id: "w4:p1", agent: "claude", agent_status: "working", state_change_seq: 3, screen: "x"}}}' >"$TD_TMP/state.json"
 : >"$TD_TMP/calls.log"

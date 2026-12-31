@@ -37,7 +37,7 @@ check "and says to ask the user" "ask the user" "$out"
 echo "== owned: restore.sh records each create, intent first (G.6) =="
 git -C "$W_REPO" branch feat/rs
 owq lane new --repo "$W_REPO" --lane rs --pattern investigate --idea x --branch feat/rs >/dev/null
-owq lane node --repo "$W_REPO" --lane rs --node investigate --status running --agent claude-rs >/dev/null 2>&1
+with_live "$W_TMP" claude-rs owq lane node --repo "$W_REPO" --lane rs --node investigate --status running --agent claude-rs >/dev/null 2>&1
 yq -i '.agents."claude-rs" = {"node": "investigate", "kind": "claude", "session": "s-1", "cwd": "'"$W_TMP/wt-rs"'"}' "$W_DIR/rs.yaml"
 wst '{}'
 lane_close_fixture ow "$W_REPO" rs >/dev/null 2>&1

@@ -26,10 +26,10 @@ nst "$(nstate)"
 ns session set --key pane --value w1:p1 >/dev/null
 ns session set --key orchestrator --value graph >/dev/null
 nlane() { ns lane new --repo "$N_REPO" --lane "$1" --pattern investigate --idea x --owner "${2:-graph}" >/dev/null
-    ns lane node --repo "$N_REPO" --lane "$1" --node investigate --status running --agent "claude-$1" >/dev/null; }
+    with_live "$N_TMP" "claude-$1" ns lane node --repo "$N_REPO" --lane "$1" --node investigate --status running --agent "claude-$1" >/dev/null; }
 nlane a; nlane b
 ns lane new --repo "$N_REPO" --lane theirs --pattern investigate --idea x --owner graph-2 >/dev/null
-ns lane node --repo "$N_REPO" --lane theirs --node investigate --status running --agent claude-theirs >/dev/null
+with_live "$N_TMP" claude-theirs ns lane node --repo "$N_REPO" --lane theirs --node investigate --status running --agent claude-theirs >/dev/null
 
 echo "== notify: one change, one event =="
 nrec

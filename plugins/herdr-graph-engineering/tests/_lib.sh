@@ -78,6 +78,18 @@ lane_done() { # lane-file: the lane DONE, as the engine records it once the defi
     yq -i '.state = "done" | .state_since = "2026-01-01T00:00:00Z" | .history += ["2026-01-01T00:00:00Z state " + (.state // "working") + " -> done: test fixture"]' "$1"
 }
 
+# shellcheck disable=SC2016  # jq variables
+with_live() { # stub-dir agent command...: runs the command while the stub Herdr shows an agent of that name
+    # (lane.sh node --agent refuses a name that no live agent has); then the stub has the agents it had before
+    local d="$1" a="$2" rc
+    shift 2
+    if [ ! -s "$d/state.json" ] || jq -e --arg a "$a" '(.agents // {}) | length == 0 or any(.[]; .name == $a)' "$d/state.json" >/dev/null; then "$@"; return; fi
+    jq -c --arg a "$a" '.agents["with-live"] = {name: $a, agent_status: "working"}' "$d/state.json" >"$d/state.with" && mv "$d/state.with" "$d/state.json"
+    "$@"; rc=$?
+    jq -c 'del(.agents["with-live"])' "$d/state.json" >"$d/state.with" && mv "$d/state.with" "$d/state.json"
+    return "$rc"
+}
+
 lane_close_fixture() { # runner repo lane: close a lane the checked way (a test fixture): DONE, not
     # paused, its own PR not open, the user's yes. The runner is the section's script function.
     local f

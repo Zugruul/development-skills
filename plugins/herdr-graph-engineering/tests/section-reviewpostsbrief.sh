@@ -77,7 +77,7 @@ printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s
 rplane pg preview "$RP_PR"
 for nd in plan review approve impl; do rpnq --lane pg --node "$nd" --status "done" --result pass --ref "$RP_TMP/posting.md"; done
 rpn --lane pg --node impl-review --status "done" --result pass --ref "$RP_TMP/posting.md"
-rpn --lane pg --node impl-review-post --status running --agent claude-pg-impl-review-post
+with_live "$RP_TMP" claude-pg-impl-review-post rpn --lane pg --node impl-review-post --status running --agent claude-pg-impl-review-post
 out="$(rpready pg)"
 check_absent "the preview gate does not start while the post runs" "READY tests" "$out"
 check "and says why" "NOTHING READY (posting first: impl-review-post posts the round of impl-review)" "$out"
@@ -119,7 +119,7 @@ rpq lane new --repo "$RP_REPO" --lane cg --pattern-file "$RP_TMP/cg.yaml" --idea
 rpq lane set --repo "$RP_REPO" --lane cg --key pr --value "$RP_PR" >/dev/null
 rpnq --lane cg --node impl --status "done" --result pass
 rpn --lane cg --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
-rpn --lane cg --node post --status running --agent claude-cg-post
+with_live "$RP_TMP" claude-cg-post rpn --lane cg --node post --status running --agent claude-cg-post
 check_absent "a custom graph's gate waits for the post too" "READY check" "$(rpready cg)"
 
 echo "== reviewposts: the review head is the head at the review start (round 2, class 4) =="
@@ -129,7 +129,7 @@ rpq lane new --repo "$RP_REPO" --lane hd --pattern pair --idea x --gate true --b
 rpq lane set --repo "$RP_REPO" --lane hd --key pr --value "$RP_PR" >/dev/null
 rpnq --lane hd --node impl --status "done" --result pass
 rpnq --lane hd --node tests --status "done" --result pass
-rpn --lane hd --node review --status running --agent claude-hd-review
+with_live "$RP_TMP" claude-hd-review rpn --lane hd --node review --status running --agent claude-hd-review
 check "the review start records the head" "$HD_A" "$(rpl hd '.nodes.review.start_head')"
 HD_B="$(git -C "$RP_REPO" -c user.name=t -c user.email=t@t commit-tree -p "$HD_A" -m moved "$HD_A^{tree}")"
 git -C "$RP_REPO" update-ref refs/heads/feat/hd "$HD_B"

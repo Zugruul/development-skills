@@ -76,12 +76,12 @@ printf '%s\n' "when: \"plan then build\"" "inputs: [idea]" "nodes:" "  replan:" 
     "  impl:" "    agent: implementer" "    access: write" "    brief: \"{idea}\"" "    needs: [replan]" "done:" "  - draft-pr" >"$RW_TMP/pp.yaml"
 rw lane new --repo "$RW_REPO" --lane p --pattern-file "$RW_TMP/pp.yaml" --idea x --branch feat/p >/dev/null
 pn=replan
-rw lane node --repo "$RW_REPO" --lane p --node "$pn" --status running --agent claude-p >/dev/null 2>&1
+with_live "$RW_TMP" claude-p rw lane node --repo "$RW_REPO" --lane p --node "$pn" --status running --agent claude-p >/dev/null 2>&1
 rw lane node --repo "$RW_REPO" --lane p --node "$pn" --status "done" --result pass --ref plan.md >/dev/null 2>&1
 rw lane set --repo "$RW_REPO" --lane p --key pr --value "https://github.com/o/r/pull/41" >/dev/null
 rgh "{\"https://github.com/o/r/pull/41\": $(rpr 41 feat/p CLOSED)}"
 tick >/dev/null
-rw lane node --repo "$RW_REPO" --lane p --node "$pn" --status running --agent claude-p >/dev/null 2>&1
+with_live "$RW_TMP" claude-p rw lane node --repo "$RW_REPO" --lane p --node "$pn" --status running --agent claude-p >/dev/null 2>&1
 tick >/dev/null
 check "a closed own PR, the plan node runs again: planning" "planning" "$(rwl p .state)"
 
@@ -143,7 +143,7 @@ hlane() { # lane pr-number: a hotfix lane, impl and pr done, its own PR recorded
 }
 hlane h 71
 check "the hotfix PR merged: merged" "merged" "$(rwl h .state)"
-rw lane node --repo "$RW_REPO" --lane h --node assert --status running --agent claude-h-assert >/dev/null 2>&1
+with_live "$RW_TMP" claude-h-assert rw lane node --repo "$RW_REPO" --lane h --node assert --status running --agent claude-h-assert >/dev/null 2>&1
 tick >/dev/null
 check "assert runs after the merge: still merged, not working" "merged" "$(rwl h .state)"
 check "no re-opened work is recorded for it" "null" "$(rwl h .facts.rework)"
@@ -162,7 +162,7 @@ tick >/dev/null
 check "while the round to impl is open it is new work: working" "working" "$(rwl hq .state)"
 check "marked as a follow-up round" "followup" "$(rwl hq .facts.rework.via)"
 rm -f "${XDG_STATE_HOME:?}/herdr-graph/followups/claude-hq.json"
-rw lane node --repo "$RW_REPO" --lane hq --node assert --status running --agent claude-hq-assert >/dev/null 2>&1
+with_live "$RW_TMP" claude-hq-assert rw lane node --repo "$RW_REPO" --lane hq --node assert --status running --agent claude-hq-assert >/dev/null 2>&1
 tick >/dev/null
 check "the round ended with nothing new: back to merged while assert runs" "merged" "$(rwl hq .state)"
 check "the mark is withdrawn" "https://github.com/o/r/pull/74" "$(rwl hq .facts.rework.withdrawn)"
@@ -179,7 +179,7 @@ tick >/dev/null
 check "a re-run impl after the hotfix merged still shows working" "working" "$(rwl hr .state)"
 check "recorded against the merged PR" "impl" "$(rwl hr .facts.rework.node)"
 hlane hf 73
-rw lane node --repo "$RW_REPO" --lane hf --node assert --status running --agent claude-hf-assert >/dev/null 2>&1
+with_live "$RW_TMP" claude-hf-assert rw lane node --repo "$RW_REPO" --lane hf --node assert --status running --agent claude-hf-assert >/dev/null 2>&1
 tick >/dev/null
 rw lane node --repo "$RW_REPO" --lane hf --node assert --status "done" --result fail >/dev/null 2>&1
 out="$(tick)"

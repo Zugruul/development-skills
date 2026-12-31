@@ -138,7 +138,7 @@ pg session set --key pane --value w1:p1 >/dev/null
 pg session set --key orchestrator --value graph >/dev/null
 for l in a b c; do
     pg lane new --repo "$P_REPO" --lane "$l" --pattern investigate --idea x --owner graph >/dev/null
-    pg lane node --repo "$P_REPO" --lane "$l" --node investigate --status running --agent "claude-$l" --goal "look into x" >/dev/null
+    with_live "$P_TMP" "claude-$l" pg lane node --repo "$P_REPO" --lane "$l" --node investigate --status running --agent "claude-$l" --goal "look into x" >/dev/null
 done
 pg engine tick --repo "$P_REPO" >/dev/null 2>&1
 pyq; pg engine tick --repo "$P_REPO" >/dev/null 2>&1
@@ -176,7 +176,7 @@ echo "== perf: an event ticks only the repositories whose inputs changed since t
 P_REPO2="$P_TMP/repo2"
 git init -q -b main "$P_REPO2" && git -C "$P_REPO2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 pg lane new --repo "$P_REPO2" --lane d --pattern investigate --idea x --owner graph >/dev/null
-pg lane node --repo "$P_REPO2" --lane d --node investigate --status running --agent claude-d --goal "look into x" >/dev/null
+with_live "$P_TMP" claude-d pg lane node --repo "$P_REPO2" --lane d --node investigate --status running --agent claude-d --goal "look into x" >/dev/null
 jq '.agents.d = {name: "claude-d", pane_id: "w4:p1", agent: "claude", agent_status: "working", state_change_seq: 3, screen: ""}' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
 P_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
 pev() { jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$P_EV" 2>/dev/null | sort; }

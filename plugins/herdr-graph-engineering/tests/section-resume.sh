@@ -180,7 +180,7 @@ check "the per-lane next action ends the block" "END RESUME" "$(tail -1 <<<"$out
 echo "== resume: live drift (an agent that finished or asked before it was recorded) =="
 for l in task-j task-k; do
     r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate "npm test" --owner graph >/dev/null
-    r lane node --repo "$R_REPO" --lane "$l" --node impl --status running --agent "claude-$l-impl" >/dev/null
+    with_live "$R_TMP" "claude-$l-impl" r lane node --repo "$R_REPO" --lane "$l" --node impl --status running --agent "claude-$l-impl" >/dev/null
 done
 saved_state="$(cat "$R_TMP/state.json")"
 rst "$(jq -c '.agents += {

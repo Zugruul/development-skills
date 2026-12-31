@@ -163,7 +163,7 @@ check "closed: its event is handled" "acknowledged" "$(px notify list --session 
 
 echo "== terminals: the lane of a terminal =="
 px lane new --repo "$P_REPO" --lane fix --pattern solo --idea x --gate true --owner graph --workspace w5 >/dev/null
-px lane node --repo "$P_REPO" --lane fix --node impl --status running --agent claude-fix-impl >/dev/null
+with_live "$P_TMP" claude-fix-impl px lane node --repo "$P_REPO" --lane fix --node impl --status running --agent claude-fix-impl >/dev/null
 : >"$P_TMP/calls.log"
 pt add --title "Install it" --why W --does D --cwd "$P_REPO" --cmd "sudo make install" --repo "$P_REPO" --lane fix --node impl >/dev/null
 check "the pane opens below the chat, not in the lane's workspace" "pane split --pane w1:p1" "$(pcalls)"
