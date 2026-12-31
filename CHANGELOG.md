@@ -77,6 +77,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.175.0 — 2026-12-31
+
+- feat(herdr-graph-engineering): leave Herdr's spaces list at its default (#1155) (`c85d3e48`)
+
+### v0.174.1 — 2026-12-31
+
+- fix(herdr-graph-engineering): disambiguate shared orchestrator panes and surface prompt errors (#1152) (`220af4ef`)
+
+### v0.174.0 — 2026-12-31
+
+- feat(herdr-graph-engineering): allow rules for the routine commands of an orchestrator in agy (#1154) (`87a299f3`)
+
+### v0.173.0 — 2026-12-31
+
+- feat(herdr-graph-engineering): the selected lane row has a button for its next step (#1151) (`d5956022`)
+
 ### v0.172.1 — 2026-12-31
 
 - fix(herdr-graph-engineering): a monitor started again under its name shows once in the panel (#1150) (`35b9e702`)

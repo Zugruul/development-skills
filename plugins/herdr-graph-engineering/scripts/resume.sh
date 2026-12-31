@@ -464,6 +464,8 @@ render() {
         done
         # while auto-merge is on: MISSING names the fix for a Claude Code permission stop of merge.sh
         bash "$HERE/merge-permission.sh" status --session "$name" 2>/dev/null | grep -v '^AUTOMERGE PERMISSION NOT NEEDED'
+        # an orchestrator in agy: MISSING names the fix for agy's questions about routine commands
+        bash "$HERE/agy-permissions.sh" status 2>/dev/null | grep -v '^AGY PERMISSIONS NOT CHECKED'
         n="$(jq '[(.decisions // [])[] | select(.seen != true)] | length' <<<"$sess")"
         [ "$n" -eq 0 ] || echo "DECIDED AND NOT SHOWN: $n (decide.sh digest, then decide.sh seen)"
     fi

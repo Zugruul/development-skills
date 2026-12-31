@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # the names of Herdr tokens and Markdown in single quotes
 # section-displaysettings.sh -- sourced by run-tests.sh; do not run standalone.
-# The optional display settings of the display skill (Herdr's agents list, spaces list and tab bar) in the
+# The optional display settings of the display skill (Herdr's agents list and tab bar) in the
 # settings: herdr-lists.sh status gives the state of each from a temporary Herdr configuration,
 # resume.sh --settings prints it, and the settings skill names every one that the display skill offers.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -14,7 +14,7 @@ ds() { local s="$1"; shift; (cd "$DS_TMP" && env -u HERDR_PANE_ID PATH="${DS_PAT
     XDG_STATE_HOME="$DS_TMP/state" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 ds_is() { check_eq "$1" "$2" "$(ds herdr-lists status | grep -v '^AGENTS-SIDEBAR-LAYOUT')"; } # NAME LINES, without the layout
 ds_layout() { check_eq "$1" "AGENTS-SIDEBAR-LAYOUT $2 (change: /herdr-graph-engineering:agents-sidebar-layout)" "$(ds herdr-lists status | grep '^AGENTS-SIDEBAR-LAYOUT')"; } # NAME LAYOUT
-ds_text() { ds herdr-lists config | sed -n '/^\[ui\.sidebar\.spaces\]/,/^# end/p'; }
+ds_text() { ds herdr-lists config | sed -n '/^\[ui\.sidebar\.agents\]/,/^# end/p'; }
 DS_BAR='[[ui.tab_bar_right]]
 type = "command"
 command = "bash /p/scripts/status.sh --line"
@@ -24,10 +24,9 @@ echo "== display settings: the state of each =="
 rm -f "$DS_CFG"
 out="$(ds herdr-lists status)"; rc=$?
 check_rc "no configuration file: exit 0" 0 "$rc"
-check_eq "no configuration file: one line, off" "AGENTS-LIST, SPACES-LIST, TAB-BAR off (no Herdr config)" "$(head -1 <<<"$out")"
+check_eq "no configuration file: one line, off" "AGENTS-LIST, TAB-BAR off (no Herdr config)" "$(head -1 <<<"$out")"
 check_eq "and no file is made" "no" "$([ -e "$DS_CFG" ] && echo yes || echo no)"
 DS_OFF="AGENTS-LIST off (Herdr's config)
-SPACES-LIST off (Herdr's config)
 TAB-BAR off (Herdr's config)"
 : >"$DS_CFG"
 ds_is "an empty file: off" "$DS_OFF"
@@ -36,17 +35,14 @@ ds_is "a comment with the text is off" "$DS_OFF"
 { ds_text; printf '%s\n' "$DS_BAR"; } >"$DS_TMP/on.toml"
 cp "$DS_TMP/on.toml" "$DS_CFG"
 DS_ON="AGENTS-LIST on (by priority; Herdr's config)
-SPACES-LIST on (Herdr's config)
 TAB-BAR on (Herdr's config)"
 ds_is "the text of the plugin: on" "$DS_ON"
 check_eq "the file stays as it is" "" "$(cmp "$DS_CFG" "$DS_TMP/on.toml" 2>&1)"
 printf '%s\n' '[ui.sidebar.agents]' 'rows = [["state_icon", "workspace", "tab"], ["agent", "$node", "$step"]]' >"$DS_CFG"
 ds_is "the other rows of the display skill: on, and which" "AGENTS-LIST on (node and step; Herdr's config)
-SPACES-LIST off (Herdr's config)
 TAB-BAR off (Herdr's config)"
 printf '%s\n' '[ui.sidebar.agents]' 'rows = [["agent"]]' '[ui.sidebar.spaces]' 'rows = [["workspace"]]' '[[ui.tab_bar_right]]' 'type = "command"' 'command = "date"' >"$DS_CFG"
 DS_OWN="AGENTS-LIST own rows (Herdr's config)
-SPACES-LIST own rows (Herdr's config)
 TAB-BAR own rows (Herdr's config)"
 ds_is "rows of the user: own rows" "$DS_OWN"
 printf '%s\n' "$DS_BAR" >>"$DS_CFG"
@@ -56,7 +52,7 @@ check "rows for one agent kind win: it names the kind" "AGENTS-LIST on (by prior
 printf 'this is [not toml\n' >"$DS_CFG"
 out="$(ds herdr-lists status)"; rc=$?
 check_rc "not valid TOML: exit 0" 0 "$rc"
-DS_BAD="AGENTS-LIST, SPACES-LIST, TAB-BAR cannot read Herdr's config as TOML"
+DS_BAD="AGENTS-LIST, TAB-BAR cannot read Herdr's config as TOML"
 check_eq "not valid TOML: one line, cannot read" "$DS_BAD" "$(head -1 <<<"$out")"
 printf 'ui = "x"\n' >"$DS_CFG"
 ds_is "valid TOML that is no Herdr configuration: cannot read" "$DS_BAD"
@@ -107,8 +103,7 @@ di="$(cat "$PLUGIN/skills/display/SKILL.md")"
 rm -f "$DS_CFG"
 tables="$({ printf '%s\n' "$di"; ds herdr-lists config; } | grep -oE '^\[+ui\.[a-z_.]+\]+' | LC_ALL=C sort -u)"
 check_eq "the display skill offers these" "[[ui.tab_bar_right]]
-[ui.sidebar.agents]
-[ui.sidebar.spaces]" "$tables"
+[ui.sidebar.agents]" "$tables"
 : >"$DS_CFG"
 state="$(ds herdr-lists status)"
 while IFS= read -r t; do
@@ -117,6 +112,7 @@ while IFS= read -r t; do
     n="$(sed -n 's/^| `\([a-z-]*\)`.*/\1/p' <<<"$row")"
     check "herdr-lists.sh status reports it" "$(tr '[:lower:]' '[:upper:]' <<<"${n:-no name}") off" "$state"
 done <<<"$tables"
+check "the settings table has a row for the spaces list, which only goes back to Herdr's default" "| \`spaces-list\` | default |" "$st"
 check_absent "the settings skill holds no second copy of the text" "\$epic_head" "$st"
 check "the settings table has a row for the layout" "this computer: Herdr's config" "$(grep '^| `agents-sidebar-layout` |' <<<"$st")"
 check "it points to the display skill" "../display/SKILL.md" "$st"

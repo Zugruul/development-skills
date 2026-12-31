@@ -89,6 +89,29 @@ check "popup answer delivers to an unnamed agy orchestrator" "Sent to graph." "$
 check_eq "popup answer restored the name" "graph" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
 check "popup answer message reached the orchestrator" "Answer for lane a" "$(jq -r '.agents.orch.last_prompt // ""' "$AO_TMP/state.json")"
 
+echo "== agyorch: stale duplicate pane in another session is disambiguated by panes/<pane>.orch =="
+ao session set --session graph-2 --key orchestrator --value graph-2 >/dev/null
+ao session set --session graph-2 --key pane --value w8:pJA >/dev/null
+# graph reclaims w8:pJA: panes/w8_pJA.orch now points to graph while graph-2 still holds the stale pane
+ao session set --session graph --key pane --value w8:pJA >/dev/null
+aost '{"agents":{"orch":{"name":null,"agent":"agy","agent_status":"idle","pane_id":"w8:pJA","tab_id":"w8:t11","workspace_id":"w8","cwd":"/work"}}}'
+ao engine tick --repo "$AO_REPO" --no-gh >/dev/null 2>&1
+check_eq "tick recovers unnamed agy orchestrator when panes/<pane>.orch names graph" "graph" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
+aost "$(jq -cn --arg s "$AO_EMPTY" '{agents:{orch:{name:null,agent:"agy",agent_status:"idle",pane_id:"w8:pJA","tab_id":"w8:t11","workspace_id":"w8",screen:$s}}}')"
+out="$(ao notify prompt --session graph --id 1 --index 0 2>&1)"; rc=$?
+check_rc "notify prompt recovers graph despite stale graph-2 pane" 0 "$rc"
+check_eq "notify prompt restored graph name despite stale graph-2 pane" "graph" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
+aost '{"agents":{"orch":{"name":null,"agent":"agy","agent_status":"idle","pane_id":"w8:pJA","tab_id":"w8:t11","workspace_id":"w8"}}}'
+out="$(printf '9090\n' | (cd "$AO_REPO" && GRAPH_LANE=a GRAPH_REPO="$AO_REPO" XDG_CONFIG_HOME="$AO_TMP/config" XDG_STATE_HOME="$AO_TMP/state" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$AO_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/popup.sh" answer 2>&1))"
+check "popup answer delivers to graph despite stale graph-2 pane" "Sent to graph." "$out"
+check_eq "popup answer restored graph name despite stale graph-2 pane" "graph" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
+# safety: stale graph-2 cannot claim w8:pJA when panes/w8_pJA.orch says graph
+ao session add --session graph-2 --list needs --person access --text "Stale" --prompt "/status" >/dev/null
+aost "$(jq -cn --arg s "$AO_EMPTY" '{agents:{orch:{name:null,agent:"agy",agent_status:"idle",pane_id:"w8:pJA",tab_id:"w8:t11",workspace_id:"w8",screen:$s}}}')"
+out="$(ao notify prompt --session graph-2 --id 1 --index 0 2>&1)"; rc=$?
+check_rc "stale graph-2 is refused when panes/<pane>.orch names graph" 1 "$rc"
+check_eq "stale graph-2 leaves unnamed pane untouched" "none" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
+
 rm -rf "${AO_TMP:?}"
 unset -f ao aost
 unset AO_TMP AO_REPO AO_RULE AO_EMPTY AO_DRAFT AO_SUB

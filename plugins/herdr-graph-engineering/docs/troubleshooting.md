@@ -36,11 +36,10 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The spaces list shows no epics. | The text is not in your Herdr configuration. | Run `bash scripts/herdr-lists.sh config` and follow it. See [Epics in Herdr's own lists](herdr-lists.md). |
-| The spaces list is empty or shows empty rows. | The text is there, but the Herdr plugin is missing or disabled, so nothing fills the rows. | Enable the plugin, then run `bash scripts/herdr-lists.sh write`. Or remove the text. |
-| The epics show, but in a wrong order, with a heading twice. | Neither `perl` nor Node.js is on `PATH`. Herdr takes the order only on its socket. | Install one of them. |
-| The tasks of a repository have an icon, but no epic. | The space of the repository itself is closed. Herdr then draws no group. | Open a space in the main checkout of the repository. |
-| The names are cut too early or too late after you dragged the edge of the sidebar. | Herdr sends no event for that. | Wait for the next change, or run `bash scripts/herdr-lists.sh write`. |
+| The spaces list shows only the name of each space, with no state or branch. | The epic rows of an older release are in your Herdr configuration. | Run `bash scripts/spaces-default.sh`. See [The spaces list](herdr-lists.md#the-spaces-list). |
+| The spaces list shows empty rows. | The same rows are there, and the Herdr plugin is missing or disabled, so nothing fills them. | The same command. |
+| The agents show their step, but not in the order by priority. | Neither `perl` nor Node.js is on `PATH`. Herdr takes the order only on its socket. | Install one of them. |
+| The label of a tab is cut too early or too late after you dragged the edge of the sidebar. | Herdr sends no event for that. | Wait for the next change, or run `bash scripts/herdr-lists.sh write`. |
 
 ## Lanes and gates
 

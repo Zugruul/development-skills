@@ -1,30 +1,12 @@
-# Epics in Herdr's own lists
+# Herdr's own lists
 
-Purpose: how to show repository, epic and task in Herdr's own sidebar, and how to go back.
+Purpose: what this plugin shows in the agents list of Herdr's sidebar, how to go back, and how Herdr's spaces list gets its default again.
 
 Back to the [quick start](../README.md). All reference pages: [index](README.md).
 
 You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later. The names below are examples.
 
 ```text
- spaces
- shop !1                          ▾
-   ├─ ▾ Quick checkout !1
-   │    ●! pay-button
-   ├─   ● cart-total
-   ├─   ● card-errors
-   ├─ ▾ New search
-   │    ○ search-index-impl
-   └─ ▾ No epic
-        ● lint-red
- art                              ▾
-   └─ ▾ Summer banners ↔2
-        ● banner-snowflakes
- art-3d !1                        ▾
-   └─ ▾ Summer banners !1 ↔2
-        ●! banner-models-3d
- · notes
-───────────────────────────────────
  agents                 by priority
  ○ shop · orchestrator
  ● pay-button · impl
@@ -34,35 +16,36 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
  ○ shop · browser-trial
 ```
 
-| Sign | Meaning |
-| --- | --- |
-| `!1` after a repository or an epic | One of its tasks in this list needs you |
-| `↔2` after an epic | The epic has open tasks in 2 repositories. It shows under each of them |
-| `●!` | The task needs you |
-| `●` | An agent works |
-| `○` | Nobody works now |
-| `·` | A space with no agent that is not a task |
-
-- The epics are in your order (`epic E first`). Parked epics come after the open ones. "No epic" is last.
-- The order of the tasks in an epic is the order of the spaces. You can drag them.
 - Each row of the agents list is the space and the step of the agent, for example `impl`. The row of an orchestrator says `orchestrator`. An agent that is neither, for example one that you opened by hand, shows the label of its tab. A tab with no label of its own (only a number), or with the same label as the space, adds nothing: the row shows only the space.
 - The agents list shows every agent, also a quiet one and one that you closed and resumed. A pane with no agent is not in it. The order:
   1. The orchestrator, whatever it does. Several orchestrators are in the order of their session names.
-  2. The agents that need you: those of a task with `!` in the spaces list (only when you use that list too), then those that wait for an answer.
+  2. The agents that need you: those of a task that needs you, then those that wait for an answer.
   3. The agents of open tasks that stopped, also when you did not look at them yet.
   4. The agents that work.
   5. The quiet agents of no open task, also when you did not look at them yet. Then those whose status Herdr does not know.
 - In one group the agents are in the order of their spaces.
 - A look at an agent (a click, a key, the focus) never moves its row. Herdr's sign and colour still show which one is new. A row moves only when the agent starts, stops or asks, or when its task or its tab ends.
-- A repository with no epics shows its tasks without headings. A space that is not a task shows its own name.
+
+## The spaces list
+
+The spaces list is Herdr's own. This plugin writes no rows, no texts and no order there. The epics are on the epics screen of the graph panel ([the panel](../panel/README.md#the-epics-screen)).
+
+An older release told you to add rows with epics (`$epic_head`, `$epic_row`) to `[ui.sidebar.spaces]`. While they are in your Herdr configuration, each space shows only its name. To get Herdr's default back:
+
+1. Run `bash scripts/spaces-default.sh`, or `/herdr-graph-engineering:settings spaces-list default` (OpenCode: `settings spaces-list default`).
+2. Read its answer. `APPLIED` names the backup. `UNCHANGED` means that there was nothing to take out.
+
+- It takes out only the `rows` of `[ui.sidebar.spaces]`, and the table when nothing else is in it. Every other byte of the file stays.
+- It loads the configuration and clears the old texts. When Herdr refuses the new file, the old one comes back.
+- `OWN ROWS` (exit 6): your own rows are beside the old ones, and nothing changed. `--replace` takes all rows of that table out.
+- The backup is in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/spaces-default/`.
+- The spaces stay in their last order, because Herdr keeps it. You can drag them.
 
 ## Turn it on
 
 1. Run `bash scripts/herdr-lists.sh config`. It prints the exact text. It also says when you have a `rows` setting already: TOML takes a table only once.
-2. Add the text to your Herdr configuration (`~/.config/herdr/config.toml`). This command does not write that file. Only the skill `agents-sidebar-layout` does, and only the agents rows ([below](#choose-the-rows-of-the-agents-list)).
+2. Add the text to your Herdr configuration (`~/.config/herdr/config.toml`). This command does not write that file. The skill `agents-sidebar-layout` does ([below](#choose-the-rows-of-the-agents-list)).
 3. Run `herdr server reload-config`.
-
-To have only one of the two lists, add only its table.
 
 ## Choose the rows of the agents list
 
@@ -81,17 +64,15 @@ To have only one of the two lists, add only its table.
 - An orchestrator that you started by hand with your own command shows the base program (`claude`), because Herdr sees only that. It shows the registered name when its Herdr agent name is that name, or starts with it and a `-`.
 - A new layout is one line in `scripts/src/layouts.sh`.
 
-## Go back to the plain lists
+## Go back to the plain agents list
 
-Remove the text, or put your own rows back. Then run `herdr server reload-config`. The plugin reads the configuration before each write: without its text it writes nothing, and it takes the order of the agents list back at the next change. The spaces stay in their last order, also after a restart of Herdr. You can drag them.
+Remove the text, or put your own rows back. Then run `herdr server reload-config`. The plugin reads the configuration before each write: without its text it writes nothing, and it takes the order of the agents list back at the next change.
 
-## When the lists change
+## When the list changes
 
-The plugin writes them when Herdr starts, after a new, renamed or closed space, after a renamed tab, after a pane moved to another tab, after each change of an agent, after a pass of the engine that changed a lane, and after a change of the epics. It writes only the texts that changed, and sets the order of the agents list each time.
+The plugin writes it when Herdr starts, after a new, renamed or closed space, after a renamed tab, after a pane moved to another tab, after each change of an agent, and after a pass of the engine that changed a lane. It writes only the texts that changed, and sets the order each time.
 
 - An agent's question shows at once. A need that only the engine finds, for example a failed check, shows after the next pass of the engine.
 - Herdr sends no event when you drag the edge of the sidebar. The names get the new width at the next change.
-- Keep the space of the repository itself open. Without it Herdr draws no group, so the tasks show without epics.
-- The order and the agents list need `perl` or Node.js, because Herdr takes them only on its socket. Without both, the texts still show.
-- A list that is longer than the sidebar has a scroll bar. The names are then one column shorter.
+- The order needs `perl` or Node.js, because Herdr takes it only on its socket. Without both, the texts still show.
 - The sidebar is Herdr's, so it is the same for Claude Code, Codex and OpenCode.
