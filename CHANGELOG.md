@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.173.0 — 2026-12-31
+
+- feat(herdr-graph-engineering): the selected lane row has a button for its next step (#1151) (`d5956022`)
+
 ### v0.172.1 — 2026-12-31
 
 - fix(herdr-graph-engineering): a monitor started again under its name shows once in the panel (#1150) (`35b9e702`)
