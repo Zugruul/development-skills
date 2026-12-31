@@ -37,6 +37,7 @@ fetch.sh start|handoff|deliver|tick --lane L [--id ID]  a data request's fetch a
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
 autocompact.sh [print|check|on|off|status] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
+agy-permissions.sh status|check|on|off|print            an orchestrator in agy: the allow rules for its routine commands (docs/agy.md)
 ready.sh --lane L                                       which nodes can start now
 kind.sh register NAME --schema claude|codex|opencode [--command C] | unregister NAME | commands   your own agent commands (claude-unsloth) as kinds of this computer
 kind.sh --role R [--not K] [--without K] [--lane L] [--scenario S] --list|--kind K|--remember K   the installed kinds preferred-agents allows (recommended first), the chosen one's arguments, standing choices

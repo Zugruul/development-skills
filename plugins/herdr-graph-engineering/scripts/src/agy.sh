@@ -6,6 +6,8 @@
 # of agy, and from where: docs/agy.md.
 
 agy_app() { printf '%s\n' "$HOME/.gemini/antigravity-cli"; }
+# the rules that agy-permissions.sh added for the orchestrator: {allow, deny, had}
+agy_perm_record() { printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/agy/permissions-added.json"; }
 agy_mark() { printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/agy-signed-in"; }
 
 # agy_signed_in: 0 when a login of agy is known. An agy without a login opens the browser on a sign-in
@@ -69,11 +71,12 @@ agy_rule_path() { # PATH -> 0 when it can stand in a rule: absolute, no space, n
 #                   is outside it, so git would fail and agy would stop on a question: read access
 #                   allows reading (mounted read-only) the Git folder and the repository, but never
 #                   the protected data of the lanes (<lane folder>/protected).
-#                   A deny rule beats every other rule and mode. The user's own rules are copied in:
-#                   it is not documented whether the rules of --settings replace them. Settings that
-#                   do not parse: no file, the brief guards
+#                   A deny rule beats every other rule and mode. The rules of --settings replace the
+#                   saved ones (a trial), so the user's own are copied in, but not those that
+#                   agy-permissions.sh added for the orchestrator. Settings that do not parse: no
+#                   file, the brief guards
 agy_args() {
-    local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' d f json dir common=""
+    local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' d f json dir common="" rec strip=0
     local deny=() allow=()
     shift 5
     AGY_ARGS="" AGY_HELD=0 AGY_GIT="" AGY_OPEN=""
@@ -82,6 +85,10 @@ agy_args() {
     [ -z "$effort" ] || AGY_ARGS="${AGY_ARGS:+$AGY_ARGS }--effort $effort"
     if [ -s "$app/settings.json" ]; then
         own="$(jq -c 'if type == "object" then . else error("no object") end' "$app/settings.json" 2>/dev/null)" || own=""
+        rec="$(jq -c '.allow | arrays' "$(agy_perm_record)" 2>/dev/null)"
+        if [ -n "$own" ] && [ -n "$rec" ] && jq -e --argjson r "$rec" 'any(.permissions.allow[]?; . as $a | $r | index($a) != null)' <<<"$own" >/dev/null 2>&1; then
+            own="$(jq -c --argjson r "$rec" '.permissions.allow -= $r' <<<"$own")" strip=1
+        fi
     fi
     case " $model " in
         *" --mode "* | *" --mode="*) ;;
@@ -118,7 +125,7 @@ agy_args() {
             esac
         fi
     fi
-    [ "${#allow[@]}" -gt 0 ] || [ "$AGY_HELD" = 1 ] || return 0
+    [ "${#allow[@]}" -gt 0 ] || [ "$AGY_HELD" = 1 ] || [ "$strip" = 1 ] || return 0
     json="$(jq -c --argjson n "${#allow[@]}" '(.permissions // {}) as $p | $ARGS.positional[:$n] as $a | $ARGS.positional[$n:] as $d
         | {permissions: ($p + (if ($a | length) > 0 then {allow: (($p.allow // []) + $a)} else {} end)
             + (if ($d | length) > 0 then {deny: (($p.deny // []) + $d)} else {} end))}' \

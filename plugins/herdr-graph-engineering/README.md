@@ -21,7 +21,7 @@ On WSL, keep your repositories on the Linux file system (for example `~/src`), n
 
 ## Clients
 
-The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. A lane agent can also be `agy` (the Antigravity CLI of Google): [what works there](docs/agy.md). Install the plugin for each client you use.
+The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. A lane agent can also be `agy` (the Antigravity CLI of Google): [what works there](docs/agy.md). An orchestrator in agy works in part: [its permissions](docs/agy.md#the-orchestrator-in-agy). Install the plugin for each client you use.
 
 ### Claude Code
 
