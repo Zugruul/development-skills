@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.172.1 — 2026-12-31
+
+- fix(herdr-graph-engineering): a monitor started again under its name shows once in the panel (#1150) (`35b9e702`)
+
 ### v0.172.0 — 2026-12-30
 
 - feat(herdr-graph-engineering): the settings show whether Herdr's lists and tab bar are set up (#1146) (`082c15eb`)
