@@ -17,11 +17,12 @@ import {graphHead, mapHeight} from '../model/detail-lines.js';
 import {NO_BOARD_UI} from '../model/ingest-board.js';
 import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
-import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
+import {choiceRowButtons, laneHeadButton, popupClick, popupLinkAt, targetAt, type HeadButton, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
 import {serverConfirmCols, serverRowLine, type ServerDrawn} from '../model/servers-cells.js';
 import {serverDelete} from './servers.js';
 import {terminalClose, terminalRestage} from './terminals.js';
+import {laneActionPress, laneArmKey, type LaneRow} from './lane-action.js';
 import {terminalLine} from '../model/terminals-cells.js';
 import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
@@ -31,7 +32,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, focusOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, cursorIndex, dismissOf, focusOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, sectionFold, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -349,7 +350,7 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   // the pull request numbers of a lane head are links: one plain click opens one, also on an unselected row
   if (target.kind === 'lane' && !(target.lane.section === 'monitoring' && target.lane.monitor) && !(target.lane.section === 'ingestion' && target.lane.ingest)) {
     const changed = state.seen ? state.seen.get(target.key) !== laneSignature(target.lane) : false;
-    const start = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes)?.text;
+    const start = headButton(state, target, ctx)?.text;
     const url = segAt(laneHeadLine(target.lane, {folded: target.folded, width: listWidth, changed, start: start || undefined}), col)?.open;
     if (url) return update(next, {type: 'open', url}, ctx);
   }
@@ -377,11 +378,17 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     if (focus && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focus];
   }
   if (target.kind === 'lane') {
-    const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
-    if (s && col >= s.from && col < s.to) return startOf(next, target, target.lane, ctx);
+    const b = headButton(state, target, ctx);
+    if (b && col >= b.from && col < b.to) return b.row ? laneActionPress({...next, noteArmed: state.noteArmed}, target) : startOf(next, target, target.lane, ctx);
   }
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** The button of a lane head as drawn: the selected row has the one of its section (model/lane-action.ts). */
+function headButton(state: PanelState, row: LaneRow, ctx: Context): HeadButton | null {
+  const selected = ctx.rows[cursorIndex(state, ctx.rows)]?.id === row.id;
+  return laneHeadButton(row.lane, ctx.layout.listWidth, {selected, armed: state.noteArmed === laneArmKey(row)}, state.pending, state.outcomes);
 }
 
 /** The id of the selected note or server whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
@@ -392,6 +399,11 @@ function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
+  // a lane row: its [confirm?]
+  if (target?.kind === 'lane') {
+    const b = state.noteArmed === laneArmKey(target) ? headButton(state, target, ctx) : null;
+    return b?.row && col >= b.from && col < b.to ? laneArmKey(target) : null;
+  }
   // a terminal: its [confirm close?]
   if (target?.kind === 'terminal') {
     const b = state.noteArmed === target.id ? terminalLine(target, true, listWidth, true).buttons.find((x) => x.act === 'close') : undefined;

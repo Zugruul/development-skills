@@ -208,5 +208,6 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['?', 'this help'],
   ['!', 'every problem and the last message, in full'],
   ['detail, popups', '↑↓ j k PgUp PgDn g G and the wheel scroll'],
+  ['selected lane', 'a button at the right end of its row, by a click: MERGED [move to DONE], DONE [move to CLOSED], CLOSED [dispose of worktree] (each asks [confirm?]; a worktree with unsaved work stays), QUEUED [start] (at once)'],
   ['wheel, click', 'scroll, select; click again acts'],
 ];
