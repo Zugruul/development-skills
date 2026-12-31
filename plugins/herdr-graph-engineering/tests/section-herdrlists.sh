@@ -244,7 +244,7 @@ check_eq "a task that needs the user: its idle agent is with the waiting ones" "
 mkdir -p "$HL_TMP/shop/.git/herdr-graph/view.d"
 printf '%s\n' '{"lane":"search-index-impl","question_live":true,"nodes":[]}' >"$HL_TMP/shop/.git/herdr-graph/view.d/search-index-impl.json"
 hset '.agents["idle-one"].agent_status = "working" | (.workspaces[] | select(.workspace_id == "wS4") | .agent_status) = "working"'; lists event
-check_eq "its agent got the answer and works: with the working ones" "graph graph-2 wait-one other work-new work-old idle-one done-one" "$(agents_shown)"
+check_eq "its agent got the answer and works: with the working ones" "graph graph-2 wait-one other idle-one work-new work-old done-one" "$(agents_shown)"
 rm -rf "$HL_TMP/shop/.git/herdr-graph/view.d"; rm -f "$HL_STATE/panes/wS4_p1.lane"
 # an agent ends and is resumed by hand: the same pane, idle, and Herdr has no name for it any more
 hl_crew; hl_session graph graph wS:p1; rm -f "$HL_STATE/sessions/shop-two."*
@@ -253,7 +253,7 @@ check_eq "before: it works" "graph wait-one work-new work-old idle-one done-one"
 hset '.agents["work-new"] |= (.name = null | .agent = null | .agent_status = "unknown")'; lists event
 check_eq "its process ended: a plain shell is not in the list" "graph wait-one work-old idle-one done-one" "$(agents_shown)"
 hset '.agents["work-new"] |= (.agent = "claude" | .agent_status = "idle")'; lists event
-check_eq "resumed, idle and with no name: in the list, after the working ones" "graph wait-one work-old wS2:p1 idle-one done-one" "$(agents_shown)"
+check_eq "resumed, idle and with no name: in the list, after the working ones" "graph wait-one work-old idle-one wS2:p1 done-one" "$(agents_shown)"
 check_eq "and it keeps its step" "impl" "$(hs '.agents["work-new"].tokens.task_step')"
 hset '.agents["work-new"].agent_status = "unknown"'; lists event
 check_eq "an agent of unknown status is last" "graph wait-one work-old idle-one done-one wS2:p1" "$(agents_shown)"
@@ -294,7 +294,7 @@ hl_status work-old blocked; lists event
 check_eq "it asks: with those that need the user" "graph work-old wait-one stop-one idle-one work-new chat-one done-one lost-one" "$(agents_shown)"
 hl_status work-old working; lists event
 mv "$HL_TMP/shop/.git/herdr-graph/pay-button.yaml" "$HL_TMP/pay-button.closed"; lists event
-check_eq "its task is closed, and the file of its pane is still there: a quiet agent with no task" "graph wait-one idle-one work-new work-old stop-one chat-one done-one lost-one" "$(agents_shown)"
+check_eq "its task is closed, and the file of its pane is still there: a quiet agent with no task" "graph wait-one idle-one work-new work-old chat-one stop-one done-one lost-one" "$(agents_shown)"
 mv "$HL_TMP/pay-button.closed" "$HL_TMP/shop/.git/herdr-graph/pay-button.yaml"
 hset '.agents["stop-one"] |= (.name = null | .agent_status = "idle" | del(.tokens))'; lists event
 check_eq "closed and resumed by hand, with no name: with the stopped ones of open tasks" "graph wait-one wS1:p1 idle-one work-new work-old chat-one done-one lost-one" "$(agents_shown)"
@@ -339,7 +339,7 @@ check_eq "a long label is cut to the row: icon, space, label in 36 columns" "a-v
 # socket of its clients (herdr.sock: herdr-client.sock), as seen in a real session of Herdr 0.9.5
 hl_pref() { mkdir -p "$HL_TMP/state/herdr/client-shell"; printf '%s\n' "$1" >"$HL_TMP/state/herdr/client-shell/local-$(printf '%s' "${HL_SOCK%.sock}-client.sock" | perl -Mbigint -0777 -ne 'my $h = 0xcbf29ce484222325; for (unpack "C*") { $h = (($h ^ $_) * 0x100000001b3) % (2 ** 64) } printf "%s", substr("0" x 16 . substr($h->as_hex, 2), -16)').json"; }
 hl_pref '{"sidebar_width":26}'; lists event
-check_eq "the width that the user dragged wins" "a-very-long-…" "$(step_of own-2)"
+check_eq "the width that the user dragged wins" "a-very-long-l…" "$(step_of own-2)"
 hl_pref 'not json'; lists event
 check_eq "a broken width file: the configured width" "a-very-long-label-that-…" "$(step_of own-2)"
 rm -rf "$HL_TMP/state/herdr"

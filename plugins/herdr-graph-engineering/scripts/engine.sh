@@ -2458,9 +2458,8 @@ write_view() {
     # the counts per epic (src/epics.sh), only when the view changed. SKIP_G is the checksum of the view of
     # this tick; a view built again after it (MOVED) has none
     epics_view_write "$d" "$r" "$([ "${MOVED:-1}" != 0 ] || printf '%s' "${SKIP_G:-}")"
-    # the epics in Herdr's own lists, only when the view changed and the user has the text in the configuration.
-    # Not for a lane that epic.sh undo moves: the undo can still fail, and it writes the lists at its end
-    [ "$EPICS_VIEW_SAME" = 1 ] || [ -n "${HERDR_GRAPH_EPIC_UNDO:-}" ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
+    # Herdr's agents list (a task that needs the user), only when the view changed and the user has its text
+    [ "$EPICS_VIEW_SAME" = 1 ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
     return 0
 }
 

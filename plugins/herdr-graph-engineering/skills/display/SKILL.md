@@ -40,7 +40,7 @@ To see one lane in full, `bash "../../scripts/lane.sh" show --lane <lane> --repo
 
 ## Optional: Herdr's tab bar and sidebar
 
-Offer these once; never edit the user's Herdr config yourself (only the skill `agents-sidebar-layout` writes there, and only the agents rows). `/herdr-graph-engineering:settings` shows which of them are on. In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
+Offer these once; never edit the user's Herdr config yourself (the skill `agents-sidebar-layout` writes the agents rows there). `/herdr-graph-engineering:settings` shows which of them are on. In `~/.config/herdr/config.toml`, with the absolute path of this plugin's `scripts/status.sh`:
 
 ```toml
 [[ui.tab_bar_right]]            # always-visible summary: 🔴 1 why-sync-slow  🟡 2  🟢 1
@@ -49,13 +49,13 @@ command = "bash <absolute path>/scripts/status.sh --line"
 interval_seconds = 5
 ```
 
-**The sidebar with epics.** Under "spaces" each repository shows its epics and their tasks, under "agents" every agent by priority, the orchestrator first. Run this and show its output as it is:
+**The agents list.** Every agent by priority, the orchestrator first. Run this and show its output as it is:
 
 ```bash
 bash "../../scripts/herdr-lists.sh" config
 ```
 
-It prints the text to add, warns when a `rows` setting is there already, and says how to go back. The Herdr plugin of this plugin writes the lists; without the text it writes nothing. To change only the rows of the agents list, with a preview: the skill `agents-sidebar-layout`.
+It prints the text to add, warns when a `rows` setting is there already, and says how to go back. The Herdr plugin of this plugin writes the list; without the text it writes nothing. To change only the rows of the agents list, with a preview: the skill `agents-sidebar-layout`.
 
 Or each agent's row with its lane, node and step, in place of that agents list (one `[ui.sidebar.agents]` only):
 

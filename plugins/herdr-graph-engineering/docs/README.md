@@ -14,7 +14,7 @@ Back to the [quick start](../README.md).
 | [The engine](engine.md) | How lanes move: phase goals, gates, agent results, waking the orchestrator, the event log |
 | [GitHub calls](github.md) | How the plugin calls GitHub and stays inside its rate limits |
 | [The Herdr panel](panel.md) | How to install, open and use the panel |
-| [Epics in Herdr's own lists](herdr-lists.md) | How Herdr's spaces list shows repository, epic and task, and its agents list every agent by priority, the orchestrator first |
+| [Herdr's own lists](herdr-lists.md) | How Herdr's agents list shows every agent by priority, the orchestrator first, and how its spaces list gets Herdr's default back |
 | [What it looks like](screenshots.md) | Screenshots of the chat, the graph panel (every tab and popup) and the data pane |
 | [Files and state](files-and-state.md) | Where state lives, which repositories show, compaction |
 | [How a lane ends](lane-end.md) | DONE, cleanup, CLOSED |

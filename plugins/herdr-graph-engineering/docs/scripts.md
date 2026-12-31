@@ -9,8 +9,9 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 ```text
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 epic.sh make|set|rename|merge|order|park|open|close|undo|restore|show|find|count|week   the only writer of epics and initiatives (README.md, "Epics"); lane.sh and engine.sh also take --task for --lane
-herdr-lists.sh config|status|write|startup|event|agents  the epics in Herdr's own lists (herdr-lists.md): config prints the text for the user's Herdr configuration; status the state of the display settings; agents prints each agent as JSON; the others write the lists
-agents-sidebar-layout.sh show|status|apply LAYOUT        the rows of Herdr's agents list (herdr-lists.md, "Choose the rows of the agents list"): previews, the current layout, and the only writer of Herdr's configuration
+herdr-lists.sh config|status|write|startup|event|agents  Herdr's agents list (herdr-lists.md): config prints the text for the user's Herdr configuration; status the state of the display settings; agents prints each agent as JSON; the others write the list
+spaces-default.sh [--replace]                            takes the epic rows of an older release out of Herdr's spaces list (herdr-lists.md, "The spaces list")
+agents-sidebar-layout.sh show|status|apply LAYOUT        the rows of Herdr's agents list (herdr-lists.md, "Choose the rows of the agents list"): previews and the current layout; it writes Herdr's configuration, as only spaces-default.sh does too
 terminal.sh side --lane L --title T --cwd D --cmd C     a side pane: a long program that a person watches, beside the agent of its lane (references/orchestrator-needs.md, "Where a task runs")
 terminal.sh add|set|restage|wait|result|close|list      the only writer of the prepared terminals: one step that only the user can do, in a pane below the chat (README.md, "Prepared terminals")
 servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow   the only writer of the servers you can test (README.md, "Servers"); check finds their state and removes the ended ones; run starts a program and ends its entry with it; report.sh adds the local ones that a report names (lane-report)
