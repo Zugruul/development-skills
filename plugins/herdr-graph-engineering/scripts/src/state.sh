@@ -249,6 +249,12 @@ STATE_JQ="$HISTORY_JQ$PR_CONFLICT_JQ"'
                   all($agents[] | select($l.graph[.].agent == "poster"); ($l.nodes[.].status // "") == "skipped"
                       or (($l.nodes[.].status // "") == "done" and ($l.nodes[.].result // "") == "pass" and ($l.nodes[.].ref // "") != ""))
                else ($work | length) > 0 and ($l.nodes[$work[-1]].ref // "") != "" end);
+    # the finished agent node of a report lane whose missing report file (its ref) alone fails
+    # report_evidence, or ""
+    def report_missing: . as $l
+        | ([.graph | keys_unsorted[] | select($l.graph[.].agent != null and $l.graph[.].agent != "poster")] | last // "") as $n
+        | if $n != "" and report_lane and current == null and (report_evidence | not) and (.nodes[$n].ref = "x" | report_evidence)
+          then $n else "" end;
     # the report or posted-review check of the definition of done: every node over, its evidence,
     # nothing of the user open (a question of theirs, an unmet extra criterion)
     def report_done: report_lane and current == null and (needs | not) and report_evidence

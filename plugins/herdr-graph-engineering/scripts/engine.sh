@@ -849,7 +849,9 @@ reason_for() {
         elif $to == "done" and report_lane then "the report check is met (the definition of done)"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
-            | if $c == "" then "every node finished" else "current node \($c)" end end' <<<"$1"
+            | if $c != "" then "current node \($c)"
+              elif report_missing != "" then "every node finished, but \(report_missing) has no report file (lane.sh node --ref)"
+              else "every node finished" end end' <<<"$1"
 }
 
 # E.7, E.8 What the engine does itself for a merged or done lane, as finish_owner (src/afk.sh) says: a
@@ -2328,7 +2330,7 @@ reconcile() {
         lane_fields "$lj"
         case "$LF_STATE" in planning | working | reviewing)
             to="$(reason_for "$lj" "$LF_STATE" "$ve")"
-            case "$to" in "current node "* | "every node finished" | "not met: "*)
+            case "$to" in "current node "* | "every node finished"* | "not met: "*)
                 [ "$to" = "$(jq -r '.state_reason // ""' <<<"$lj")" ] ||
                     lane_sh transition --repo "$r" --lane "$n" --to "$LF_STATE" --reason "$to" >/dev/null ;;
             esac ;;
