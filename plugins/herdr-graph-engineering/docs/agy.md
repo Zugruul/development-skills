@@ -1,6 +1,6 @@
-# agy (Antigravity CLI) as a lane agent
+# agy (Antigravity CLI)
 
-Purpose: what works when a lane agent runs on `agy`, Google's Antigravity CLI, what does not work, and what nobody checked.
+Purpose: what works when a lane agent runs on `agy`, Google's Antigravity CLI, what does not work, and what nobody checked. Also: the permissions of an orchestrator that you start in agy.
 
 Back to the [quick start](../README.md). All reference pages: [index](README.md).
 
@@ -14,7 +14,7 @@ No shipped role names agy. `any` and `any other` do not name it. The list of kin
 
 **Reviews.** For a review or a second opinion agy stays behind each other allowed kind, also behind the kind of the implementer. `agy, claude` gives a review to claude. Agy reviews only with `--kind agy`, a standing choice, or a preference or a role file that names only agy, such as `claude; review: agy`. With `agy, claude` and a claude that is missing or failed, a review gets `NO KIND`. A role of your own whose name holds `review` is a review too, and so is each pick that must differ from the implementer.
 
-**The orchestrator does not run in agy.** Only lane agents do.
+**The orchestrator in agy** works only in part: no hook of this plugin runs there. See [The orchestrator in agy](#the-orchestrator-in-agy).
 
 ## Sign in first
 
@@ -56,11 +56,52 @@ Remove the file when you sign out.
 | Cost | **Not known** | agy records none and `references/prices.json` has no Gemini price. The panel shows `?`, never 0 |
 | Data rules (PHI, PII, BAA) | **Refused** | No guard of this plugin runs in agy, so agy never gets marked work |
 | Skills and hooks of this plugin | **No** | See "Plugins" |
-| Orchestrator, waiter, resume block, auto-compact | **No** | Not built |
+| Orchestrator | In part | You start it. See "The orchestrator in agy" |
+| Waiter, resume block after a compaction, auto-compact | **No** | Not built |
 
 ## Protected data of other lanes
 
 No guard of this plugin runs in agy. So each session, of a read role and of a write role, has the rule deny `read_file(<lane folder>/protected)`. The rule cannot be set when the path of the lane folder holds a space or a pattern sign, when your agy settings do not parse, or when the session settings cannot be written. Then a `WARNING` says that agy can read this data. A command that runs outside the sandbox is not held by the rule.
+
+## The orchestrator in agy
+
+agy asks before each command that no rule allows. An orchestrator runs many small commands, so agy asks again and again. `start.sh` and `resume.sh` print one line in an agy chat:
+
+- `AGY PERMISSIONS OK`: the rules are there;
+- `AGY PERMISSIONS MISSING`: they are not, and the line names the command that adds them.
+
+It is opt-in. Nothing writes the rules but this command, on your yes:
+
+```bash
+bash <plugin>/scripts/agy-permissions.sh print    # the rules; writes nothing
+bash <plugin>/scripts/agy-permissions.sh on       # a backup, then the rules; restart agy
+bash <plugin>/scripts/agy-permissions.sh off      # a backup, then only its own rules go away
+bash <plugin>/scripts/agy-permissions.sh status   # or check: exit 1 when rules are missing
+```
+
+`on` writes `~/.gemini/antigravity-cli/settings.json`. Each other setting and each rule of yours stays. The backup is `settings.json.bak.<time>` beside it. Run `on` again after a plugin update that moves the plugin, and for a new repository. A lane agent cannot run `on` or `off`.
+
+What the rules allow:
+
+| Rule | For |
+| --- | --- |
+| `command(bash <plugin>/scripts/<script>.sh)` | Each script that the orchestrator runs as routine, by its full path. Of `servers.sh`, `monitor.sh`, `autocompact.sh` and `install-keys.sh` only some subcommands. The same for the copy of the plugin that Herdr has installed |
+| `command(herdr <group> <verb>)` | Reading, `agent prompt`, and making a tab or a worktree |
+| `command(git <verb>)`, and a pattern for `git -C <folder> <verb>` | Reading, and `git fetch` |
+| `command(jq)`, `command(yq)` | Each call |
+| `read_file`, `write_file` | The state folder. The plugin folders: read only. The lane folder of each known repository: read, and write in `reports` |
+
+These rules deny, also to your own allow rules: the values of guided set-ups (`setups`), the protected data of the lanes, and a write in the `hooks` and `agy` folders of the state folder.
+
+agy still asks for: `merge.sh`, `data-rules.sh`, `self-update.sh` and `agy-permissions.sh` itself; a script that runs a command from its arguments (`trial.sh`, `hx.sh`, `step.sh`, `baseline.sh`, `events.sh`, `servers.sh run`); `herdr pane run`, `herdr agent send-keys` and `herdr agent start`; each `herdr` command that closes or removes; `git push` and `gh`.
+
+Know these limits:
+
+- **It is a convenience, not a lock.** agy lets an allowed command write its output to a file (`git log > file`), and `yq -i` changes a file. A lane that the orchestrator makes runs its gate command.
+- **Lane agents do not get the rules.** `kind.sh` takes them out of the session settings of each lane agent, and the rules of `--settings` replace the saved ones. Two cases are open: the session settings cannot be written, or somebody deleted `<state folder>/agy/permissions-added.json`, the record of the added rules. Without the record, `off` finds nothing to remove: use the backup.
+- **Each agy that you start by hand has the rules**, in each folder. agy documents no file for the rules of one folder.
+- A regex rule must match the whole line. So `git -C <folder> log | head` passes, and `git -C <folder> log && git status` asks.
+- An organization can forbid such rules in agy. Business and enterprise accounts need `unsandboxed(...)` rules to leave the sandbox; this command does not write them.
 
 ## Read roles
 
@@ -86,7 +127,7 @@ The `plan` mode of agy is not used: it is an instruction to the model, not a loc
 
 ## Facts about agy
 
-Checked with agy 1.5.32. "Trial" is a small run with the real agy in a temporary repository.
+Checked with agy 1.5.32, and the rows on permission rules with 1.6.7. "Trial" is a small run with the real agy in a temporary repository.
 
 | Fact | Source |
 | --- | --- |
@@ -98,6 +139,12 @@ Checked with agy 1.5.32. "Trial" is a small run with the real agy in a temporary
 | Instruction files: `AGENTS.md` and `GEMINI.md`, from the folder up to the repository root; the part of a file above 24 KB is cut | Documentation that agy installs |
 | Modes: `--mode accept-edits`, `auto`, `plan`. `auto` needs a working sandbox and is not offered to each account | [Modes](https://antigravity.google/docs/cli/modes) |
 | A read role in a worktree outside the temp folder: `git rev-parse`, `log`, `status` and `diff` ran with no question, the repository was readable, the protected folder was not visible, and a write in the Git folder failed as read-only | Trial |
+| The rule for a command is `command(...)`. `run_command` is the name of the tool, not of a rule. A target is a prefix, word by word; `regex:` makes it a pattern | [Permissions](https://antigravity.google/docs/permissions) |
+| A prefix rule: a quoted path, a pipe and `2>&1` pass; each command of a chain needs its own rule; `$(...)` asks; `git fetch --upload-pack=...` asks | Trial |
+| A regex rule must match the whole line, with its pipes, and agy does not look at the options of the command then: a loose pattern let `--upload-pack` pass | Trial |
+| `--settings` with `permissions` replaces the saved rules, also with an empty list. Without `permissions` the saved rules hold | Trial |
+| With `--sandbox`, a command that a `command` rule allows ran outside the sandbox with no question, and `herdr` reached its socket | Trial |
+| agy sets `ANTIGRAVITY_AGENT` for the commands that it runs | Trial |
 | Rules: deny, then ask, then allow, in each mode | [Permissions](https://antigravity.google/docs/permissions) |
 | The sandbox has no network. A command that needs it, such as `git push`, leaves the sandbox and is reviewed | [Sandbox](https://antigravity.google/docs/sandbox) |
 | Hooks: `hooks.json` with `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`. `PreToolUse` can deny. A hook that fails or is too slow lets the call through | [Hooks](https://antigravity.google/docs/hooks) |
@@ -105,7 +152,6 @@ Checked with agy 1.5.32. "Trial" is a small run with the real agy in a temporary
 
 Not known:
 
-- whether the rules of `--settings` replace your saved rules or add to them, so the plugin copies yours;
 - the name of agy's login in the keyring of each system;
 - git in a write role in a worktree. No rule opens the Git folder for a write role, so a commit can need to leave the sandbox. By the documentation, `auto` then checks the command and lets a safe one pass, and `accept-edits` asks you. No trial checked this outside the temp folder;
 - the rule on the protected data in a write role and in the main checkout: the tests check the settings file, and the trial checked only a read role in a worktree;
