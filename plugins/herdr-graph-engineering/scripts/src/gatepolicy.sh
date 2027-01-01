@@ -208,13 +208,16 @@ gp_role() {
 }
 
 # gp_brief SESSION REPO TYPE LANE ROLE: the section of a brief, read from the settings now, or nothing:
-# no policy is set for the lane, or the role runs no tests. A free text goes in word for word.
+# no policy is set for the lane and ignore-ci is off, or the role runs no tests. A free text goes in word
+# for word. With ignore-ci on for the lane, the last line says not to wait for CI, whatever the policy says.
 gp_brief() {
-    local res preset text here="" remote=""
+    local res preset text here="" remote="" ign
     gp_role "$5" || return 0
     res="$(gp_resolve "$(session_json "$1")" "$(gp_root "$2")" "$3" "$4")"
     preset="${res%%$'\t'*}" text="${res#*$'\t'}"
     text="${text#*$'\t'}"
+    ign="$(setting_state ignore-ci "$1" "$2" "$4" 2>/dev/null)"
+    case "$ign" in on*) ;; *) ign="" ;; esac
     case "$preset" in
         hotfix) here="no gate and no suite. Review your own diff once."
             remote="nobody waits for a CI that still runs." ;;
@@ -229,12 +232,18 @@ gp_brief() {
         none) here="no gate and no review. Run no suite."
             remote="nobody waits for CI." ;;
         custom) ;;
-        *) return 0 ;;
+        *) [ -n "$ign" ] || return 0 ;;
     esac
+    if [ -n "$ign" ]; then
+        remote="ignore-ci is $ign. Do not wait for GitHub Actions CI: no wait for a check or a runner, no workflow run started to wait for it, and no question to the user about a runner. The local gate is the gate; end your work without CI, and say in your output what CI did not check. This wins over every other line about CI in this brief."
+        [ "$preset" != strict ] || remote="a code review must pass before the merge; $remote"
+    fi
+    if [ "$preset" = default ]; then printf '\n%s\n- On GitHub: %s\n' "$GP_SECTION" "$remote"; return 0; fi
     printf '\n%s\nThe user set this gate policy (%s). Where another text of this brief says something else about which tests run here, this section wins.\n' "$GP_SECTION" "$preset"
     if [ "$preset" = custom ]; then printf -- '- Here and on GitHub, in the user'"'"'s words: %s\n' "$text"
-    else printf -- '- Here: %s\n- On GitHub: %s\n' "$here" "$remote"; fi
+    else printf -- '- Here: %s\n' "$here"; fi
     case "$5" in browser-*) printf -- '- Your look at the running app is not a test suite: do it as your role says.\n' ;; esac
+    [ -z "$remote" ] || printf -- '- On GitHub: %s\n' "$remote"
 }
 
 # gp_section < TEXT: the section in a brief, or nothing
@@ -282,8 +291,8 @@ gp_agent_brief() {
     done < <(gp_lane_files)
 }
 
-# gp_unaware SESSION ROOT TYPE LANE: after a change of the scope that the arguments name (all "": the
-# session), one line with the open lanes that have an agent at work with another section than the lane's
+# gp_unaware SESSION ROOT TYPE LANE [WHAT]: after a change of the scope that the arguments name (all "": the
+# session; WHAT changed: "policy", or the setting's name), one line with the open lanes that have an agent at work with another section than the lane's
 # policy gives now. At work: its node runs or is blocked, its brief is on the way, or a follow-up round
 # goes on. Nothing is sent to them.
 gp_unaware() {
@@ -314,7 +323,7 @@ gp_unaware() {
                else empty end) as $e
             | [$l.lane, ($l.pattern // ""), ($l.owner // ""), $n, $a, $l.graph[$n].agent, $e] | join("\u001f")' <<<"$lj" 2>/dev/null)
     done < <(gp_lane_files)
-    [ -z "$names" ] || printf 'NOTE open lanes with an agent at work that does not know this policy yet: %s. Nothing was sent to them: each gets it with its next brief or follow-up\n' "$names"
+    [ -z "$names" ] || printf 'NOTE open lanes with an agent at work that does not know this %s yet: %s. Nothing was sent to them: each gets it with its next brief or follow-up\n' "${5:-policy}" "$names"
 }
 
 # ---- a gate command against the policy ---------------------------------------------------------------

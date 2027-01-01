@@ -176,7 +176,8 @@
 #   session.sh path                       the session file's path
 #   session.sh rename-lane --repo R --lane OLD --to NEW   in every session file: the lane's settings
 #                                         (keyed by repository and lane) move to its new name (lane.sh rename)
-#   session.sh find --pane P              the session whose pane is P (exit 1 when none)
+#   session.sh find --pane P              the session that lives in pane P: the one bound to it
+#                                         (panes/<pane>.orch), else the one whose file names it (exit 1 when none)
 #   session.sh stamp                      record this plugin's version in the session file (the client
 #                                         hook runs it when the recorded one differs)
 # Every write records plugin_version: the version of the plugin copy that wrote the file last.
@@ -332,6 +333,22 @@ update() { # jq program, extra jq args...
     case "$out" in *'"added_id":'*) added="$(jq -r '.added_id' <<<"$out")"; out="$(jq -c 'del(.added_id)' <<<"$out")" ;; esac
     write_session "$file" "$out"
     unlock
+}
+
+# ignoreci_offs ROOT: one WARNING line for each narrower "off" that wins over an ignore-ci that is on: for
+# the session ("") each repository and open lane, for a repository its open lanes, and the repository
+# itself while the session is on. CI still holds those lanes.
+ignoreci_offs() {
+    local r l
+    session_json "$session" | jq -r --arg r "$1" '(.["ignore-ci"] // {}) as $a | ($a.session == "on") as $s
+        | (($a.repos // {}) | to_entries[] | select(.value == "off" and $s and ($r == "" or .key == $r)) | "\(.key)\t"),
+          (($a.lanes // {}) | to_entries[] | (.key | split("|")) as $k | select(.value == "off")
+            | select(if $r == "" then $s else $k[0] == $r and ($a.repos[$r] // $a.session) == "on" end) | "\($k[0])\t\($k[1])")' |
+        while IFS=$'\t' read -r r l; do
+            [ -z "$l" ] || [ -f "$(lane_file "$r" "$l" 2>/dev/null)" ] || continue
+            printf 'WARNING: ignore-ci stays off for %s %s: CI still holds it. To remove that off: session.sh setting ignore-ci clear --repo %q%s --session %s\n' \
+                "$([ -n "$l" ] && echo "lane $l of" || echo repository)" "$r" "$r" "${l:+ --lane $l}" "$session"
+        done
 }
 
 case "$cmd" in
@@ -650,7 +667,8 @@ automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge 
             if [ -z "$root" ]; then update 'del(.[$k])' --arg k "$cmd"
             elif [ -n "$lane" ]; then update 'del(.[$k].lanes[$r + "|" + $l])' --arg k "$cmd" --arg r "$root" --arg l "$lane"
             else update 'del(.[$k].repos[$r])' --arg k "$cmd" --arg r "$root"; fi
-            printf '%s cleared for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "${lane:+lane $lane of }${root:-this session}" ;;
+            printf '%s cleared for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "${lane:+lane $lane of }${root:-this session}"
+            [ "$cmd" != ignore-ci ] || gp_unaware "$session" "$root" "" "$lane" ignore-ci ;;
         on | off)
             if [ -n "$lane" ]; then
                 update '.[$k].lanes[$r + "|" + $l] = $v' --arg k "$cmd" --arg r "$root" --arg l "$lane" --arg v "$sub"
@@ -661,14 +679,20 @@ automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge 
             else
                 update '.[$k].session = "on"' --arg k "$cmd"
             fi
-            printf '%s %s for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
+            printf '%s %s for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$sub" "${lane:+lane $lane of }${root:-this session}"
+            if [ "$cmd" = ignore-ci ]; then
+                [ "$sub" = off ] || [ -n "$lane" ] || ignoreci_offs "$root"
+                # the agents at work whose brief says another thing about CI
+                gp_unaware "$session" "$root" "" "$lane" ignore-ci
+            fi ;;
         status)
             [ -z "$root" ] || repo_setting "$cmd" "$root" >/dev/null
             printf '%s %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$(setting_state "$cmd" "$session" "${root:-}" "$lane")"
             if [ -z "$root" ]; then
                 session_json "$session" | jq -r --arg k "$cmd" '(.[$k] // {}) as $a | (($a.repos // {}) | to_entries[] | "  repository \(.key): \(.value)"),
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'
-            fi ;;
+            fi
+            [ "$cmd" != ignore-ci ] || [ -n "$lane" ] || ignoreci_offs "$root" ;;
         *) usage "session.sh $cmd on|off|status [--repo DIR [--lane L]]" ;;
     esac ;;
 preferredagents)
@@ -818,13 +842,6 @@ stamp)
     printf 'STAMPED %s plugin_version = %s\n' "$session" "$(plugin_version)" ;;
 find)
     [ -n "$pane" ] || usage "session.sh find --pane P"
-    for f in "$dir"/*.yaml; do
-        [ -f "$f" ] || continue
-        if [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" = "$pane" ]; then
-            basename "$f" .yaml
-            exit 0
-        fi
-    done
-    exit 1 ;;
+    pane_session "$pane" || exit 1 ;;
 *) usage "$USAGE" ;;
 esac

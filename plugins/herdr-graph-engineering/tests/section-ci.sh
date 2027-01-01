@@ -50,6 +50,35 @@ qc session setting ignore-ci clear --repo "$Q_REPO" >/dev/null
 qc session setting ignore-ci on >/dev/null
 check "on for the session" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 qc session setting ignore-ci clear >/dev/null
+
+echo "== ci: ignore-ci on for the session: an off that wins over it is said =="
+qc session setting ignore-ci off --repo "$Q_REPO" >/dev/null
+qc session setting ignore-ci off --repo "$Q_REPO" --lane c >/dev/null
+out="$(qc session setting ignore-ci on)"
+check "on: it names the repository that stays off" "WARNING: ignore-ci stays off for repository $Q_REPO" "$out"
+check "and how to remove it" "session.sh setting ignore-ci clear --repo $Q_REPO --session graph" "$out"
+check "and the lane" "WARNING: ignore-ci stays off for lane c of $Q_REPO" "$out"
+check "status says it too" "WARNING: ignore-ci stays off for repository $Q_REPO" "$(qc session setting ignore-ci status)"
+check "status of the repository says it" "WARNING: ignore-ci stays off for repository $Q_REPO" "$(qc session setting ignore-ci status --repo "$Q_REPO")"
+out="$(qc session setting ignore-ci on --repo "$Q_REPO")"
+check "on for the repository: the lane stays off" "WARNING: ignore-ci stays off for lane c of $Q_REPO" "$out"
+check_absent "the repository is on now" "off for repository" "$out"
+qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null
+qc session setting ignore-ci clear --repo "$Q_REPO" >/dev/null
+check_absent "no off: no warning" "WARNING" "$(qc session setting ignore-ci on)"
+
+echo "== ci: ignore-ci on for the session: every state of a check lets the merge go =="
+for pol in "" "on GitHub: the browser tests run in CI"; do
+    [ -z "$pol" ] || qc session setting gate-policy custom --text "$pol" >/dev/null
+    for st in QUEUED PENDING WAITING IN_PROGRESS; do
+        qgh c "[{\"__typename\": \"CheckRun\", \"status\": \"$st\", \"conclusion\": \"\", \"name\": \"e2e\"}]"
+        check "$st${pol:+ with a custom policy}: it merges" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+    done
+    qgh c "$LINT"
+    check "failed${pol:+ with a custom policy}: it merges, and names the check" "1 failed (lint), ignored: ignore-ci is on" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+done
+qc session setting gate-policy clear >/dev/null
+qc session setting ignore-ci clear >/dev/null
 check "ci_verdict is the one place: merge.sh reads no check itself" "0" "$(grep -c 'statusCheckRollup // \[\])\[\]' "$PLUGIN/scripts/merge.sh")"
 
 echo "== ci: a superseded cancelled run does not block =="
