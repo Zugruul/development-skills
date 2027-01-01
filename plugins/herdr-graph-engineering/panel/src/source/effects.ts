@@ -67,7 +67,7 @@ function mockLine(effect: Effect): string {
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
         if (effect.target.kind === 'none') return 'nothing to dismiss here';
-        if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
+        if (effect.target.kind === 'live' || effect.target.kind === 'block') return `mock: ui-asks.sh dismiss-${effect.target.kind} --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
         if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
         if (effect.target.kind === 'card') return `mock: ui-asks.sh dismiss-card --lane ${effect.lane?.lane ?? ''} --card "${effect.target.id}"`;
         if (effect.target.kind === 'orch' && effect.target.alert) return `mock: alert ${effect.target.alert.key} dismissed (not saved in --mock)`;
@@ -660,12 +660,12 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
           if (target.kind === 'none') return bad('nothing to dismiss here: answer it or start it');
-          if (target.kind === 'live') {
-            // hides this ask from NEEDS YOU (the engine's own record): nothing goes to the agent, its next ask shows again
+          if (target.kind === 'live' || target.kind === 'block') {
+            // hides this ask, or this prompt or dialog in the agent's pane, from NEEDS YOU (the engine's own record): nothing goes to the agent, its next one shows again
             const lane = effect.lane;
             if (!lane) return bad('that lane is gone');
-            const {code, out} = await script('ui-asks.sh', ['dismiss-live', '--repo', lane.root, '--lane', lane.lane, '--node', target.node, '--agent', target.agent, '--gen', target.gen]);
-            return code === 0 ? ok(`dismissed "${effect.title}": the agent still waits`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+            const {code, out} = await script('ui-asks.sh', [`dismiss-${target.kind}`, '--repo', lane.root, '--lane', lane.lane, '--node', target.node, '--agent', target.agent, '--gen', target.gen]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the agent still waits${target.kind === 'block' ? ' in its pane' : ''}`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
           }
           if (target.kind === 'ui') {
             // hides it from NEEDS YOU (ui-asks.sh, the engine's own record): the agent still waits, the hub keeps the card

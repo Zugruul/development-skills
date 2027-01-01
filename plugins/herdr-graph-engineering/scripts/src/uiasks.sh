@@ -14,11 +14,13 @@
 
 ui_dismissed_file() { printf '%s/ui-dismissed.tsv\n' "$(state_root)"; }
 
-# live_dismissed_json -- the live asks the user dismissed (ui-asks.sh dismiss-live, the same file): a JSON
-# array of "<root> <lane> <node> <agent> <gen>" strings, tab separated. A new ask has a new gen, so it shows.
+# live_dismissed_json -- the live asks (ui-asks.sh dismiss-live) and the agents that wait in their own pane
+# (ui-asks.sh dismiss-block) that the user dismissed, from the same file: a JSON array of
+# "<root> <lane> <node> <agent> <gen>" strings, tab separated. A new ask, prompt or dialog has a new gen, so it
+# shows. The gen of a pane item starts with its kind ("dialog:"), so it is never the gen of an ask.
 live_dismissed_json() {
     local out
-    out="$(jq -Rcn '[inputs | split("\t") | select(length == 6 and .[2] == "live") | del(.[2]) | join("\t")]' "$(ui_dismissed_file)" 2>/dev/null)" || out=""
+    out="$(jq -Rcn '[inputs | split("\t") | select(length == 6 and (.[2] | IN("live", "block"))) | del(.[2]) | join("\t")]' "$(ui_dismissed_file)" 2>/dev/null)" || out=""
     printf '%s\n' "${out:-[]}"
 }
 

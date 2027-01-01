@@ -67,6 +67,34 @@ bagent "$B_AG" working
 bview
 check_eq "answered: the item goes" "0" "$(bv p1 '.blocks | length')"
 
+echo "== blockedprompt: [dismiss] on the card hides one item, never the next =="
+blane p2
+bagent "$B_AG" blocked "Pick one: 1. yes 2. no"
+bview
+bdismiss() { bs ui-asks dismiss-block --repo "$(bv p2 .root)" --lane p2 --node impl --agent "$B_AG" --gen "$1" 2>&1; }
+bsee() { bv p2 '"\(.section) \([.blocks[].kind] | join(",")) \([.attention[] | select(test("is blocked"))] | length)"'; }
+check_eq "a dialog item under NEEDS YOU" "needs dialog 1" "$(bsee)"
+bdismiss "dialog:other:1" >/dev/null
+bview
+check_eq "another generation hides nothing" "needs dialog 1" "$(bsee)"
+B_GEN="$(bv p2 '.blocks[0].gen')"
+check "dismiss-block says so" "DISMISSED p2 impl pane item" "$(bdismiss "$B_GEN")"
+bview; bview
+check_eq "it leaves blocks, attention and NEEDS YOU, and stays gone" "working  0" "$(bsee)"
+check_eq "its node and the live state do not change" "blocked blocked" "$(bv p2 '.nodes[] | select(.node == "impl") | "\(.drift.kind) \(.live)"')"
+bagent "$B_AG" working
+bagent "$B_AG" blocked "Pick another: 1. yes 2. no"
+bview
+check_eq "the next dialog of the same agent shows" "needs dialog 1" "$(bsee)"
+bdismiss "$(bv p2 '.blocks[0].gen')" >/dev/null
+bhook permission '{"tool_name":"Bash","tool_input":{"command":"npm publish"}}' >/dev/null
+bview
+check_eq "a permission prompt after it shows too" "needs permission 1" "$(bsee)"
+bdismiss "$(bv p2 '.blocks[0].gen')" >/dev/null
+bview
+check_eq "and is dismissed by its own generation" "working  0" "$(bsee)"
+check "dismiss-block without a generation is refused" "usage" "$(bs ui-asks dismiss-block --repo /r --lane p2 --node impl --agent x 2>&1)"
+
 echo "== blockedprompt: the contract =="
 B_SCH="$PLUGIN/references/view.schema.json"
 check_eq "blocks is optional in a lane entry" "array false" "$(jq -r '."$defs".lane | "\(.properties.blocks.type) \(.required | index("blocks") != null)"' "$B_SCH")"

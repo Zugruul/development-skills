@@ -61,6 +61,11 @@ export function liveAskKey(lane: Lane, a: LiveAsk): string {
   return `live-ask:${laneKey(lane)}:${a.node}:${a.agent}:${askGen(a)}`;
 }
 
+/** The addressed-map key of an agent of the lane that waits in its own pane. */
+export function blockKey(lane: Lane, b: Block): string {
+  return `block:${laneKey(lane)}:${b.node}:${b.agent}:${b.gen}`;
+}
+
 /** The key of a request in the addressed map, or null when no command can address it (the old line). */
 export function addressedRequestKey(lane: Lane, ref: RequestRef): string | null {
   if (ref.kind === 'question') return `lane-question:${laneKey(lane)}:${ref.id}`;
@@ -99,7 +104,7 @@ function blockWords(b: Block): {readonly title: string; readonly lines: readonly
 }
 
 /** Whether an engine line (view.json attention) says what an item of blocks says already. */
-export function saidByBlock(lane: Lane, line: string): boolean {
+export function saidByBlock(lane: Pick<Lane, 'blocks'>, line: string): boolean {
   return (lane.blocks ?? []).some((b) => line.startsWith(`${b.node}: ${b.agent} is blocked, `) || line.startsWith(`${b.node}: ${b.agent}: an action was refused `));
 }
 
