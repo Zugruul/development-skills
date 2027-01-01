@@ -240,7 +240,7 @@ bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Payment" 
 bash scripts/servers.sh list
 ```
 
-A server that is not a web page, such as a game server or a database, has a port and a protocol in place of a link. `run` registers it, starts it, and ends its entry when it ends:
+A server that is not a web page, such as a game server or a database, has a port and a protocol in place of a link. `run` registers it, starts it, and takes it off the list when it ends. Use it for each server on this computer, also for a web page (`--link`):
 
 ```bash
 bash scripts/servers.sh run --id game --port 4000/udp -- ./game-server --map test
@@ -268,7 +268,8 @@ The type is the name of the environment:
 - **The state** comes from the first link, or from the link with `--check`. With no link, it comes from the first port. A link of a `local` server is checked by its port, each other link by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
 - **The state of a `--port`** comes from the list of open sockets of this computer. No packet goes to the server. Linux and macOS need no permission for it. On WSL the list of Windows is read too (`netstat.exe`), and only when Linux does not have the port: WSL must be able to start Windows programs, which it can by default. When a list cannot be read, for example in a sandbox, or the host is not this computer, the state is `unknown` with the reason. Another program on the same port shows as `up` too: the list does not say whose it is.
 - **Another host is asked only after you permit it**: `servers.sh allow pr-1234.example.test`. Until then the state is `unknown`.
-- **The end**: an entry of `run`, or of `add --pid <process id>`, ends when that process ends. `servers.sh end` ends an entry by hand. It shows `ended`, keeps its checks, and leaves the list 24 hours later. `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
+- **The end**: a `local` entry of `run`, or of `add --pid <process id>`, leaves the list when that process ends. One with a test list shows `ended` and keeps its checks and ticks for the next start; it leaves the list 24 hours later. `servers.sh end` ends an entry by hand in the same way. `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. When a lane is DONE or closes, its `local` servers stop and leave the list (`servers.sh cleanup`): only a process that `run` or `--pid` recorded is stopped. A `local` server also leaves when its worktree is gone.
+- **A dev server with no registration is refused**: in the chat of the orchestrator and of a lane agent, a hook stops `next dev`, `vite`, `npm run dev`, `python3 -m http.server` and the like, and names the `servers.sh run` command ([docs/engine.md](docs/engine.md#chat-rules-and-the-wait-hook)).
 - **Copy** uses `clip.exe`, `pbcopy`, `wl-copy` or `xclip`. With none of them, the panel asks the terminal (OSC 52) and shows the link, because the terminal gives no answer.
 - **No secret is stored.** A text or URL that looks like one is refused. A secret in the path of a URL cannot be found: do not register such a link.
 
@@ -338,7 +339,7 @@ Nothing is removed without your yes. The exception is auto-close, and only after
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Open a long program that you watch, beside the agent of its lane | `bash scripts/terminal.sh side --lane <lane> --title <task> --cwd <folder> --cmd <command> [--port <port>/udp] [--link app=<url>]` ([Side panes](#side-panes)) |
 | Prepare one step that only you can do, in a pane below the chat (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
-| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
+| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|run\|end\|cleanup\|link\|port\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |

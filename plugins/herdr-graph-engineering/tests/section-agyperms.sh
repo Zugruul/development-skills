@@ -76,6 +76,8 @@ for s in agy-permissions merge merge-permission trial hx step baseline hook-run 
     check_absent "$s.sh still asks" "scripts/$s.sh" "$(vallow)"
 done
 check_absent "servers.sh run COMMAND still asks" "servers.sh run)" "$(vallow)"
+check_absent "servers.sh cleanup still asks: with add --pid it stops any process" "servers.sh cleanup)" "$(vallow)"
+check "servers.sh del only takes an entry off the list" "servers.sh del)" "$(vallow)"
 check_absent "servers.sh as a whole is not allowed" "servers.sh)" "$(vallow)"
 for h in "pane run" "pane send-text" "agent send-keys" "agent start" "plugin install" "worktree remove"; do check_absent "herdr $h still asks" "command(herdr $h" "$(vallow)"; done
 # vgit COMMAND: does a regex rule match the whole line, as agy matches it?

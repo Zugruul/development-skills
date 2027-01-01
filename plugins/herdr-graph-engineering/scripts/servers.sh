@@ -23,12 +23,13 @@
 #       nothing. A link with no label is "app". TIME: 2026-01-31T18:00:00Z, +90m, +8h or +2d
 #       --port: a server that is not a web page, such as a game server or a database: --port 4000/udp. No label
 #       is "port", no HOST is 127.0.0.1. It shows as ":4000 udp", and nothing opens it in a browser
-#       --pid: the process of the server. When it is gone, the entry ends. With no --lane, a local server gets
-#       the open lane whose branch the current worktree has
+#       --pid: the process of the server. When it is gone, a local entry leaves the list; one with a test list
+#       ends, and keeps it. With no --lane, a local server gets the open lane whose branch the current worktree
+#       has. Give a local server that run did not start both --pid and --lane
 #   servers.sh run --id I [--type T] [the options of add] -- COMMAND [ARGUMENT]...
 #       the one call for a program that starts a server: it registers the server (type local), then becomes
 #       COMMAND (exec: same process, terminal, signals and exit code). When COMMAND ends, in each way, its entry
-#       ends within about 2 s. Its own lines go to standard error. A list that cannot be written gives NOT
+#       leaves the list within about 2 s (one with a test list: ends). Its own lines go to standard error. A list that cannot be written gives NOT
 #       REGISTERED, and COMMAND starts all the same; wrong options (exit 2) start nothing
 #   servers.sh end [--type T] --id I [--repo DIR]     the server ended (type local): the entry shows "ended" and
 #                                leaves the list a day later. The next add or run of it starts it again
@@ -52,6 +53,11 @@
 #                                engine loop and the panel's r key start it in the background
 #   servers.sh allow HOST | --list | --del HOST     only on the user's word: a host that check may ask. This
 #                                computer (localhost, 127.x.x.x, [::1]) needs none
+#   servers.sh cleanup --repo R --lane L            (engine.sh close, dispose.sh) stops the local servers of that lane:
+#                                the process of --pid and those under it, TERM and after 3 s KILL, only while the
+#                                number is still of that process. Then it removes their entries, and does --prune-dead
+#   servers.sh cleanup --prune-dead                 as check, with no state read: in the whole list, the local servers
+#                                whose process or worktree is gone, or whose lane is closed
 #   servers.sh lane-closed --repo R --lane L        (lane.sh) removes the local servers of that lane
 #   servers.sh lane-renamed --repo R --lane L --to NEW
 #   servers.sh lane-report --repo R --lane L < TEXT (report.sh) adds each server of this computer that the text
@@ -64,8 +70,8 @@
 # of Linux and Windows. When a side cannot be read, or HOST is not this computer: unknown.
 # A server with a --pid that runs is never down: unknown until its port is open. Others, one HTTP GET: up for 2xx and a redirect to the same host, down for 5xx
 # and a refused connection. All else is unknown. A result older than 5 min counts as unknown.
-# A server leaves the list with del, a day after its --until or its end, and a local one also when its lane closes or its
-# worktree folder is gone. A server that is down stays.
+# A server leaves the list with del, a day after its --until or its end, and a local one also when its process ends (with no
+# test list), when its lane closes or is DONE, or when its worktree folder is gone. A server that is down stays.
 # A link is only an http or https URL, and no text that looks like a credential.
 # Exit codes: 0 ok, 1 error, 2 usage or refused input, 6 refused (no such server, two servers, a late tick).
 # jq programs are single-quoted on purpose: $names in them are jq variables.
@@ -91,33 +97,40 @@ if [ "${1:-}" = run ]; then
     [ $# -gt 1 ] || usage "servers.sh run --id I [--type T] [--port PORT/udp] [the options of add] -- COMMAND [ARGUMENT]..."
     shift
     command -v -- "$1" >/dev/null || die "NOT STARTED: no program $1" 2
+    # a stop that comes while it registers waits for the watcher, else the entry would stay
+    STOP=""
+    trap 'STOP=143' TERM
+    trap 'STOP=129' HUP
     bash "$HERE/servers.sh" add --type local ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} --pid $$ >&2 </dev/null
     case $? in
-        0)  # the watcher: a check soon after the start, when the port opens, and one when the process is gone (sweep)
-            (
-                trap '' INT HUP
-                check_now() { bash "$HERE/servers.sh" check; }
-                n=0
-                while kill -0 $$; do
-                    sleep 1
-                    n=$((n + 1))
-                    case "$n" in 2 | 5 | 10 | 30) check_now ;; esac
-                done
-                check_now
-            ) </dev/null >/dev/null 2>&1 & ;;
+        0) ;;
         2) exit 2 ;;
-        *) echo "NOT REGISTERED: the program starts, and the servers of the graph panel do not show it" >&2 ;;
+        *) [ -n "$STOP" ] || echo "NOT REGISTERED: the program starts, and the servers of the graph panel do not show it" >&2 ;;
     esac
+    # the watcher: a check soon after the start, when the port opens, and the entry goes when the process is gone
+    (
+        trap '' INT HUP TERM
+        n=0
+        while kill -0 $$; do
+            sleep 1
+            n=$((n + 1))
+            case "$n" in 2 | 5 | 10 | 30) bash "$HERE/servers.sh" check ;; esac
+        done
+        # only takes the entry off the list: it waits for no state
+        bash "$HERE/servers.sh" cleanup --prune-dead
+    ) </dev/null >/dev/null 2>&1 &
+    trap - TERM HUP
+    [ -z "$STOP" ] || exit "$STOP"
     exec -- "$@"
 fi
 umask 077
 
-USAGE="servers.sh add|run|end|port del|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow [options] (see the header of servers.sh)"
+USAGE="servers.sh add|run|end|cleanup|port del|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow [options] (see the header of servers.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 case "$cmd" in link | item | port) [ $# -gt 0 ] || usage "$USAGE"; cmd="$cmd-$1"; shift ;; esac
-case "$cmd" in add | end | port-del | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed | lane-report) ;; *) usage "$USAGE" ;; esac
+case "$cmd" in add | end | port-del | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | cleanup | lane-closed | lane-renamed | lane-report) ;; *) usage "$USAGE" ;; esac
 
 D="$(servers_dir)"
 FILE="$D/servers.json" STATE_FILE="$D/servers-state.json" ALLOW_FILE="$D/servers-allow"
@@ -126,7 +139,7 @@ CLOCK="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
 trap 'unlock' EXIT
 
 # CHANGE: the options as one JSON object; "given" fields only
-CHANGE='{}' as_json=0 label="" url="" text="" cannot="" can=0 item="" check=0 now_=0 to="" version="" host="" del="" list=0 repo=""
+CHANGE='{}' as_json=0 label="" url="" text="" cannot="" can=0 item="" check=0 now_=0 to="" version="" host="" del="" list=0 repo="" prune=0
 label_set=0 text_set=0 cannot_set=0 version_set=0
 put() { CHANGE="$(jq -c --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$CHANGE")"; }
 folder() { [ -d "$2" ] || die "$1: no such folder" 2; (cd "$2" && pwd -P); }
@@ -157,6 +170,7 @@ while [ $# -gt 0 ]; do
         --cannot) need_value "$1" $#; cannot="$2" cannot_set=1; shift 2 ;;
         --can) can=1; shift ;;
         --now) now_=1; shift ;;
+        --prune-dead) [ "$cmd" = cleanup ] || usage "$USAGE"; prune=1; shift ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
         --item) need_value "$1" $#; item="$2"; shift 2 ;;
         --json) as_json=1; shift ;;
@@ -290,7 +304,8 @@ start_check() {
         *) (bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &) ;;
     esac
 }
-# sweep_pids: ends the servers whose process is gone
+# sweep_pids: the servers whose process is gone. A local one goes. One with a test list only ends, as its ticks
+# are the user's; so does the one that add starts again, which keeps its links
 sweep_pids() {
     local p i gone='[]'
     while IFS=$'\t' read -r p i; do
@@ -298,19 +313,56 @@ sweep_pids() {
     done < <(jq -r '.servers[] | select(.pid != null) | [.pid, .pid_ident] | @tsv' <<<"$DOC")
     [ "$gone" != '[]' ] || return 0
     change 'def gone: .pid != null and ([.pid, .pid_ident] as $p | any($gone[]; . == $p));
-        {said: [.servers[] | select(gone) | "ENDED \(name)"], doc: (.servers |= map(if gone then end_now else . end))}' --input gone "$gone"
+        def goes: gone and .type == "local" and .items == [] and ((.type == $c.type and .id == $c.id) | not);
+        {said: [.servers[] | select(gone) | "\(if goes then "REMOVED" else "ENDED" end) \(name)"],
+         doc: (.servers |= map(if goes then empty elif gone then end_now else . end))}' --input gone "$gone"
     read_doc
 }
-# sweep: removes the servers that ended a day ago and the local ones whose worktree folder is gone
+# sweep: removes the servers that ended a day ago and the local ones whose worktree folder is gone or whose lane is closed
 sweep() {
     sweep_pids
-    local gone="[]" w prog='def goes: ended_for(86400) or (.type == "local" and .worktree != "" and (.worktree as $w | $gone | index($w)) != null);'
+    local gone="[]" closed="[]" w r l d prog='def goes: ended_for(86400) or (.type == "local" and ((.worktree != "" and (.worktree as $w | $gone | index($w)) != null)
+        or ([.repo, .lane] as $l | any($closed[]; . == $l))));'
     while IFS= read -r w; do
         [ -d "$w" ] || gone="$(jq -c --arg w "$w" '. + [$w]' <<<"$gone")"
     done < <(jq -r '[.servers[] | select(.type == "local" and .worktree != "") | .worktree] | unique[]' <<<"$DOC")
-    run_jq "$DOC" "$prog any(.servers[]; goes)" --input gone "$gone"
+    while IFS=$'\t' read -r r l; do
+        d="$(lane_dir "$r" 2>/dev/null)" && [ -f "$d/closed/$l.yaml" ] && [ ! -f "$d/$l.yaml" ] || continue
+        closed="$(jq -c --arg r "$r" --arg l "$l" '. + [[$r, $l]]' <<<"$closed")"
+    done < <(jq -r '[.servers[] | select(.type == "local" and .repo != "" and .lane != "") | [.repo, .lane]] | unique[] | @tsv' <<<"$DOC")
+    run_jq "$DOC" "$prog any(.servers[]; goes)" --input gone "$gone" --input closed "$closed"
     [ "$OUT" = true ] || return 0
-    change "$prog"' {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --input gone "$gone"
+    change "$prog"' {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --input gone "$gone" --input closed "$closed"
+}
+# runs PID IDENT: that process is there, and is no zombie
+runs() { pid_is "$1" "$2" && case "$(ps -o stat= -p "$1" 2>/dev/null)" in Z*) return 1 ;; esac; }
+# stop_server PID IDENT: stops that process and each one under it, TERM and after 3 s KILL. 0 when none of them runs;
+# 2, with nothing stopped, when this command runs under that process (an agent gave the number of its own shell), or
+# when nothing says that it is still the recorded one
+stop_server() {
+    local p n=0 k pids=() ids=() tree left
+    runs "$1" "$2" || return 0
+    [ -n "$2" ] && [ "$(proc_ident "$1")" = "$2" ] || return 2
+    # the list is taken before the first stop: a child whose parent ended is under another process
+    tree="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$1" -v me="$$" '
+        { up[$1] = $2; kid[$2] = kid[$2] " " $1 }
+        END { for (p = me; p > 1 && n < 1000; n++) { if (p == top) exit 2; p = up[p] }
+              q[t = 1] = top
+              while (t > 0) { p = q[t--]; print p; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) q[++t] = k[i] } }')" || return 2
+    for p in $tree; do pids+=("$p"); ids+=("$(proc_ident "$p")"); done
+    for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done
+    while [ "$n" -lt 40 ]; do
+        left=0
+        for k in ${pids[@]+"${!pids[@]}"}; do
+            [ -n "${ids[k]}" ] && runs "${pids[k]}" "${ids[k]}" || continue
+            left=1
+            [ "$n" -lt 30 ] || kill -KILL "${pids[k]}" 2>/dev/null
+        done
+        [ "$left" -eq 1 ] || return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
 }
 # ask HOW URL HOST PORT: one address, at most 2 s; prints its result as JSON
 ask() {
@@ -551,6 +603,35 @@ lane-report)
         change 'register($c; $cwd) | .said = "SERVER ADDED \($c | name)  \($c.ports[0] | "\(.host):\(.port) \(.proto)")  (the report names it, and it was not in the list; when nobody tests it: servers.sh del --type local --id \($c.id))"'
     done <<<"$others"
     [ "$added" -eq 0 ] || start_check ;;
+cleanup)
+    lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
+    [ -n "$lane" ] || [ "$prune" -eq 1 ] || usage "servers.sh cleanup --repo R --lane L | --prune-dead"
+    if [ -n "$lane" ] && [ -z "$repo" ]; then
+        here; repo="$(jq -r .repo <<<"$CWD")"
+        [ -n "$repo" ] || die "--repo: the current folder is in no git repository" 2
+        put repo "$repo"
+    fi
+    [ -e "$FILE" ] || exit 0
+    read_doc
+    if [ -n "$lane" ]; then
+        over='[]' rc=0
+        while IFS=$'\t' read -r p id i; do
+            live=0; ! runs "$p" "$i" || live=1
+            stop_server "$p" "$i"
+            case $? in
+                0) [ "$live" -eq 0 ] || echo "STOPPED local - $id" ;;
+                2) echo "NOT STOPPED local - $id: its process $p is not known for sure, or this command runs under it" ;;
+                *) echo "NOT STOPPED local - $id: its process $p still runs" >&2; rc=1; continue ;;
+            esac
+            over="$(jq -c --argjson p "$p" --arg i "$i" '. + [[$p, $i]]' <<<"$over")"
+        done < <(jq -r --argjson c "$CHANGE" '.servers[] | select(.type == "local" and .repo == $c.repo and .lane == $c.lane and .pid != null) | [.pid, .id, .pid_ident] | @tsv' <<<"$DOC")
+        # an entry whose process still runs stays, also one that came meanwhile
+        change 'def goes: .type == "local" and .repo == $c.repo and .lane == $c.lane and (.pid == null or ([.pid, .pid_ident] as $p | any($over[]; . == $p)));
+            {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --input over "$over"
+        read_doc
+    fi
+    sweep
+    exit "${rc:-0}" ;;
 lane-closed | lane-renamed)
     lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
     [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"

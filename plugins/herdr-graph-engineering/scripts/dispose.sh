@@ -31,7 +31,8 @@
 # No agent of the lane may be working or blocked (an agy that waits for its own subagent
 # counts as working, though Herdr says idle: agent_turn in src/result.sh). First each
 # live agent's kind and session id are recorded (lane.sh agents), then its pane is closed, then
-# `herdr agent list` must show it gone. Worktrees and branches are never touched.
+# `herdr agent list` must show it gone. Worktrees and branches are never touched. With the last agent, the
+# servers of the lane on this computer stop and leave the graph panel (servers.sh cleanup); not with --entry.
 # Prints DISPOSED <lane> (...). Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -161,6 +162,8 @@ while IFS=$'\t' read -r n name pane _; do
 done <<<"$mine"
 if [ -n "$entry" ]; then printf 'DISPOSED %s entry %s (%s)\n' "$lane" "$entry" "${names:-found absent}"; exit 0; fi
 bash "$HERE/lane.sh" disposed --repo "$repo" --lane "$lane" --value "$by" >/dev/null || exit 1
+# its servers on this computer stop, and leave the graph panel
+[ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" cleanup --repo "$repo" --lane "$lane" </dev/null >/dev/null || printf 'WARNING: a server of %s was not stopped (servers.sh list)\n' "$lane" >&2
 if [ "$by" = auto ]; then
     bash "$HERE/decide.sh" add --by dispose --session "$session" --class agent-dispose --lane "$lane" --repo "$repo" \
         --what "disposed of the agents of lane $lane (${names:-none live})" --why "the lane is done and ready" --source "$state" \

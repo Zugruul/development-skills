@@ -5921,6 +5921,8 @@ close_lane() {
     while IFS= read -r path; do
         [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
     done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
+    # its servers on this computer too (servers.sh cleanup): a server holds its checkout
+    [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" cleanup --repo "$r" --lane "$n" </dev/null >/dev/null || printf 'WARNING: a server of %s was not stopped (servers.sh list)\n' "$n" >&2
     # its prepared terminals that do not run leave first, so the end of their pane is no lost terminal
     [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$r" --lane "$n" >/dev/null 2>&1
     release_owned "$r" "$n" "$f"

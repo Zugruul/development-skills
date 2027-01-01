@@ -21,7 +21,8 @@
 // and a write to the rule file (references/data-rules.md). It throws, so OpenCode does not run the
 // tool. Every other hook acts only inside a Herdr pane. hook.sh send denies a foreground wait in the
 // orchestrator's chat the same way (exit 2). To start no process for a harmless call, this file asks it only
-// when the command names herdr or a word of scripts/src/wait-words, the list that hook.sh reads too.
+// when the command names herdr or a word of scripts/src/wait-words or server-words, the lists that hook.sh
+// reads too. It also denies, for a lane agent too, a server that is not in the graph panel.
 //
 // The waiter (await.sh) runs beside the chat; when it ends with an event, the plugin sends the
 // message through OpenCode's own API, so nothing is typed into the input box.
@@ -105,13 +106,14 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
   }
 
   // read on each call: an update can change the list while this client runs
-  const mayWait = (command) => {
-    try {
-      return readFileSync(join(scripts, "src", "wait-words"), "utf8").split("\n").some((w) => w && command.includes(w))
-    } catch {
-      return false
-    }
-  }
+  const needsLook = (command) =>
+    ["wait-words", "server-words"].some((list) => {
+      try {
+        return readFileSync(join(scripts, "src", list), "utf8").split("\n").some((w) => w && command.includes(w))
+      } catch {
+        return false
+      }
+    })
 
   const isSubagent = async (id) => {
     if (!subagent.has(id)) {
@@ -216,7 +218,7 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
       await guard["tool.execute.before"](input, output)
       // what this agent types into another one is no message of the user's
       const command = String(output?.args?.command ?? "")
-      if (!mayWait(command) && !command.includes("herdr")) return
+      if (!needsLook(command) && !command.includes("herdr")) return
       const call = { session_id: input?.sessionID, tool_name: input?.tool, tool_input: output.args }
       // a subagent's wait does not hold the chat
       if (input?.sessionID && (await isSubagent(input.sessionID).catch(() => false))) call.agent_id = input.sessionID

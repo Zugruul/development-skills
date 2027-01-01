@@ -26,7 +26,7 @@ The method, in order:
 1. **Render the real markup.** Run the page's real server template (and its partials) with the template engine's own runtime, with fixture data shaped like what the backend returns. Take the shape from the controller, a serializer or a test fixture, and say where it came from. This gives the exact HTML the server sends, without starting the server or logging in.
 2. **Wrap it in a small HTML file.** It loads the page's front-end libraries (the same versions the page loads), the real client script unchanged, and the rendered markup.
 3. **Stub only the network layer.** One small script replaces the AJAX or `fetch` function. It records each request the page sends (method, URL, body) and answers with a realistic response: what the real endpoint returns, for example the same partial rendered with the "after" data. Everything else is the real code.
-4. **Serve it on 127.0.0.1.** A plain local server (`python3 -m http.server --bind 127.0.0.1 <port>` or the like), because browser tools block `file://` URLs.
+4. **Serve it on 127.0.0.1.** A plain local server, in the background: `bash {scripts}/servers.sh run --id {lane}-check --repo {repo} --lane {lane} --link app=http://127.0.0.1:<port> -- python3 -m http.server --bind 127.0.0.1 <port>` or the like (a hook refuses it without `servers.sh run`), because browser tools block `file://` URLs.
 5. **Drive it with Playwright, like a user.** Type into the inputs (firing the same input events typing does), select, click the buttons; do not call the page's functions directly.
 6. **Assert what a person would check by eye:**
    - No reload: set a window marker (`window.__marker = 1`) before acting and confirm it survives.

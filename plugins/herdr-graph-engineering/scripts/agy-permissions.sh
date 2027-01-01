@@ -17,7 +17,8 @@
 # the rules of --settings replace the saved ones. An agy that a person starts by hand has them too.
 # The rules (docs/agy.md, "The orchestrator in agy"): a script or a command is here only when the
 # orchestrator runs it as routine. Not here, so agy still asks: a script that runs any command from its
-# arguments (trial, hx, step, baseline, events, servers.sh run), one that only the user decides (merge,
+# arguments (trial, hx, step, baseline, events, servers.sh run), servers.sh cleanup
+# (with servers.sh add --pid, it stops any process of the user), one that only the user decides (merge,
 # data-rules, self-update, this one), herdr pane run and send-keys, git push, gh.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,6 +41,7 @@ gate check-pattern lane-types done dispose close-done prune adopt reopen restore
 findings-check review-table review-owner make-review-stack pr-ci pr-threads post-check ghfacts plan-view open-files
 ui-asks session-monitor panel-sources design-system docs-only wait await-env artifact-proofs terminal bump-at-merge"
 SUBCOMMANDS="servers add
+servers del
 servers end
 servers link
 servers port

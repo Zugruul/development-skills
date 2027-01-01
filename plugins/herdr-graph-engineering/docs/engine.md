@@ -296,7 +296,7 @@ Codex asks you to review and trust plugin hooks. Until you trust them, only the 
 
 ## Chat rules and the wait hook
 
-The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll, register each server that it starts for you, never tell the user to run a command. The first line is their number (`RULES 4`). Raise the number with each change of the text.
+The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll, register each server that it starts for you, never tell the user to run a command. The first line is their number (`RULES 5`). Raise the number with each change of the text.
 
 **Each orchestrator session gets a version one time.** The session file records the number and the time. The rules come:
 
@@ -321,11 +321,20 @@ The chat of the orchestrator must answer you at once. [`references/chat-rules.md
 - A wait that `src/waits.awk` learns also needs a word in `src/wait-words`, else the hook never reads the command. A test compares the two.
 - It is no complete wall. It does not see a wait in another language (`python -c`), an alias, a command name that the shell builds, or a command that runs in a container (`docker exec`, `kubectl exec`).
 
-**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 4: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
+**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 5: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
 
 **An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
 
 The setting `wait-guard` turns the hook off (`/herdr-graph-engineering:settings wait-guard off`). It is on by default.
+
+**The same hook refuses a server that the graph panel does not show.** It acts in the pane of the orchestrator and of each lane agent, also for a subagent and for a command in the background. agy has no such hook: there only the texts of the roles say it.
+
+- Refused: `next dev`, `next start`, `vite`, `vite preview`, `npm run dev` (also `pnpm`, `yarn`, `bun`), `python3 -m http.server`, `uvicorn`, `flask run`, `manage.py runserver`, `rails server`, `nuxt dev`, `astro dev`, `ng serve`, `http-server`, `live-server`, `serve`. Also in a chain, with `bash -c`, `npx` or `nohup`.
+- The refusal names the whole command to run in its place: `servers.sh run ... -- <command>`.
+- Free: a command behind `servers.sh run` or `trial.sh`, a call that also has `servers.sh add --pid`, a build, a test runner, quoted text.
+- Not seen: a server that a script or another `npm` script starts. `report.sh` still adds one that a report names.
+- `src/waits.awk` (`servers=1`) reads the command. A server that it learns also needs a word in `src/server-words`.
+- `HERDR_GRAPH_SERVER_GUARD=off` in the environment of the client turns it off.
 
 **The same hook stops a second way to a pane for a step of the user.** It has no setting. It denies, in the pane of the orchestrator only:
 

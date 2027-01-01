@@ -228,16 +228,19 @@ echo "== servers: the texts for the agents =="
 for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-options-designer; do
     id="{lane}"; [ "$r" != ui-options-designer ] || id="{lane}-<screen>"
     check "role $r: registers its servers, with the repository and an id of its lane" "servers.sh add --type local --id $id --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: run comes first, and it is the way to start a server" "Start every server on this computer (a dev server, a preview, \`http.server\`) through \`servers.sh run\`" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: add of a local server names its process and its lane" "always with \`--pid\` and \`--lane\`" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/roles/$r.md")"
     for t in production preview staging development ephemeral; do check "role $r: an example of the type $t" "\`$t\` (\`https://" "$(cat "$PLUGIN/roles/$r.md")"; done
     check "role $r: ephemeral is never for this computer" "never a server on this computer" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
 for r in implementer fast-implementer hotfix-implementer atomic-implementer; do
-    check "role $r: run registers a server and ends its entry" "servers.sh run" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: run registers a server" "servers.sh run" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: a server that is not a web page is registered too" "not a web page: \`--port 7777/udp\` in place of \`--link\`" "$(cat "$PLUGIN/roles/$r.md")"
 done
-check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the chat rules: run is the way to start a server" 'with `servers.sh run --id' "$(cat "$PLUGIN/references/chat-rules.md")"
+check "the orchestrate skill names servers.sh" 'servers.sh run' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrate skill: the chat registers the servers that it starts" "register your servers" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
 check "the servers skill: a server that is not a web page is registered too" "not a web page: \`--port 7777/udp\` in place of \`--link\`" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
