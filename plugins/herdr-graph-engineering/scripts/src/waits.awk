@@ -14,6 +14,9 @@
 # (python -c, perl -e), an alias, a command name that the shell builds.
 # With -v calls=1 it prints the herdr calls in place of the wait, one a line, its words split by the byte 1F
 # (hook.sh pane_guard): a variable that the text itself sets has its value.
+# With -v servers=1 it prints "<port><TAB><command>" for the first command that starts a server (hook.sh
+# server_guard): one with servers.sh run or trial.sh before it is an argument, so it is not seen. Nothing when the
+# text also has a servers.sh add --pid.
 # POSIX awk: gawk, mawk and the BWK awk of macOS. No gensub, no length(array).
 
 function max(a, b) { return a > b ? a : b }
@@ -355,7 +358,10 @@ function simple(f,    g, n, r) {
         else r = add(r, S[f, P[f]])
         P[f]++
     }
+    SRV = ""
     r = add(r, run(g, 1, n, f))
+    if (SRV != "" && SERVER == "") SERVER = server(g, n, SRV)
+    SRV = ""
     while (n > 0) { r = add(r, S[g, n]); n-- }
     return r
 }
@@ -453,6 +459,7 @@ function run(g, a, n, f,    name, i, r, w, v) {
         if (i <= n && T[g, i] ~ /^([^ ]*:)?watch(:[^ ]*)?$/) return note(g, a, n, INF)
     }
     if (name == "eval") return cost(join(g, a + 1, n))
+    if (servers && name == "ssh") return 0 # a server of another computer
     if (name == "ssh") return cost(join(g, opts(g, a + 1, n, "^-[bcDEeFIiJLlmOopQRSWw]$") + 1, n))
     return script(g, a, n, f)
 }
@@ -469,6 +476,7 @@ function script(g, a, n, f,    name, i, r, b, w) {
     name = T[g, a]; sub(/^.*\//, "", name)
     if (name == "wait" && f) { r = BG[f]; return r }
     if (has(g, a, n, "^(--help|--version)$")) return 0
+    if (servers) return serves(g, a, n, f, name)
     if (calls && (name == "herdr" || name == "hx.sh")) {
         w = ""
         for (i = a + 1; i <= n; i++) { b = value(T[g, i]); gsub(/[\n\037]/, " ", b); w = w (i > a + 1 ? "\037" : "") b }
@@ -539,10 +547,66 @@ function script(g, a, n, f,    name, i, r, b, w) {
     return note(g, a, n, r)
 }
 
+# ---- servers=1 ----
+# serves: SRV, the default port of the server that the program at a starts ("<port>" when only its project says it)
+function serves(g, a, n, f, name,    i, w, s) {
+    if (name == "servers.sh") { if (T[g, a + 1] == "add" && has(g, a, n, "^--pid$")) ADDED = 1 }
+    else if (name ~ /^(next|nuxt|nuxi|astro)$/) {
+        subcmd(g, a, n, "^(-p|--port|-H|--hostname|--host)$")
+        if (SUB == "dev" || (name == "next" && (SUB == "start" || (SUB == "" && !has(g, a, n, "^-[hv]$"))))) SRV = name == "astro" ? 4321 : 3000
+    }
+    else if (name == "vite") { if (!has(g, a, n, "^(build|optimize|-h|-v)$")) SRV = has(g, a, n, "^preview$") ? 4173 : 5173 }
+    else if (name ~ /^(npm|pnpm|yarn|bun)$/) {
+        w = "^(-w|--workspace|--prefix|-C|--dir|-F|--filter|--cwd)$"
+        i = opts(g, a + 1, n, w); s = i <= n && T[g, i] ~ /^run(-script)?$/
+        if (s) i = opts(g, i + 1, n, w)
+        if (i <= n && T[g, i] == "dev" && (s || name != "npm")) SRV = "<port>"
+    }
+    else if (name ~ /^python[0-9.]*$/) {
+        for (i = a + 1; i <= n && T[g, i] ~ /^-/ && T[g, i] !~ /^-[A-Za-z]*[mc]$/; i++) if (T[g, i] ~ /^-[WX]$/) i++
+        if (i >= n) return 0
+        if (T[g, i] ~ /m$/ && T[g, i + 1] != "http.server") return run(g, i + 1, n, f)
+        if (T[g, i] ~ /^-.*m$/ || (T[g, i] ~ /(^|\/)manage\.py$/ && T[g, i + 1] == "runserver")) {
+            SRV = 8000
+            if (i + 2 <= n && T[g, i + 2] ~ /^([^ ]*:)?[0-9]+$/) { SRV = T[g, i + 2]; sub(/^.*:/, "", SRV) }
+        }
+    }
+    else if (name ~ /^(bundle|uv|poetry|pipenv)$/) {
+        i = subcmd(g, a, n, "^(--directory|--project)$")
+        if (SUB == (name == "bundle" ? "exec" : "run")) return run(g, opts(g, i + 1, n, "^(--with|-p|--python|--directory|--project|--extra|--group|--env-file)$"), n, f)
+    }
+    else if (name == "uvicorn") { if (n > a) SRV = 8000 }
+    else if (name == "flask") { subcmd(g, a, n, "^(-A|--app|-e|--env-file)$"); if (SUB == "run") SRV = 5000 }
+    else if (name == "rails") { subcmd(g, a, n, "^$"); if (SUB ~ /^(s|server)$/) SRV = 3000 }
+    else if (name == "ng") { subcmd(g, a, n, "^$"); if (SUB == "serve") SRV = 4200 }
+    else if (name ~ /^(http-server|live-server)$/) SRV = 8080
+    else if (name == "serve") SRV = 3000
+    return 0
+}
+# server: the port, as its options say it, and the whole command, for servers.sh run
+function server(g, n, port,    i, t, w, at) {
+    at = 1
+    while (at < n && T[g, at] ~ /^(nohup|setsid|exec|command)$/) at++
+    t = T[g, at] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ ? "env" : ""
+    for (i = at; i <= n; i++) {
+        w = T[g, i]
+        if (w ~ /^(--port|-p)=?[0-9]+$/ || (w ~ /^PORT=[0-9]+$/ && port ~ /^(3000|<port>)$/)) { port = w; gsub(/[^0-9]/, "", port) }
+        else if (w ~ /^(--port|-p)$/ && i < n && T[g, i + 1] ~ /^[0-9]+$/) port = T[g, i + 1]
+        if (w ~ /[^A-Za-z0-9_@%+=:,.\/-]/ || w == "") {
+            if (w ~ /[$]/) { gsub(/["\\]/, "\\\\&", w); w = "\"" w "\"" }
+            else { gsub(/'/, "'\\''", w); w = "'" w "'" }
+        }
+        t = t (t == "" ? "" : " ") w
+    }
+    if (length(t) > 500 || t ~ /\n/) t = "<the same command>"
+    return port "\t" t
+}
+
 BEGIN { INF = 1000000000 }
 { TEXT = TEXT (NR > 1 ? "\n" : "") $0 }
 END {
     r = cost(TEXT)
     if (calls) { printf "%s", CALLS; exit }
+    if (servers) { if (SERVER != "" && !ADDED) print SERVER; exit }
     printf "%s\t%s\n", (r >= INF ? "long" : r), WHAT
 }

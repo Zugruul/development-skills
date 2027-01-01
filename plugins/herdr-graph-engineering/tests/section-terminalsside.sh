@@ -146,7 +146,7 @@ eclose
 ex terminal check
 check_eq "after Enter it leaves the list" 0 "$(ef '.terminals | length')"
 echo "== side pane: a server is in SERVERS while its program runs =="
-s_server() { jq -r '.servers[0] | "\(.id) \(.lane) \(if (.until // "") == "" then "runs" else "ended" end) \([(.ports // [])[] | "\(.port)/\(.proto)"] | join(" "))"' "$E_SERVERS" 2>/dev/null; }
+s_server() { jq -r '.servers[0] // empty | "\(.id) \(.lane) \(if (.until // "") == "" then "runs" else "ended" end) \([(.ports // [])[] | "\(.port)/\(.proto)"] | join(" "))"' "$E_SERVERS" 2>/dev/null; }
 s_is() { [ "$(s_server)" = "$1" ]; }
 s3() { ex terminal side --repo "$E_REPO" --lane fix2 --title "Game" --cwd "$E_REPO" --cmd "$1" --port 47777/udp >/dev/null; s_id="$(ef '.terminals[-1].id')"; E_WAIT='Runs in' E_IN="$(ef '.terminals[-1].pane')" eopen "$s_id"; }
 s3 "echo listening; read -r x; exit 3"
@@ -155,8 +155,8 @@ check_eq "registered with its lane and port" "fix2-game fix2 runs 47777/udp" "$(
 ekey '\r'
 euntil eshows "Ended (exit code 3)"
 check "the exit code is the one of the program" "Ended (exit code 3)" "$(cat "$E_TMP/scr")"
-euntil s_is "fix2-game fix2 ended 47777/udp"
-check_eq "its entry ends with the program" "fix2-game fix2 ended 47777/udp" "$(s_server)"
+euntil s_is ""
+check_eq "its entry goes with the program" "" "$(s_server)"
 sleep 1
 ekey '\r'
 eclose
@@ -164,11 +164,11 @@ ex terminal check
 s3 "echo \$\$ >'$E_TMP/pid3'; sleep 60"
 euntil test -s "$E_TMP/pid3"
 euntil s_is "fix2-game fix2 runs 47777/udp"
-check_eq "a new start: the same entry runs again" "fix2-game fix2 runs 47777/udp" "$(s_server)"
+check_eq "a new start: the entry is back" "fix2-game fix2 runs 47777/udp" "$(s_server)"
 s_up="$(ps -o ppid= -p "$(ef '.terminals[-1].pid')" | tr -d ' ')"
 case "$(ps -o args= -p "$s_up")" in script*) kill -KILL "$s_up" ;; esac
-euntil s_is "fix2-game fix2 ended 47777/udp"
-check_eq "a closed pane ends the entry too" "fix2-game fix2 ended 47777/udp" "$(s_server)"
+euntil s_is ""
+check_eq "a closed pane removes the entry too" "" "$(s_server)"
 exec 7>&-
 ex terminal check
 echo "== side pane: Ctrl+C while its server is registered =="

@@ -31,8 +31,8 @@ A server is a place where the user can test a change: a type (the name of its en
 
 | The user wants | Run `bash "../../scripts/servers.sh"` with |
 | --- | --- |
+| Start a server on this computer: always so, it registers itself and leaves the list when it ends | `run --id <id> [--port <port>/udp] [the options of add] -- <command>` |
 | Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]... [--port [<label>=][<host>:]<port>/udp]...` |
-| Start a server and register it in one step | `run --id <id> [--port <port>/udp] [the options of add] -- <command>` |
 | Say that a server ended | `end --id <id> [--repo <r>]` |
 | Remove a port | `port del --type <type> --id <id> --label <label>` |
 | Add or change one link; remove one | `link add --type <type> --id <id> --label <label> --url <url> [--check]`; `link del ... --label <label>` |
@@ -42,11 +42,16 @@ A server is a place where the user can test a change: a type (the name of its en
 | Add many servers at once | `apply`, with `{"servers": [...]}` on standard input |
 | See them, or find their state now | `list`; `check --now`, then `list` |
 | Remove a server | `del --type <type> --id <id>` |
+| Stop and remove the local servers of a lane | `cleanup --repo <r> --lane <l>` |
+| Remove the local servers whose process is gone or whose lane is closed | `cleanup --prune-dead` |
 
 - The same `add` again changes nothing. A new version keeps the links, the checks and the ticks: an old tick then shows "tested on the version before".
 - A local id is unique in its repository: another `add` with the same id changes that server. For a server of a lane, use the lane's name as the id, and `<lane>-<name>` for a second one.
 - A server that is not a web page: `--port 7777/udp` in place of `--link` (`udp` or `tcp`; `game=127.0.0.1:7777/udp` with a label and a host). Its state comes from the open sockets of this computer: no packet goes to it.
-- `run` starts the program as itself: same terminal, signals and exit code. Its entry shows `ended` when the program ends, in each way, and leaves the list a day later. For a program that you start in the background yourself, `add ... --pid <its process id>` does the same.
+- `run` starts the program as itself: same terminal, signals and exit code. Its entry leaves the list when the program ends, in each way. An entry with a test list shows `ended` in place of that, and leaves a day later.
+- A `local` server that already runs: `add --type local ... --pid <its process id> --lane <its lane>`. Without `--pid` nobody sees its end, and the entry stays. Without `--lane` it does not go with its lane.
+- A hook refuses a dev server (`next dev`, `vite`, `npm run dev`, `python3 -m http.server`) that is started without `run`, and names the command to use.
+- The engine runs `cleanup` for a lane that is DONE or closes. It stops the processes that `--pid` or `run` recorded.
 - `ended` keeps the checks and the ticks: the next `add` or `run` with the same id starts the entry again.
 - `TWO SERVERS` means that the type and id name more than one: ask the user which, then add `--project` or `--repo`.
 - Show the script's lines as they are. Add nothing else.

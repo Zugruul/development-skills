@@ -93,7 +93,7 @@ What the rules allow:
 
 These rules deny, also to your own allow rules: the values of guided set-ups (`setups`), the protected data of the lanes, and a write in the `hooks` and `agy` folders of the state folder.
 
-agy still asks for: `merge.sh`, `data-rules.sh`, `self-update.sh` and `agy-permissions.sh` itself; a script that runs a command from its arguments (`trial.sh`, `hx.sh`, `step.sh`, `baseline.sh`, `events.sh`, `servers.sh run`); `herdr pane run`, `herdr agent send-keys` and `herdr agent start`; each `herdr` command that closes or removes; `git push` and `gh`.
+agy still asks for: `merge.sh`, `data-rules.sh`, `self-update.sh` and `agy-permissions.sh` itself; a script that runs a command from its arguments (`trial.sh`, `hx.sh`, `step.sh`, `baseline.sh`, `events.sh`, `servers.sh run`); `servers.sh cleanup`, because it stops the process that a `servers.sh add --pid` names; `herdr pane run`, `herdr agent send-keys` and `herdr agent start`; each `herdr` command that closes or removes; `git push` and `gh`.
 
 Know these limits:
 

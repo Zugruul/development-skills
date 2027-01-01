@@ -138,7 +138,7 @@ For what only the user can do, **record it as well as saying it** (`session.sh a
 
 ## Keep state outside the chat
 
-This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and lane files do not show: a need only the user can do, their step in a pane, a standing answer or a standing kind, work that waits as a queued lane with its brief, a server you start (`servers.sh add`, chat rule 4), a long task or a secret, a rename, AFK and auto-merge, a decision, a done criterion beyond the pattern's, a pull request of the lane in another repository, and every follow-up or new scope you send (`lane.sh note`, with `standup add --type scope --by orchestrator` for new scope). What to write each with: [Keep state outside the chat](../../references/keep-state.md).
+This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and lane files do not show: a need only the user can do, their step in a pane, a standing answer or a standing kind, work that waits as a queued lane with its brief, a server you start (`servers.sh run`, chat rule 4), a long task or a secret, a rename, AFK and auto-merge, a decision, a done criterion beyond the pattern's, a pull request of the lane in another repository, and every follow-up or new scope you send (`lane.sh note`, with `standup add --type scope --by orchestrator` for new scope). What to write each with: [Keep state outside the chat](../../references/keep-state.md).
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: write where it lives (a variable, a file).
 

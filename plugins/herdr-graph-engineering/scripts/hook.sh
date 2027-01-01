@@ -5,8 +5,9 @@
 # These hooks load in every chat where the plugin is enabled, so a pane that is neither a lane
 # agent's nor the orchestrator's leaves after one file test, with no tool run (src/panes.sh).
 #
-# In a lane agent's pane they only observe: they keep the agent's claim in
-# <lane folder>/claims/<lane>/<node>.json for its current run and signal notify.sh. They print
+# In a lane agent's pane they only observe, but for one check: send denies a server that no servers.sh run
+# starts (exit 2, server_guard below), as in the orchestrator's pane. They keep the agent's claim in
+# <lane folder>/claims/<lane>/<node>.json for its current run and signal notify.sh. Else they print
 # nothing, decide nothing, answer nothing and always exit 0.
 #   stop          the last non-empty line of the final message, read strictly (src/result.sh);
 #                 background tasks or crons with no result mean not finished
@@ -61,18 +62,25 @@ manifest_version() {
         [[ ! "$l" =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]] || { MV="${BASH_REMATCH[1]}"; return 0; }
     done <"$1/../.claude-plugin/plugin.json"
 } 2>/dev/null
-# send_look: 0 when the call needs a look: it names herdr or, in the orchestrator's pane, a word of a wait
-# (src/wait-words). The client can still run the hook files of the version before an update, and only the
-# new copy knows its own words: while the engine loop runs another version, each call goes on to it
-# (copy_handover). Builtins only, as it runs before every shell call
-send_look() {
-    local w="" code="" mine=""
-    case "$input" in *herdr*) return 0 ;; esac
-    [ -f "$panes/$key.orch" ] || return 1
+# names_word FILE: 0 when the call has a word of that list (src/<FILE>)
+names_word() {
+    local w=""
     while IFS= read -r w; do
         [ -n "$w" ] || continue
         case "$input" in *"$w"*) return 0 ;; esac
-    done <"$HERE/src/wait-words"
+    done <"$HERE/src/$1"
+    return 1
+} 2>/dev/null
+# send_look: 0 when the call needs a look: it names herdr, a word of a server (src/server-words) or, in the
+# orchestrator's pane, a word of a wait (src/wait-words). The client can still run the hook files of the version before an update, and only the
+# new copy knows its own words: while the engine loop runs another version, each call goes on to it
+# (copy_handover). Builtins only, as it runs before every shell call
+send_look() {
+    local code="" mine=""
+    case "$input" in *herdr*) return 0 ;; esac
+    ! names_word server-words || return 0
+    [ -f "$panes/$key.orch" ] || return 1
+    ! names_word wait-words || return 0
     IFS= read -r code <"$panes/../loop.code"
     [ -n "$code" ] && [ "$code" != "$HERE" ] || return 1
     manifest_version "$HERE"; mine="$MV"
@@ -163,6 +171,32 @@ wait_guard() {
     exit 2
 }
 
+# shell_text: the command of this shell call; of the list form with a shell (bash -c TEXT), its TEXT
+shell_text() {
+    field '(.tool_input | objects) as $i | ($i.command // $i.cmd // "")
+        | if type != "array" then tostring elif (.[1] // "" | tostring | test("^-[a-z]*c$")) then .[2] // "" | tostring else [.[] | tostring] | @sh end'
+}
+
+# server_guard: exits 2, with the right command on stderr, when this shell call starts a server on this computer
+# (src/waits.awk, servers=1) that is not in the graph panel: neither through servers.sh run, nor with a servers.sh
+# add --pid in the same call. In the pane of a lane agent and of the orchestrator, also for a subagent and in the
+# background. HERDR_GRAPH_SERVER_GUARD=off turns it off. A server that a script starts is not seen.
+server_guard() {
+    local port="" cmd="" who="--id <name>" ref repo lane
+    [ "${HERDR_GRAPH_SERVER_GUARD:-}" != off ] || return 0
+    names_word server-words || return 0
+    IFS=$'\t' read -r port cmd < <(shell_text | LC_ALL=C awk -v servers=1 -f "$HERE/src/waits.awk" 2>/dev/null)
+    [ -n "$cmd" ] || return 0
+    if [ ! -f "$panes/$key.orch" ]; then
+        ref="$(cat "$panes/$key.lane" 2>/dev/null)"
+        repo="$(jq -r '.repo // ""' <<<"$ref" 2>/dev/null)" lane="$(jq -r '.lane // ""' <<<"$ref" 2>/dev/null)"
+        [ -z "$repo" ] || [ -z "$lane" ] || who="--id $lane --repo $(printf '%q' "$repo") --lane $lane"
+    fi
+    printf 'STOPPED: this command starts a server that the graph panel does not show. Run this in the background, in its place: bash %q run %s --link app=http://localhost:%s -- %s\n' "$HERE/servers.sh" "$who" "$port" "$cmd" >&2
+    printf 'It registers the server, and takes it off the list when the program ends. A second server needs another --id. No web page: --port <port>/udp or /tcp in place of --link.\n' >&2
+    exit 2
+}
+
 # pane_guard: exits 2, with the right command on stderr, when this shell call of the orchestrator's chat makes a pane by
 # hand for a step of the user: a pane below its own chat; a pane beside it with a command typed there in the same call; or
 # a command typed in a shell beside the chat. Every other use of a pane goes on: the tabs of the lanes, the pane of an
@@ -170,8 +204,7 @@ wait_guard() {
 pane_guard() {
     local text line w i verb dir at own="" down="" typed=() t tab
     case "$input" in *pane*) ;; *) return 0 ;; esac
-    text="$(jq -r '(.tool_input | objects) as $i | ($i.command // $i.cmd // "")
-        | if type != "array" then tostring elif (.[1] // "" | tostring | test("^-[a-z]*c$")) then .[2] // "" | tostring else [.[] | tostring] | @sh end' <<<"$input" 2>/dev/null)" || return 0
+    text="$(shell_text)" || return 0
     while IFS= read -r line; do
         IFS=$'\037' read -r -a w <<<"$line"
         i=0
@@ -506,6 +539,7 @@ if [ "$event" = send ]; then
         wait_guard "$(cat "$panes/$key.orch")" "${2:-}" "${3:-}"
         pane_guard
     fi
+    server_guard
     case "$input" in *herdr*) send_hook >/dev/null 2>&1 ;; esac
 elif [ -f "$panes/$key.orch" ]; then
     orchestrator_hook 2>/dev/null
