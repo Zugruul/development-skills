@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.175.2 — 2026-12-31
+
+- fix(herdr-graph-engineering): ignore-ci on stops every wait for CI on GitHub (#1157) (`53aefed4`)
+
 ### v0.175.1 — 2026-12-31
 
 - fix(herdr-graph-engineering): the focus button finds an agent that lost its name (#1153) (`a66ab57e`)
