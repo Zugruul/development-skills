@@ -62,11 +62,18 @@ The first time in a session, tell the human the index URL `http://127.0.0.1:4747
 
 **Immediately arm the Send-watcher — every `$HUB publish` (or `$HUB ask` without `--draft`), unconditionally, not only when no other work remains.** A human clicking Send only reaches you if something is actually watching the outbox at that moment; "keep working, don't block" (step 3) means you will usually be mid-task when they click, so the watcher must not be conditional on being otherwise idle. The watcher is the hub's own wait, with the exact id just asked:
 ```bash
-$HUB wait --id <design-id>-r<N> --timeout 0    # ANSWERED <id> (exit 0) when the human's Send lands
+$HUB wait --id <design-id>-r<N> --timeout 0    # ANSWERED <id> (exit 0) when the human's Send lands; SUPERSEDED <id> by <new id> (exit 0): no answer, a newer round is open
 ```
 How to run it depends on your client:
 - **Claude Code**: right after `$HUB publish`, run it via Bash with `run_in_background: true` (a one-shot wait, not a recurring poll, so it is not a `persistent: true` Monitor). When it exits, a task notification reaches you even mid-turn, whatever else you are doing.
 - **Codex and OpenCode: no finished background command starts a new turn**, so do not count on one. While you have other work, run `$HUB answers --consume --id <design-id>-r<N>` after each step of it. When only the answer is left, wait in the foreground with a limit under your shell's command timeout (`$HUB wait --id <design-id>-r<N> --timeout 100`) and call it again while it prints `WAITING` (exit 5). `HUB GONE` (exit 4) means the hub stopped: `$HUB start`, then wait again. If you must end your turn, tell the human to send any message after they click Send (or to paste the page's Copy text), and collect the answer first.
+
+**A new round replaces the older ones.** When `<design-id>-r<N>` opens (`publish`, or `ask` without `--draft`), the hub closes every older round of that design that still waits, and prints `superseded '<old id>'`. So when the human answers in the chat and not on the page, open the next round as usual: the old card leaves the hub, the index and the lane's NEEDS YOU, and you close nothing by hand. The final answer to a round does the same. Rules:
+- **The id decides.** Always name a round `<design-id>-r<N>`, with a higher N each time and the same `<design-id>`. Only a lower round of exactly that id, or the bare `<design-id>`, is replaced: `shop-r2` closes `shop-r1`, never `shop-admin-r1`. An id without `-r<N>` replaces nothing. A card that another lane asked from another worktree stays.
+- **Its watcher ends** with `SUPERSEDED <old id> by <new id>` (exit 0). That is no answer: collect nothing for the old id, and watch the new one.
+- **A draft replaces nothing** until `publish`. Until then the human can still answer the old round.
+- **A late Send on a replaced page is refused**, and the page links to the newer round.
+- **No next round comes** (the human approved in the chat): the card still waits. Ask the human to press Send on it, so the pick is recorded.
 
 **Record every other server you start, and stop what you no longer use.** The hub is the only server this skill needs. When you start one more local server for ui-mode (a preview of the real app, a static file server), record it at once with its owner: `$HUB serve --pid <pid> --port <port> --design <design-id>-r<N> [--lane L --node N]` (a graph engineering lane passes its lane and node; the worktree is added). Who stops what, and when:
 - **A final `Use:` answer**: the hub's answer handler stops the servers recorded with that card id. The hub stays.
