@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.175.5 — 2027-01-01
+
+- fix(herdr-graph-engineering): a local server is registered when it starts, and leaves the panel when it ends (#1160) (`fdb0afaa`)
+
 ### v0.175.4 — 2026-12-31
 
 - fix(herdr-graph-engineering): a monitor in agy runs its routine commands without a question (#1159) (`bea3ec24`)
