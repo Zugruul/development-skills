@@ -215,6 +215,42 @@ ix_proc
 out="$(UI_HUB_STATE="$_ixtmp/hub-p" bash "$HUB" serve --pid "$IX_PID" --port "$UI_INDEX_PORT" 2>&1)"; rc=$?
 check_rc "serve refuses a server on the index port" 1 "$rc"
 
+# --- a new round replaces the older rounds of its design ------------------------
+HN="$_ixtmp/hub-n"
+ix_state() { jq -r .state "$UI_INDEX_STATE/entries/$1.json" 2>/dev/null; }
+ix_ask() { UI_HUB_STATE="$HN" bash "$HUB" ask "$1" "Card $1" "$_ixtmp/r.html" --lane lane-n 2>&1; }
+UI_HUB_STATE="$HN" bash "$HUB" start --port auto >/dev/null
+ix_ask site-r1 >/dev/null; ix_ask other-r1 >/dev/null; ix_ask site-r2 >/dev/null
+check "r2 opens: r1 does not wait in the index" answered "$(ix_state site-r1)"
+check "r2 waits" pending "$(ix_state site-r2)"
+check "another design of the lane still waits" pending "$(ix_state other-r1)"
+ix_ask site-r3 >/dev/null
+check "r1, r2, r3: only r3 waits" "answered answered pending" "$(ix_state site-r1) $(ix_state site-r2) $(ix_state site-r3)"
+UI_HUB_STATE="$HN" bash "$HUB" keepalive --once >/dev/null
+check "a heartbeat round keeps it so" "answered answered pending" "$(ix_state site-r1) $(ix_state site-r2) $(ix_state site-r3)"
+check "the list says in plain words what happened" "site-r2" "$(ibody "$(ireq GET /api/index)" | jq -r '.entries[] | select(.id == "site-r1") | .answer.lines[0].text')"
+ireq POST /api/restore '{"id":"site-r1"}' >/dev/null
+check "a restore does not make a replaced round wait again" "answered site-r3" "$(ix_state site-r1) $(cd "$HN/inbox" && ls site-* | sed 's/\.json//')"
+# the index does not answer while the round opens: the next heartbeat round tells it
+UI_INDEX_SEND=false ix_ask site-r4 >/dev/null
+check "no index at that moment: it still holds the old state" pending "$(ix_state site-r3)"
+UI_HUB_STATE="$HN" bash "$HUB" keepalive --once >/dev/null
+check "the next heartbeat round corrects it" answered "$(ix_state site-r3)"
+# the live incident: r10 waits in the hub and the index while r11 gets its final answer
+ix_ask live-r11 >/dev/null; ix_ask live-r10 >/dev/null
+check "an older round that lingers" "pending pending" "$(ix_state live-r10) $(ix_state live-r11)"
+final='{"id":"live-r11","selection":"Use: Option A (as-is, final)"}'
+printf 'POST /api/answer HTTP/1.1\r\nContent-Length: %s\r\n\r\n%s' "${#final}" "$final" \
+    | UI_HUB_STATE_DIR="$HN" bash "$HANDLER" >/dev/null
+check "waits no more once the later round is answered" "answered answered" "$(ix_state live-r10) $(ix_state live-r11)"
+# asked again after it was replaced: the old record never comes back as an answer
+ix_ask site-r1 >/dev/null
+UI_HUB_STATE="$HN" bash "$HUB" stop >/dev/null
+ireq POST /api/restore '{"id":"site-r1"}' >/dev/null
+check "a replaced round that is asked again waits after a restore" pending "$(ix_state site-r1)"
+check "with no answer" MISSING "$( [[ -f "$HN/outbox/site-r1.json" ]] && echo PRESENT || echo MISSING)"
+UI_HUB_STATE="$HN" bash "$HUB" stop >/dev/null
+
 for p in "${_ix_pids[@]}"; do kill "$p" 2>/dev/null; done
 for _kv in "${_ix_saved[@]}"; do
     if [[ "${_kv#*=}" == __unset__ ]]; then unset "${_kv%%=*}"; else export "${_kv%%=*}=${_kv#*=}"; fi

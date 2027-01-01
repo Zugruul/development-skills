@@ -218,6 +218,95 @@ out="$(bash "$HUB" answers)"
 check "a scoped consume leaves other cards' answers" "Option B" "$out"
 check_absent "a scoped consume took its own answer" "A11y fixes requested" "$out"
 
+# --- a new round replaces the older rounds of its design that still wait --------
+_sp_old="$UI_HUB_STATE"; export UI_HUB_STATE="$_hubtmp/rounds"
+sp_ask() { bash "$HUB" ask "$1" "Title $1" "$_hubtmp/d.html" 2>&1; }
+sp_pending() { bash "$HUB" status --json | jq -r '[.pending[].id] | sort | join(",")'; } # every id that waits
+for r in shop-r1 shop shop-admin-r1 shop-swipe-r1 other-r1 shop-rx; do sp_ask "$r" >/dev/null; done
+check "an id without a round replaces nothing" "other-r1,shop,shop-admin-r1,shop-r1,shop-rx,shop-swipe-r1" "$(sp_pending)"
+out="$(sp_ask shop-r2)"
+check "opening r2 says that it replaced r1" "superseded 'shop-r1'" "$out"
+check "r1 and the bare id wait no more; other designs and other endings still do" \
+    "other-r1,shop-admin-r1,shop-r2,shop-rx,shop-swipe-r1" "$(sp_pending)"
+rec="$(cat "$UI_HUB_STATE/archive/answers/shop-r1.json" 2>/dev/null)"
+check "the record of r1 names the round that replaced it" "shop-r2" "$(jq -r .superseded <<<"$rec")"
+check "and keeps its title" "Title shop-r1" "$(jq -r .title <<<"$rec")"
+check "the card of r1 is archived" PRESENT "$( [[ -f "$UI_HUB_STATE/archive/asked/shop-r1.json" ]] && echo PRESENT || echo MISSING)"
+check "answers never gives r1 as an answer of the human" "none" "none$(bash "$HUB" answers)"
+out="$(bash "$HUB" wait --id shop-r1 --timeout 0 2>&1)"; rc=$?
+check_rc "a wait on r1 ends with exit 0, also with the hub stopped" 0 "$rc"
+check "and says that no answer comes" "SUPERSEDED shop-r1 by shop-r2" "$out"
+out="$(req GET /api/state)"
+check "the hub page does not show r1 as pending" "false" "$(awk 'body { print } /^\r?$/ { body = 1 }' <<<"$out" | jq 'any(.pending[]; .id == "shop-r1")')"
+out="$(req GET /decision/shop-r1)"
+check "the page of r1 links to the open round" 'href="/decision/shop-r2"' "$out"
+check_absent "and does not say that the human answered it" "Answered." "$out"
+out="$(req POST /api/answer '{"id":"shop-r1","selection":"- Use: Option A"}')"
+check "a late Send on r1 is refused, never lost in silence" "HTTP/1.0 409 Conflict" "$out"
+check "and names the open round" "shop-r2" "$out"
+check "nothing is filed for it" MISSING "$( [[ -f "$UI_HUB_STATE/outbox/shop-r1.json" ]] && echo PRESENT || echo MISSING)"
+sp_ask shop-r10 >/dev/null
+check "r10 replaces r2 (rounds compare as numbers)" "other-r1,shop-admin-r1,shop-r10,shop-rx,shop-swipe-r1" "$(sp_pending)"
+check "a late Send on r1 names the last round" "shop-r10" "$(req POST /api/answer '{"id":"shop-r1","selection":"x"}')"
+sp_ask shop-r9 >/dev/null
+check "an older round that is asked again replaces no newer one" "shop-r10" "$(sp_pending)"
+# a draft is not open yet: r10 waits until publish
+bash "$HUB" ask shop-r11 "T" "$_hubtmp/d.html" --draft >/dev/null 2>&1
+check "a draft of the next round replaces nothing" "shop-r10" "$(sp_pending)"
+bash "$HUB" publish shop-r11 --force >/dev/null 2>&1
+check "publish replaces every older round" "other-r1,shop-admin-r1,shop-r11,shop-rx,shop-swipe-r1" "$(sp_pending)"
+# asked again under its id: it waits like a new card
+sp_ask shop-r1 >/dev/null
+sleep 300 & _sp_pid=$!
+echo "$_sp_pid" >"$UI_HUB_STATE/pid"; echo 4798 >"$UI_HUB_STATE/port"
+out="$(bash "$HUB" wait --id shop-r1 --timeout 1 2>&1)"; rc=$?
+check_rc "a replaced round that is asked again waits again" 5 "$rc"
+check "and takes an answer" '"ok": true' "$(req POST /api/answer '{"id":"shop-r1","selection":"- Use: Option A"}')"
+check "which a wait finds" "ANSWERED shop-r1" "$(bash "$HUB" wait --id shop-r1 --timeout 1 2>&1)"
+# an answer that the human gave before stays, and a server of a replaced round stops
+bash "$HUB" answers --consume --id shop-r1 >/dev/null
+sp_ask shop-r1 >/dev/null
+( sleep 300 >/dev/null 2>&1 </dev/null & echo "$!" >"$_hubtmp/sp-srv" )
+bash "$HUB" serve --pid "$(cat "$_hubtmp/sp-srv")" --port 4797 --design shop-r1 >/dev/null
+sp_ask shop-r12 >/dev/null
+check "an earlier answer of the human to that round is kept" "Use: Option A" "$(cat "$UI_HUB_STATE/archive/answers"/shop-r1.fix-*.json 2>/dev/null)"
+check "the preview server of a replaced round stops" GONE "$(kill -0 "$(cat "$_hubtmp/sp-srv")" 2>/dev/null && echo ALIVE || echo GONE)"
+# the human's Send came first: it stays the answer
+sp_ask late-r1 >/dev/null
+jq '. + {selection: "- Use: Option B", answered: (.created + 1)}' "$UI_HUB_STATE/inbox/late-r1.json" >"$UI_HUB_STATE/outbox/late-r1.json"
+sp_ask late-r2 >/dev/null
+check "a Send that came just before the new round stays the answer" "ANSWERED late-r1" "$(bash "$HUB" wait --id late-r1 --timeout 1 2>&1)"
+check "with no record over it" MISSING "$( [[ -f "$UI_HUB_STATE/archive/answers/late-r1.json" ]] && echo PRESENT || echo MISSING)"
+rm -f "$UI_HUB_STATE"/inbox/*.json
+# an older round that the heartbeat loop parked closes too
+sp_ask park-r1 >/dev/null; mv "$UI_HUB_STATE/inbox/park-r1.json" "$UI_HUB_STATE/parked/park-r1.json"
+sp_ask park-r2 >/dev/null
+check "a parked older round closes too" "MISSING park-r2" "$( [[ -f "$UI_HUB_STATE/parked/park-r1.json" ]] && echo PRESENT || echo MISSING) $(jq -r .superseded "$UI_HUB_STATE/archive/answers/park-r1.json" 2>/dev/null)"
+rm -f "$UI_HUB_STATE"/inbox/*.json
+# rounds left from an older version: the answer to a later round closes them
+sp_ask left-r13 >/dev/null
+for r in left-r10 left-r12 left-r14 lefty-r1; do jq --arg id "$r" '.id = $id' "$UI_HUB_STATE/inbox/left-r13.json" >"$UI_HUB_STATE/inbox/$r.json"; done
+mv "$UI_HUB_STATE/inbox/left-r10.json" "$UI_HUB_STATE/parked/left-r10.json"
+req POST /api/answer '{"id":"left-r13","selection":"fix this","keep":true}' >/dev/null
+check "a kept answer closes no round" "left-r12,left-r13,left-r14,lefty-r1" "$(sp_pending)"
+req POST /api/answer '{"id":"left-r13","selection":"Use: Option A (as-is, final)"}' >/dev/null
+check "the final answer to r13 closes the older rounds only" "left-r14,lefty-r1" "$(sp_pending)"
+check "a parked one too" left-r13 "$(jq -r .superseded "$UI_HUB_STATE/archive/answers/left-r10.json" 2>/dev/null)"
+check "the answer to r13 stays" "Use: Option A" "$(bash "$HUB" answers --id left-r13)"
+rm -f "$UI_HUB_STATE"/inbox/*.json
+# the same name in another lane and worktree is another design; one lane may use two worktrees
+sp_card() { jq -n --arg id "$1" --arg w "$2" --arg l "$3" '{id: $id, title: $id, created: 1, worktree: $w, lane: $l}' >"$UI_HUB_STATE/inbox/$1.json"; }
+sp_card login-r1 /wt/a lane-a; sp_card login-r2 /wt/b lane-a; sp_card login-r3 /wt/c lane-c; sp_card login-r4 /wt/b lane-a
+out="$(bash "$HUB" supersede --id login-r4)"
+check "supersede --id closes the older rounds of that lane" "superseded 'login-r1'" "$out"
+check "not one of another lane and worktree" "login-r3,login-r4" "$(sp_pending)"
+bash "$HUB" supersede >/dev/null 2>&1; rc=$?
+check_rc "supersede needs --id" 1 "$rc"
+bash "$HUB" supersede --id nope-r9 >/dev/null 2>&1; rc=$?
+check_rc "and a round that the hub knows" 1 "$rc"
+kill "$_sp_pid" "$(cat "$_hubtmp/sp-srv")" 2>/dev/null; wait "$_sp_pid" 2>/dev/null
+export UI_HUB_STATE="$_sp_old"
+
 # --- lifecycle on the stub socat -----------------------------------------
 export STUB_SOCAT_DIR="$_hubtmp/socat"; mkdir -p "$STUB_SOCAT_DIR"
 _oldpath="$PATH"
