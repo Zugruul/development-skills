@@ -172,6 +172,70 @@ qpol "ci-browser with ignore-ci on" 5 0 0
 qs session setting ignore-ci clear --repo "$Q_REPO" --lane p >/dev/null
 qs session setting gate-policy fast --repo "$Q_REPO" --lane p >/dev/null
 qpol "fast, which does not wait for CI" 5 0 0
+qs session setting gate-policy clear --repo "$Q_REPO" --lane p >/dev/null
+
+echo "== pr-ci: ignore-ci on: no wait, and the real state =="
+qloop
+# qnow WANT-RC NAME ARGS...: a wait of 60 s that must end at once; its line is in $out
+qnow() {
+    local want="$1" name="$2" rc; shift 2
+    SECONDS=0
+    out="$(pc "$@" --wait --timeout 60 --every 1)"; rc=$?
+    check_rc "$name: the exit code" "$want" "$rc"
+    check_eq "$name: at once" yes "$([ "$SECONDS" -lt 20 ] && echo yes || echo "no ($SECONDS s)")"
+    check "$name: it says why" "ignore-ci is on" "$out"
+}
+for scope in lane repo session; do
+    case "$scope" in lane) set -- --repo "$Q_REPO" --lane p ;; repo) set -- --repo "$Q_REPO" ;; session) set -- ;; esac
+    qs session setting ignore-ci on "$@" >/dev/null
+    qfacts 10 IN_PROGRESS ""
+    qnow 0 "on for the $scope, a running check" --pr "$Q_PR"
+    check "on for the $scope: the real state stays" "CI running $Q_PR" "$out"
+    qs session setting ignore-ci clear "$@" >/dev/null
+done
+qs session setting ignore-ci on >/dev/null
+qs session setting gate-policy custom --text "on GitHub: the browser tests run in CI" >/dev/null
+qnow 0 "with a gate policy that names CI" --pr "$Q_PR"
+qs session setting gate-policy clear >/dev/null
+qfacts 10 COMPLETED FAILURE
+qnow 1 "a failed check stays failed" --pr "$Q_PR"
+check "it is named" "CI failed $Q_PR @${Q_H1:0:7}: CI: 1 passed, 1 failed (tests)" "$out"
+qfacts 4000 QUEUED ""
+qnow 0 "old facts" --pr "$Q_PR"
+qnow 0 "a pull request that no lane names" --pr https://github.com/o/r/pull/8
+rm -f "$Q_F"
+qnow 0 "no facts file" --pr "$Q_PR"
+qfacts 10 IN_PROGRESS ""
+out="$(pc --pr "$Q_PR")"; check_rc "with no --wait the exit code is the state" 3 $?
+check "and the line says it too" "ignore-ci is on" "$out"
+qs session setting ignore-ci off --repo "$Q_REPO" >/dev/null
+out="$(pc --pr "$Q_PR" --wait --timeout 1)"; check_rc "the repository's off wins over the session: it waits" 124 $?
+check_absent "and it does not say on" "ignore-ci is on" "$out"
+qs session setting ignore-ci clear --repo "$Q_REPO" >/dev/null
+qs session setting ignore-ci clear >/dev/null
+
+echo "== pr-ci: a conflict and queued checks =="
+qfacts 10 QUEUED ""
+out="$(pc --pr "$Q_PR" --wait --timeout 1)"; check_rc "a queued check is waited for" 124 $?
+check "it says that no runner took it" "1 queued, no runner took it yet (tests)" "$out"
+qfacts 4000 QUEUED ""
+check "old facts: the queued check is named too" "1 queued, no runner took it yet (tests)" "$(pc --pr "$Q_PR")"
+# qconf: the pull request of the facts conflicts with its base
+qconf() { jq '.prs["7"].mergeable = "CONFLICTING"'"${1:-}" "$Q_F" >"$Q_TMP/c" && cp "$Q_TMP/c" "$Q_F"; }
+qfacts 4000 COMPLETED SUCCESS; qconf
+out="$(pc --pr "$Q_PR")"; check_rc "old facts with a conflict: unknown" 4 $?
+check "the conflict comes first" "CI unknown $Q_PR @${Q_H1:0:7}: the pull request has a conflict with its base" "$out"
+qfacts 10 COMPLETED SUCCESS; qconf
+out="$(pc --pr "$Q_PR")"; check_rc "a conflict does not change a passed CI" 0 $?
+check "but it is said" "the pull request has a conflict with its base" "$out"
+qs session setting gate-policy ci-browser --repo "$Q_REPO" --lane p >/dev/null
+qconf ' | .prs["7"].checks = [] | .prs["7"].checksTotal = 0'
+SECONDS=0
+out="$(pc --pr "$Q_PR" --wait --timeout 60)"; check_rc "a conflict and no check: CI starts none, no wait" 4 $?
+check_eq "at once" yes "$([ "$SECONDS" -lt 20 ] && echo yes || echo "no ($SECONDS s)")"
+qs session setting gate-policy clear --repo "$Q_REPO" --lane p >/dev/null
+rm -f "$Q_ST/loop.pid"
+unset -f qnow qconf
 stop_loops
 
 echo "== pr-ci: the texts that send agents to CI name it =="

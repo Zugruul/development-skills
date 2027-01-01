@@ -65,6 +65,34 @@ r session add --list notes --lane gone-lane --text "x" >/dev/null
 r session del --list notes --lane gone-lane >/dev/null
 check_absent "del --lane removes a lane's items" "gone-lane" "$(cat "$SESS")"
 check "find names the session of a pane" "graph" "$(r session find --pane w1:p1)"
+# an older session file that still names the pane: panes/<pane>.orch says which session is the active one
+R_OLD="$R_STATE/herdr-graph/sessions/graph-0.yaml" # its name sorts before graph.yaml in every locale
+printf 'session: graph-0\norchestrator: graph\npane: "w1:p1"\n' >"$R_OLD"
+check_eq "find prefers the session bound to the pane over a stale pane field" "graph" "$(r session find --pane w1:p1)"
+r session setting ignore-ci on >/dev/null
+# rsess FUNCTION ARGS...: a function of src/afk.sh, in the orchestrator's pane
+rsess() (
+    export XDG_STATE_HOME="$R_STATE" HERDR_PANE_ID=w1:p1
+    # shellcheck source=plugins/herdr-graph-engineering/scripts/src/common.sh
+    . "$PLUGIN/scripts/src/common.sh" || exit
+    # shellcheck source=plugins/herdr-graph-engineering/scripts/src/afk.sh
+    . "$PLUGIN/scripts/src/afk.sh" || exit
+    "$@"
+)
+# shellcheck disable=SC2329  # rsess calls it
+rcached() { lane_session_cache; lane_session "" "$1"; }
+check_eq "the default session of a script (merge.sh) is the bound one too" "graph" "$(rsess default_session)"
+check_eq "the session of a lane's owner is the bound one" "graph" "$(rsess lane_session "" graph)"
+check_eq "the same from the tick's cache" "graph" "$(rsess rcached graph)"
+check_eq "so ignore-ci is read from the active session" "on (session)" "$(rsess setting_state ignore-ci "$(rsess default_session)" "" "")"
+r session setting ignore-ci clear >/dev/null
+mv "$R_STATE/herdr-graph/panes/w1_p1.orch" "$R_STATE/orch.bak"
+check_eq "no binding: the pane field decides, as before" "graph-0" "$(r session find --pane w1:p1)"
+echo gone >"$R_STATE/herdr-graph/panes/w1_p1.orch"
+check_eq "a binding to a session with no file: the pane field decides" "graph-0" "$(r session find --pane w1:p1)"
+mv "$R_STATE/orch.bak" "$R_STATE/herdr-graph/panes/w1_p1.orch"
+rm -f "${R_OLD:?}"
+unset -f rsess rcached
 out="$(r session find --pane w9:p9 2>&1)"; rc=$?
 check_rc "find of an unknown pane fails" 1 "$rc"
 out="$(r session --session "Not A Slug" show 2>&1)"; rc=$?

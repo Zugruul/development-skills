@@ -16,6 +16,10 @@
 # (no facts, facts older than HERDR_GRAPH_CI_FACTS_MAX seconds (300), a pull request that the last
 # fetch did not read or GitHub did not return, a merged or closed one; these with no age: it is not known), none 5 (no
 # check reported). 2 usage, 124 TIMEOUT with the last state.
+# With ignore-ci on for the lane, its repository or its session, --wait never waits: it prints the real
+# state and "ignore-ci is on", and exits 0 (nothing to wait for; NOT "CI passed": read the state), or 1
+# when CI failed. Without --wait the exit code is the state, as above.
+# A conflict of the pull request and queued checks that no runner took are named in the line.
 # The engine loop fills the cache about once a minute. When it does not run, the line says so, and a
 # wait ends at once (exit 4) unless the facts already give the answer.
 # The state is the real one: ignore-ci and a gate policy that does not wait for CI never make a failed
@@ -95,15 +99,28 @@ for f in "${cache%/*}"/*.yaml; do
         | select(($PR_JQ) | ascii_downcase | . == (\$u | ascii_downcase) or startswith((\$u | ascii_downcase) + \"/\")) | [.lane // \"\", .owner // \"\"] | @tsv" 2>/dev/null)
     [ -z "$lane" ] || { session="$(lane_session "" "$owner")"; break; }
 done
+session="${session:-$(default_session)}"
 
 # policy_lane: the lane whose gate policy counts now: none with ignore-ci on, which wins over the policy
-policy_lane() {
-    case "$(setting_state ignore-ci "$session" "$repo" "$lane" 2>/dev/null)" in "on"*) ;; *) printf '%s' "$lane" ;; esac
+policy_lane() { [ -n "$IGN" ] || printf '%s' "$lane"; }
+
+# queued PR-JSON: the checks that wait for a runner, in words, or nothing
+queued() {
+    jq -r '[(.checks // [])[] | select((.status // "") | IN("QUEUED", "REQUESTED", "PENDING")) | .name // "check"] | if length == 0 then empty
+        else ", of these \(length) queued, no runner took \(if length == 1 then "it" else "them" end) yet (\(join(", ")))" end' <<<"$1"
 }
 
-# look: one read of the cache; sets STATE, LINE, and END=1 when more waiting cannot change the answer
+# look: look_facts, and what ignore-ci says now (the user can turn it on during a wait): END=1 then
 look() {
-    local c pj h want="$head" age stale loop="" pushed st
+    IGN="$(setting_state ignore-ci "$session" "$repo" "$lane" 2>/dev/null)"
+    case "$IGN" in "on"*) ;; *) IGN="" ;; esac
+    look_facts
+    [ -z "$IGN" ] || { END=1; LINE="$LINE; ignore-ci is $IGN: do not wait for CI"; }
+}
+
+# look_facts: one read of the cache; sets STATE, LINE, and END=1 when more waiting cannot change the answer
+look_facts() {
+    local c pj h want="$head" age stale loop="" pushed st conflict=""
     STATE=unknown END=0
     loop_runs || { END=1 loop="; the engine loop does not run, so the facts do not change: engine.sh loop --ensure starts it"; }
     c="$(cat "$cache" 2>/dev/null)"
@@ -128,10 +145,14 @@ look() {
             ! git -C "$repo" merge-base --is-ancestor "$pushed" "$h" 2>/dev/null; then want="$pushed"; fi
     elif [ "${h#"$want"}" != "$h" ]; then want="$h"; fi
     ci_verdict "$pj" "$session" "$repo" "$(policy_lane)" "$want"
+    CI_TEXT="$CI_TEXT$(queued "$pj")"
     st="$(jq -r '.state // ""' <<<"$pj")"
     if [ "$st" != OPEN ]; then
         END=1 LINE="CI unknown $pr @${h:0:7}: the pull request is $st, its facts are read no more; last known: $CI_TEXT"; return
     fi
+    ! jq -e "$PR_CONFLICT_JQ pr_conflict" >/dev/null 2>&1 <<<"$pj" ||
+        conflict="the pull request has a conflict with its base, and GitHub starts no CI run for it until that is resolved"
+    stale="${conflict:+; $conflict}$stale"
     if was_missed "$c"; then
         LINE="CI unknown $pr @${h:0:7}: GitHub did not return this pull request in the last answer ($(jq -r '.error // "no reason given" | gsub("[\r\n\t]+"; " ")' <<<"$c")); last known: $CI_TEXT$stale$loop"; return
     fi
@@ -139,7 +160,7 @@ look() {
         LINE="CI unknown $pr @${h:0:7}: the last fetch did not read this pull request; a lane must name it (lane.sh pr --add); last known: $CI_TEXT$stale$loop"; return
     fi
     if [ "$age" -gt "$max" ]; then
-        LINE="CI unknown $pr @${h:0:7}: the facts are too old; last known: $CI_TEXT; facts $age s old$stale$loop"; return
+        LINE="CI unknown $pr @${h:0:7}: ${conflict:+$conflict; }the facts are too old; last known: $CI_TEXT; facts $age s old${stale#"${conflict:+; $conflict}"}$loop"; return
     fi
     if [ -n "$want" ] && [ "$want" != "$h" ]; then STATE=running
     elif [ -n "$CI_FAILED" ]; then if [ "$CI_RUNNING" -eq 1 ]; then STATE=running; else STATE=failed; fi
@@ -148,6 +169,8 @@ look() {
         case "$(jq -r '.checkState // ""' <<<"$pj")" in SUCCESS) STATE=passed ;; FAILURE | ERROR) STATE=failed ;; *) STATE=running ;; esac
     elif [ "$(jq '(.checks // []) | length' <<<"$pj")" -eq 0 ]; then STATE=none END=1
     else STATE=passed; fi
+    # a conflict and no check on this head: none comes
+    [ -z "$conflict" ] || [ "$STATE" != running ] || { [ -n "$want" ] && [ "$want" != "$h" ]; } || [ "$(jq '[(.checks // [] | length), .checksTotal // 0] | max' <<<"$pj")" -gt 0 ] || END=1
     case "$STATE" in passed | failed) END=1 loop="" ;; esac
     LINE="CI $STATE $pr @${h:0:7}: $CI_TEXT; facts $age s old$stale$loop"
 }
@@ -158,6 +181,7 @@ while :; do
     look
     if [ "$wait" -eq 0 ] || [ "$END" -eq 1 ]; then
         printf '%s\n' "$LINE"
+        if [ "$wait" -eq 1 ] && [ -n "$IGN" ]; then [ "$STATE" != failed ] || exit 1; exit 0; fi
         # a wait that cannot go on (no loop) has no answer, also with a check that still ran
         [ "$wait" -eq 0 ] || [ "$STATE" != running ] || exit 4
         exit "$(code)"

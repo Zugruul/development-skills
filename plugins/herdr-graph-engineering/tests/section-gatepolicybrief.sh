@@ -135,6 +135,47 @@ for p in hotfix fast strict ci-only none ci-browser; do
 done
 pset clear >/dev/null
 check_eq "cleared: nothing" "" "$(gpb implementer)"
+
+echo "== gate policy in briefs: ignore-ci on: nobody waits for CI on GitHub =="
+pign() { ps_ session setting ignore-ci "$@" --session graph 2>&1; }
+NOWAIT="Do not wait for GitHub Actions CI"
+for scope in session repo lane; do
+    case "$scope" in session) set -- ;; repo) set -- --repo "$P_REPO" ;; lane) set -- --repo "$P_REPO" --lane pnew ;; esac
+    pign on "$@" >/dev/null
+    out="$(gpb implementer)"
+    check "on for the $scope, no policy: the section is there" "$SEC" "$out"
+    check "on for the $scope: do not wait" "$NOWAIT" "$out"
+    check_absent "it names no gate policy that nobody set" "gate policy" "$out"
+    pign clear "$@" >/dev/null
+done
+pign on >/dev/null
+for p in hotfix fast strict ci-only none ci-browser; do
+    pset "$p" >/dev/null
+    out="$(gpb implementer)"
+    check "preset $p: do not wait" "$NOWAIT" "$out"
+    check_absent "preset $p: CI is not the gate" "CI is the gate" "$out"
+    check_absent "preset $p: no merge waits for CI" "only when CI passed" "$out"
+done
+pset strict >/dev/null
+check "strict keeps its code review" "a code review must pass" "$(gpb implementer)"
+pset custom --text "on GitHub: the browser tests run in CI" >/dev/null
+out="$(gpb implementer)"
+check "a free text stays word for word" "on GitHub: the browser tests run in CI" "$out"
+check "and the line after it wins over it" "$NOWAIT" "$(tail -1 <<<"$out")"
+check_eq "a role that runs no tests: nothing" "" "$(gpb monitor)"
+plane pign pair
+B_IGN="$(pbrief pign impl)"
+check "the brief that the engine builds has it" "$NOWAIT" "$(psec <<<"$B_IGN")"
+check_absent "the agent that has it is not named" "pign (impl)" "$(pign on)"
+pign off --repo "$P_REPO" --lane pnew >/dev/null
+check_absent "off for the lane wins over the session: no such line" "$NOWAIT" "$(gpb implementer)"
+pign clear --repo "$P_REPO" --lane pnew >/dev/null
+check "a change names the agent that does not know it" "pign (impl)" "$(pign off --repo "$P_REPO" --lane pign)"
+pign clear --repo "$P_REPO" --lane pign >/dev/null
+pign clear >/dev/null
+pset clear >/dev/null
+check_eq "cleared again: nothing" "" "$(gpb implementer)"
+unset -f pign
 mkdir -p "$P_REPO/.herdr-graph" && printf 'gate-policy: only the unit tests, then CI\n' >"$P_REPO/.herdr-graph/settings.yaml"
 check "the committed file of the repository counts too" "only the unit tests, then CI" "$(gpb implementer)"
 rm -f "$P_REPO/.herdr-graph/settings.yaml"

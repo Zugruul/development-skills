@@ -278,4 +278,11 @@ These are text in the user's Herdr config, not in the session file: `session.sh 
 
 The argument is `$ARGUMENTS`: `on`, `off` or `status`, and a scope: `repo` (or a repository path), `session`, or `lane <name>`. Without a scope, ask "For what?" with "One lane" first, then "This repository", "This whole session". Then run `bash "../../scripts/session.sh" setting ignore-ci <on|off|status> [--repo <dir> [--lane <lane>]]` and say in one line what is on.
 
-It changes only this plugin's merge check (`src/ci.sh`). A check that GitHub itself requires (branch protection or a ruleset) still applies: GitHub refuses the merge, and the lane asks you. A job GitHub never started over billing counts as skipped without this setting.
+With `ignore-ci` on:
+
+- The lane's local gate stays the gate. A failed, queued or running check does not hold the merge (`src/ci.sh`).
+- Each new brief and follow-up tells the agent not to wait for CI, whatever the gate policy says. A `NOTE` line names the agents at work that do not know it yet: send them a follow-up when they wait for CI.
+- `pr-ci.sh --wait` ends at once, with the real state of CI and `ignore-ci is on`.
+- The narrowest scope wins. An `off` of a repository or a lane stays when the session is turned on: `on` and `status` print a `WARNING` line for each, with the command that removes it. Tell the user.
+
+It changes only this plugin. A check that GitHub itself requires (branch protection or a ruleset) still applies: GitHub refuses the merge, and the lane asks you. A job GitHub never started over billing counts as skipped without this setting.
