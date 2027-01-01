@@ -59,7 +59,48 @@ agy_rule_path() { # PATH -> 0 when it can stand in a rule: absolute, no space, n
     esac
 }
 
-# agy_args ACCESS CHECKOUT LANE-FOLDER MODEL EFFORT [EXTRA-FOLDER]...: sets AGY_ARGS (one line, words
+# agy_monitor_rules LANE-FOLDER LANE: one allow rule a line for what the role monitor runs and writes as
+# routine (roles/monitor.md). agy runs a command that a rule allows outside its sandbox, where its deny
+# rules do not hold, so the list is narrow:
+#   - a rule is a prefix, so monitor.sh, feeder.sh and lane.sh are named by subcommand. Not here: what the
+#     user or the orchestrator decides (monitor.sh allow, finding route and ack, tell, stop, restart, close)
+#   - no jq and yq: they read any file (the protected data), and yq -i writes one
+#   - pwd, sleep and date are patterns: a pattern matches the whole line, so no redirect, no second command
+# The scripts: by the live-scripts link that the brief names, by this copy and by the newest one.
+AGY_MONITOR_RUNS="monitor.sh check
+monitor.sh sweep
+monitor.sh until
+monitor.sh targets
+monitor.sh probe
+monitor.sh guard
+monitor.sh mask
+monitor.sh push
+monitor.sh streams
+monitor.sh inbox
+monitor.sh status
+monitor.sh findings
+monitor.sh finding raise
+monitor.sh finding clear
+feeder.sh list
+feeder.sh check
+report.sh
+wait.sh
+pr-ci.sh
+lane.sh standup add
+lane.sh standup progress"
+agy_monitor_rules() {
+    local root s
+    while IFS= read -r root; do
+        agy_rule_path "$root" || continue
+        while IFS= read -r s; do printf 'command(bash %s/%s)\n' "$root" "$s"; done <<<"$AGY_MONITOR_RUNS"
+    done < <(printf '%s\n' "$1/live-scripts" "$HERE" "$(newest_scripts)" | awk '!seen[$0]++')
+    printf 'command(regex:%s)\n' 'pwd' 'sleep [0-9]+' "date( -u)?( ['\"]?\\+[%A-Za-z0-9:_-]+['\"]?)?"
+    # its own state (monitor.sh, src/stream.sh, feeder.sh); its report and its findings file are in reports
+    [ -n "$2" ] && agy_rule_path "$1/$2" || return 0
+    for s in "$2-status.json" "reads/$2" "streams/lanes/$2" "feeders/$2"; do printf 'write_file(%s/%s)\n' "$1" "$s"; done
+}
+
+# agy_args ACCESS CHECKOUT LANE-FOLDER MODEL EFFORT ROLE LANE [EXTRA-FOLDER]...: sets AGY_ARGS (one line, words
 # split on spaces), AGY_HELD (1: agy itself refuses a write in the checkout) and AGY_GIT (why git does
 # not work in its sandbox for read access, empty: it works).
 #   model, effort   of the role; options behind the model are kept, and a --mode there wins
@@ -71,14 +112,15 @@ agy_rule_path() { # PATH -> 0 when it can stand in a rule: absolute, no space, n
 #                   is outside it, so git would fail and agy would stop on a question: read access
 #                   allows reading (mounted read-only) the Git folder and the repository, but never
 #                   the protected data of the lanes (<lane folder>/protected).
+#                   The role monitor also gets its own commands and state paths (agy_monitor_rules).
 #                   A deny rule beats every other rule and mode. The rules of --settings replace the
 #                   saved ones (a trial), so the user's own are copied in, but not those that
 #                   agy-permissions.sh added for the orchestrator. Settings that do not parse: no
 #                   file, the brief guards
 agy_args() {
-    local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' d f json dir common="" rec strip=0
+    local access="$1" co="$2" ld="$3" model="$4" effort="$5" role="$6" lane="$7" app mode own='{}' d f json dir common="" rec strip=0
     local deny=() allow=()
-    shift 5
+    shift 7
     AGY_ARGS="" AGY_HELD=0 AGY_GIT="" AGY_OPEN=""
     app="$(agy_app)"
     [ -z "$model" ] || AGY_ARGS="--model $model"
@@ -102,6 +144,7 @@ agy_args() {
     if [ -z "$own" ]; then AGY_GIT="the settings of agy do not parse" AGY_OPEN="$AGY_GIT"; return 0; fi
     # the protected data of the lanes: no guard of this plugin runs in agy, so each session has the rule
     if agy_rule_path "$ld"; then allow=("write_file($ld/reports)") deny=("read_file($ld/protected)")
+        if [ "$role" = monitor ]; then while IFS= read -r d; do allow+=("$d"); done < <(agy_monitor_rules "$ld" "$lane"); fi
     elif [ -n "$ld" ]; then AGY_OPEN="the path of the lane folder holds a space or a pattern sign"; fi
     # a checkout that holds the lane folder (the main checkout) is not denied: the report goes there
     if [ "$access" = read ] && agy_rule_path "$co"; then
@@ -162,7 +205,7 @@ agy_resume_args() {
     ld="$(lane_dir "$repo" 2>/dev/null)" || ld=""
     extra_dirs "$lj"
     agy_args "$access" "${5:-$(lane_checkout "$lj")}" "$ld" "$(jq -r '.model // ""' <<<"$front")" \
-        "$(jq -r '.effort // ""' <<<"$front")" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
+        "$(jq -r '.effort // ""' <<<"$front")" "$role" "$(jq -r '.lane // ""' <<<"$lj")" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
     AGY_ARGS="--conversation $4 $AGY_ARGS"
     # shellcheck disable=SC2034  # for reopen.sh and restore.sh
     AGY_WARN="$(agy_warnings "$access"
