@@ -98,7 +98,7 @@ agy still asks for: `merge.sh`, `data-rules.sh`, `self-update.sh` and `agy-permi
 Know these limits:
 
 - **It is a convenience, not a lock.** agy lets an allowed command write its output to a file (`git log > file`), and `yq -i` changes a file. A lane that the orchestrator makes runs its gate command.
-- **Lane agents do not get the rules.** `kind.sh` takes them out of the session settings of each lane agent, and the rules of `--settings` replace the saved ones. Two cases are open: the session settings cannot be written, or somebody deleted `<state folder>/agy/permissions-added.json`, the record of the added rules. Without the record, `off` finds nothing to remove: use the backup.
+- **Lane agents do not get the rules.** A monitor has a short list of its own: [the monitor role](#the-monitor-role). `kind.sh` takes them out of the session settings of each lane agent, and the rules of `--settings` replace the saved ones. Two cases are open: the session settings cannot be written, or somebody deleted `<state folder>/agy/permissions-added.json`, the record of the added rules. Without the record, `off` finds nothing to remove: use the backup.
 - **Each agy that you start by hand has the rules**, in each folder. agy documents no file for the rules of one folder.
 - A regex rule must match the whole line. So `git -C <folder> log | head` passes, and `git -C <folder> log && git status` asks.
 - An organization can forbid such rules in agy. Business and enterprise accounts need `unsandboxed(...)` rules to leave the sandbox; this command does not write them.
@@ -124,6 +124,30 @@ Only the brief guards (`GUARD brief`) when:
 - your agy settings do not parse.
 
 The `plan` mode of agy is not used: it is an instruction to the model, not a lock.
+
+## The monitor role
+
+A monitor runs the same few commands at each check, and its state is outside the checkout. So its session settings also hold the rules below. No other role gets them. `reopen.sh` and `restore.sh` set them again.
+
+| Allowed for the role `monitor` | For |
+| --- | --- |
+| `command(bash <scripts>/monitor.sh <subcommand>)` | `check`, `sweep`, `until`, `targets`, `probe`, `guard`, `mask`, `push`, `streams`, `inbox`, `status`, `findings`, `finding raise`, `finding clear` |
+| `command(bash <scripts>/<script>.sh)` | `report.sh`, `wait.sh`, `pr-ci.sh`; `feeder.sh list` and `check`; `lane.sh standup add` and `progress` |
+| `command(regex:...)` | `pwd`, `sleep <seconds>` and `date`, as a whole line |
+| `write_file(<lane folder>/<path>)` | Its own state: `<lane>-status.json`, `reads/<lane>`, `streams/lanes/<lane>`, `feeders/<lane>`. Its report and its findings are in `reports`, as for each role |
+
+`<scripts>` is the `live-scripts` link in the lane folder, which the brief names, and the scripts folder of the plugin.
+
+The rules of a read role stay: no write in the checkout, and no read of the protected data. A command that a rule allows runs outside the sandbox, so these deny rules do not hold it. For this reason the list is short:
+
+- `monitor.sh probe` runs each read through its own read-only guard. `monitor.sh allow`, which approves a command for that guard, still asks. So do the steps of the orchestrator: `finding route`, `finding ack`, `tell`, `report-now`, `stop`, `restart` and `close`.
+- `jq` and `yq` have no rule: outside the sandbox they could read the protected data, and `yq -i` writes files. Inside the sandbox they need no rule in `auto` mode. In `accept-edits` mode agy asks.
+- `trial.sh`, `git push`, `gh` and each other script have no rule.
+- A rule is a prefix, so agy lets `monitor.sh check > <file>` pass. The orchestrator still checks that the checkout did not change.
+
+The tests check the settings file with a fake agy. No trial ran a monitor in the real agy.
+
+Claude Code, Codex and OpenCode get no such rules: the engine starts them with your own permission settings, and removes none of your rules. When such a client asks for `monitor.sh`, allow it in the settings of that client.
 
 ## Facts about agy
 

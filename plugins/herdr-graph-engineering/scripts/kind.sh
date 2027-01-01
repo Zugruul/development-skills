@@ -53,7 +53,8 @@
 # data-rules profile covers it, so it never runs work with a data mark.
 # --model M (the engine: the lane's input model.<node>, else model) wins over the role's model:.
 # Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
-# session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
+# session settings). The role monitor also gets allow rules for its own commands there (docs/agy.md).
+# No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
 # opencode --agent plan, codex --sandbox read-only), which the read roles require. The kind runs
 # in its normal mode; the read-only rules are in the role's brief and the orchestrator's check
@@ -305,7 +306,7 @@ extra_dirs "$lj"
 agy_for_role() { # the arguments of agy for this role and lane (AGY_ARGS, AGY_HELD, AGY_GIT)
     local ld=""
     [ -z "$root" ] || ld="$(lane_dir "$root" 2>/dev/null)"
-    agy_args "$access" "$(lane_checkout "$lj")" "$ld" "$model" "$effort" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
+    agy_args "$access" "$(lane_checkout "$lj")" "$ld" "$model" "$effort" "$role" "$lane" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
 }
 # a read role where git does not work for agy would stop on a question: another allowed kind goes
 # first (never the implementer's); agy stays in the list, for the user's own choice
