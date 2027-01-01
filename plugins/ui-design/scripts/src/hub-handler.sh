@@ -12,7 +12,8 @@
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
 #   GET  /shots/<id>/<file>.png  a screenshot ui-gate.sh --shots wrote
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
-#                           feedback and leaves the card pending.
+#                           feedback and leaves the card pending. 409 when a newer round
+#                           replaced the card. A final answer closes the older rounds.
 #                           images? is [{note, data}]: the number of the element note
 #                           (from 1) and the file as base64. The hub checks each one by its
 #                           first bytes, saves it as images/<id>/<time>-<pid>-<n>.<ext>, names
@@ -33,7 +34,7 @@ AXE="$PLUGIN/scripts/vendor/axe.min.js"
 reason() {
     case "$1" in
         200) echo OK ;; 400) echo "Bad Request" ;; 404) echo "Not Found" ;;
-        413) echo "Payload Too Large" ;; 415) echo "Unsupported Media Type" ;;
+        409) echo Conflict ;; 413) echo "Payload Too Large" ;; 415) echo "Unsupported Media Type" ;;
         501) echo "Not Implemented" ;; 507) echo "Insufficient Storage" ;; *) echo Status ;;
     esac
 }
@@ -78,6 +79,25 @@ state() {
         '{hubRev: $rev, stateDir: $sd, hubId: $hid, indexUrl: $ix, images: {one: $one, all: $all, count: $count}, pending: .[0], answered: .[1]}'
 }
 
+# replaced_by <id> -- the last round that replaced this card (ui-hub.sh supersede); nothing
+# when the card waits or has an answer of the human.
+replaced_by() {
+    local id="$1" by=""
+    while [[ ! -f "$INBOX/$id.json" && ! -f "$OUTBOX/$id.json" && -f "$ARCHIVE/answers/$id.json" ]]; do
+        id="$(jq -r '.superseded // empty' "$ARCHIVE/answers/$id.json" 2>/dev/null)"
+        [[ -n "$id" ]] || break
+        by="$id"
+    done
+    printf '%s' "$by"
+}
+
+# replaced_banner <new id> -- the box of a replaced round. Its place is fixed, so the options
+# page leaves it where it is.
+replaced_banner() {
+    jq -rn --arg by "$1" '"<div id=\"hub-superseded\" role=\"status\" style=\"position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 2147483000; padding: 12px 16px; border: 1px solid #8a5a00; border-radius: 8px; background: #fff4de; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
+        + "<b>A newer round replaced this one.</b> It takes no answer. <a style=\"color: #0b57d0;\" href=\"/decision/" + ($by | @uri) + "\">Open the newer round</a></div>"'
+}
+
 # answered_banner <id> -- the "Answered" box of a card the human sent a final answer for
 # (outbox/<id>.json; archive/answers/<id>.json once the agent read it): the answer, and a link to the
 # next pending round of the same design (<design>-r<M> in inbox/, the lowest M above this round's N).
@@ -102,6 +122,7 @@ answered_banner() {
         for c in "$OUTBOX/$base"-r*.json "$ARCHIVE/answers/$base"-r*.json; do
             m="${c##*-r}"; m="${m%.json}"
             [[ -f "$c" && "${c##*/}" == "$base-r$m.json" && "$m" =~ ^[0-9]+$ ]] || continue
+            jq -e .superseded "$c" >/dev/null 2>&1 && continue   # replaced, not answered
             if (( 10#$m > 10#$n )); then later="$base-r$m"; n="$m"; fi
         done
     fi
@@ -195,7 +216,7 @@ put_answer() {
 }
 
 answer() { # <request file>
-    local req="$1" body did selection keep now meta req_file
+    local req="$1" body did selection keep now meta req_file by
     # the request without the data of its images: some MB stay in the file
     if ! body="$(jq -ce 'select(type == "object" and has("id") and has("selection"))
         | if .images == null or .images == [] then del(.images)
@@ -206,6 +227,8 @@ answer() { # <request file>
         return
     fi
     did="$(jq -r '.id | tostring' <<<"$body")"
+    by="$(replaced_by "$did")"
+    if [[ -n "$by" ]]; then refuse 409 "A newer round replaced this one. Open $by and answer there."; return; fi
     selection="$(jq -r '.selection | tostring' <<<"$body")"
     keep="$(jq -r '.keep | if . == null or . == false or . == 0 or . == "" or . == [] or . == {} then "no" else "yes" end' <<<"$body")"
     now="$(date +%s)"
@@ -234,6 +257,8 @@ answer() { # <request file>
         UI_HUB_STATE="$S" bash "$PLUGIN/scripts/ui-hub.sh" release --design "$did" --keep-hub </dev/null >/dev/null 2>&1
     fi
     index_beat "$did" answered
+    # no older round of this design may wait after this answer
+    UI_HUB_STATE="$S" bash "$PLUGIN/scripts/ui-hub.sh" supersede --id "$did" </dev/null >/dev/null 2>&1
 }
 
 IFS= read -r line || exit 0
@@ -266,7 +291,8 @@ case "$method" in
         elif [[ "$path" == /decision/* ]]; then
             p="${path%%\?*}"; did="${p##*/}"
             if [[ -n "$did" && -f "$HTML/$did.html" ]]; then
-                banner="$(answered_banner "$did")"
+                by="$(replaced_by "$did")"
+                if [[ -n "$by" ]]; then banner="$(replaced_banner "$by")"; else banner="$(answered_banner "$did")"; fi
                 if [[ -z "$banner" ]]; then send_file 200 "text/html; charset=utf-8" "$HTML/$did.html"
                 else
                     # an answered card: its page with the Answered box first in <body> (first of all without one)

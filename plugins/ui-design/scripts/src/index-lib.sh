@@ -63,6 +63,10 @@ ui_index_put() {
     printf '%s\n' "$3" >"$1/entries/$2.json.tmp.$$" && mv -f "$1/entries/$2.json.tmp.$$" "$1/entries/$2.json"
 }
 
+# ui_index_superseded <answer file> -- the round that replaced this card; exit 1 when the
+# file is no such record (ui-hub.sh supersede writes it; it is no answer of the human).
+ui_index_superseded() { [[ -f "$1" ]] && jq -er '.superseded // empty' "$1" 2>/dev/null; }
+
 # ui_index_images <from> <to> -- copy each image that is not there yet, whole or not at all.
 ui_index_images() {
     local f n
@@ -86,6 +90,8 @@ ui_index_snapshot() {
     for x in inbox parked archive/asked; do
         if [[ -f "$hs/$x/$id.json" ]]; then cp -p "$hs/$x/$id.json" "$d/card.json"; break; fi
     done
+    # a replaced round that is asked again: its old record must not come back as an answer
+    [[ -f "$hs/inbox/$id.json" ]] && ui_index_superseded "$d/answers/$id.json" >/dev/null && rm -f "$d/answers/$id.json"
     ui_index_images "$hs/images/$id" "$d/images"
     for f in "$hs/outbox/$id.json" "$hs/outbox/$id".fix-*.json "$hs/archive/answers/$id.json" "$hs/archive/answers/$id".fix-*.json; do
         [[ -f "$f" ]] && cp -p "$f" "$d/answers/"
@@ -128,7 +134,10 @@ ui_index_restore() {
     for f in "$d/answers"/*.json; do
         [[ -f "$f" ]] || continue
         n="${f##*/}"
-        if [[ ! -f "$hs/outbox/$n" && ! -f "$hs/archive/answers/$n" ]]; then cp -p "$f" "$hs/outbox/$n"; restored=$((restored + 1)); fi
+        if [[ ! -f "$hs/outbox/$n" && ! -f "$hs/archive/answers/$n" ]]; then
+            if ui_index_superseded "$f" >/dev/null; then cp -p "$f" "$hs/archive/answers/$n"; continue; fi   # no answer to collect
+            cp -p "$f" "$hs/outbox/$n"; restored=$((restored + 1))
+        fi
     done
     if [[ -f "$hs/inbox/$id.json" ]]; then state=pending   # also a card asked again under its id
     elif [[ -f "$hs/outbox/$id.json" || -f "$hs/archive/answers/$id.json" ]]; then state=answered
