@@ -1,7 +1,11 @@
 // An agent that waits for the user in its own pane (view.json blocks): an action that a check refused, an open
-// permission prompt, another open dialog. One NEEDS YOU item each, in the list and on the card. It has [focus]
-// only: the panel starts nothing, sends nothing and answers nothing, and [address all] leaves it out.
+// permission prompt, another open dialog. One NEEDS YOU item each, in the list and on the card. It has [focus],
+// and [dismiss] on its card: the panel starts nothing, sends nothing and answers nothing, and [address all] leaves it out.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {applyAddressed} from '../src/model/addressed.js';
@@ -10,17 +14,19 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {splitWidth} from '../src/model/layout.js';
 import {PANE_LINK} from '../src/model/markdown.js';
-import {moveButtons, moves, type Move} from '../src/model/next-move.js';
+import {moveButtons, moves, moveTitleRow, type Move} from '../src/model/next-move.js';
 import {cardLines} from '../src/model/next-move-cells.js';
 import {reasonOf} from '../src/model/reason.js';
 import {openRequests} from '../src/model/requests.js';
-import {DISMISS_MARK, FOCUS_MARK, type Row} from '../src/model/row-model.js';
+import {DISMISS_MARK, FOCUS_MARK, NEEDS_HEADER_ID, type Row} from '../src/model/row-model.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {asksUser, itemButtons} from '../src/model/targets.js';
 import type {Block, GraphNode, Lane, ViewSnapshot} from '../src/model/types.js';
+import {realEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
 import {contextFor} from '../src/state/context.js';
 import {INITIAL as START, update, type PanelState} from '../src/state/hit.js';
+import {settle} from '../src/state/update.js';
 import {RowView} from '../src/ui/RowView.js';
 
 const INITIAL: PanelState = {...START, needsOpen: true};
@@ -53,7 +59,7 @@ test('the words of each item', () => {
 });
 
 for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', PERMISSION], ['another dialog', DIALOG]] as const) {
-  test(`${name}: [focus] is the only button, in the list and on the card`, () => {
+  test(`${name}: [focus] in the list, [focus] and [dismiss] on the card`, () => {
     const l = laneOf(b);
     const row = titleOf(l);
     assert.equal(row.pane, AG);
@@ -64,7 +70,7 @@ for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', 
       assert.match(out, /\[focus\]/, `at ${columns}`);
       assert.doesNotMatch(out, /\[(start|send|x|answer)\]/);
     }
-    assert.deepEqual(moveButtons(moveOf(l), inputs).map((x) => [x.text, x.act, x.off]), [['[focus]', 'focus', undefined]]);
+    assert.deepEqual(moveButtons(moveOf(l), inputs).map((x) => [x.text, x.act, x.off]), [['[focus]', 'focus', undefined], ['[dismiss]', 'dismiss', undefined]]);
   });
 
   test(`${name}: a click, f, Enter and the card's button all switch to its agent; s, a and x send nothing`, () => {
@@ -142,4 +148,53 @@ test('view.json: blocks are read; an entry without the field loads as before', (
   assert.deepEqual(both.lanes[0]?.blocks, [REFUSED]);
   assert.equal(both.lanes[1]?.blocks, undefined);
   assert.deepEqual(openRequests(both.lanes[1] as Lane), []);
+});
+
+for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', PERMISSION], ['another dialog', DIALOG]] as const) {
+  test(`${name}: [dismiss] asks [confirm?], then that item is gone; the agent's next one shows`, () => {
+    const at = (gen: string, extra: Partial<Lane> = {}): ViewSnapshot => snapOf([laneOf({...b, gen}, {attention: [`impl: ${AG} is blocked, waiting for an answer on its screen`], ...extra})]);
+    const snap = at('g1');
+    const m = moves(snap, '')[0] as Move;
+    // i on the card, x on the folded NEEDS YOU header and a click on [dismiss] are the same press
+    for (const [state, press] of [[INITIAL, {type: 'cardDismiss'}], [{...START, cursorId: NEEDS_HEADER_ID}, {type: 'close'}], [INITIAL, {type: 'card', move: m.ref, act: 'dismiss'}]] as const) {
+      const ctx = ctxFor(state, snap);
+      const [armed, none] = update(state, press, ctx);
+      assert.equal(none, null, `${press.type}: the first press sends nothing`);
+      assert.equal(armed.cardArmed?.act, 'dismiss', press.type);
+      assert.deepEqual(moveButtons(m, {...inputs, armed: 'dismiss'}).map((x) => x.text), ['[focus]', '[confirm?]']);
+      const [after, e] = update(armed, press, ctx);
+      assert.deepEqual(e?.type === 'dismiss' ? e.target : null, {kind: 'block', key: laneKey(snap.lanes[0] as Lane), node: 'impl', agent: AG, gen: 'g1'}, press.type);
+      const now = Date.parse(FIXTURE.now);
+      const done = settle(after, e as NonNullable<typeof e>, {ok: true, message: ''}, now);
+      const shown = applyAddressed(snap, done.addressed, now);
+      assert.deepEqual([moves(shown, '').length, shown.lanes[0]?.section, shown.lanes[0]?.attention.length], [0, 'working', 0], 'gone before the engine records it');
+      assert.equal(moves(applyAddressed(at('g2'), done.addressed, now), '')[0]?.kind, 'block', 'the next one of the same agent');
+      // a question of the same node stays, and keeps the lane under NEEDS YOU
+      const both = applyAddressed(at('g1', {asks: [{node: 'impl', agent: AG, text: 'Which port?', gen: 'q'}]}), done.addressed, now);
+      assert.deepEqual([moves(both, '').map((x) => x.kind), both.lanes[0]?.section], [['live'], 'needs']);
+      // the engine gives the node of a blocked agent the status blocked: that alone never keeps the lane here; another blocked node does
+      const own = snap.lanes[0]?.nodes[0] as GraphNode;
+      const other = {...own, node: 'other', agent: 'claude-other', live: 'blocked', status: 'blocked'} as const;
+      const sectionWith = (nodes: GraphNode[]): string | undefined => applyAddressed(at('g1', {nodes}), done.addressed, now).lanes[0]?.section;
+      assert.deepEqual([sectionWith([{...own, status: 'blocked'}]), sectionWith([own, other])], ['working', 'needs']);
+    }
+  });
+}
+
+test('[dismiss] runs ui-asks.sh dismiss-block, whose record the engine reads for the next view', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-block-dismiss-'));
+  try {
+    const scriptsDir = resolve('..', 'scripts');
+    const env = {...process.env, XDG_STATE_HOME: dir};
+    const snap = snapOf([laneOf(DIALOG, {root: '/r'})]);
+    const row = moveTitleRow(moves(snap, '')[0] as Move);
+    assert.ok(row && row.dismiss.kind === 'block');
+    const done = await realEffects({scriptsDir, sessionDir: dir, env}).run({type: 'dismiss', target: row.dismiss, lane: snap.lanes[0] as Lane, title: row.title});
+    assert.equal(done.ok, true, done.message);
+    assert.match(done.message, /still waits in its pane/);
+    const hidden = execFileSync('bash', ['-c', '. "$1/src/common.sh"; . "$1/src/uiasks.sh"; live_dismissed_json', '_', scriptsDir], {env, encoding: 'utf8'});
+    assert.deepEqual(JSON.parse(hidden), [['/r', 'a', 'impl', AG, 'd1'].join('\t')]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

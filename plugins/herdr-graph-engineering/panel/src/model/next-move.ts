@@ -244,7 +244,7 @@ export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   if (m.ref.kind === 'request' && m.request) {
     const r = m.request;
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created}
-      : r.ref.kind === 'live' ? {kind: 'live', key: m.ref.key, node: r.ref.node, agent: r.ref.agent, gen: r.ref.gen} : {kind: 'none', key: m.ref.key};
+      : r.ref.kind === 'live' || r.ref.kind === 'block' ? {kind: r.ref.kind, key: m.ref.key, node: r.ref.node, agent: r.ref.agent, gen: r.ref.gen} : {kind: 'none', key: m.ref.key};
     return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})};
   }
   if (m.ref.kind === 'need' && m.need) {
@@ -527,8 +527,8 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
     // an ask that waits on a hub card: [O open decision] opens its decision page; its report stays the Reason's link
     case 'live': return [answer(true), ...(m.request?.hub ? [keyed('O', 'open decision', 'files', [])] : files), focus(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
-    // an agent that waits in its own pane: [focus] goes to it, nothing else (the panel sends and answers nothing)
-    case 'block': return [keyed('f', 'focus', 'focus', m.request ? [`open:${PANE_LINK}${m.request.agent}`] : [], true)];
+    // an agent that waits in its own pane: [focus] goes to it, [dismiss] hides the item (the panel sends and answers nothing)
+    case 'block': return [keyed('f', 'focus', 'focus', m.request ? [`open:${PANE_LINK}${m.request.agent}`] : [], true), dismiss()];
     // a ui-design hub decision: [open] (its decision page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': {
@@ -565,7 +565,7 @@ export const filesTarget = (paths: readonly string[]): string => `files:${paths.
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : d.kind === 'card' ? `card:${d.key}:${d.id}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' || d.kind === 'block' ? `${d.kind}:${d.key}:${d.node}:${d.agent}:${d.gen}` : d.kind === 'card' ? `card:${d.key}:${d.id}` : `none:${d.key}`;
 }
 
 /** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */
