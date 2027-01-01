@@ -2252,6 +2252,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.8.1 — 2026-12-31
+
+- fix(ui-design): a new round closes the older rounds of its design that still wait (#1156) (`796c35bc`)
+
 ### v0.8.0 — 2026-12-30
 
 - feat: add native Antigravity plugin manifests and root install docs (#1144) (`3eadf509`)
