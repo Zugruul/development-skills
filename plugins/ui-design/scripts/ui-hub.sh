@@ -26,7 +26,15 @@
 #   ui-hub.sh wait --id ID [--timeout SECONDS]
 #       block until that card has an answer: ANSWERED ID (exit 0), WAITING ID after
 #       SECONDS (exit 5; default 600, 0 = no limit), or HUB GONE when the hub
-#       stops while it waits (exit 4). It consumes nothing.
+#       stops while it waits (exit 4). It consumes nothing. SUPERSEDED ID by NEW
+#       (exit 0): a newer round replaced the card, so no answer comes.
+#   ui-hub.sh supersede --id ID
+#       close every older round of that card's design that still waits (pending or
+#       parked): <design>-r<M> with M below ID's round, and a bare <design>. ask
+#       (without --draft), publish and the final answer to a round do this by
+#       themselves. Another design stays, and so does a card that another lane asked
+#       from another worktree. The record in archive/answers names the new round
+#       ("superseded"); answers never prints it
 #   ui-hub.sh serve --pid PID --port N [--design ID] [--lane L] [--node N]
 #       record a preview server you started for ui-mode, with its owner (the card id
 #       it serves, the lane and node that started it; the worktree is added), in
@@ -81,7 +89,7 @@ source "$HERE/src/index-lib.sh"
 # same hub the main checkout and every other worktree see.
 S="$(ui_design_hub_state)"
 INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"; DRAFTS="$S/drafts"; GATE="$S/gate"
-PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"; SERVERS="$S/servers"; PARKED="$S/parked"
+PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"; SERVERS="$S/servers"; PARKED="$S/parked"; UNSENT="$S/unsent"
 DEFAULT_PORT="${UI_HUB_PORT:-4748}"
 INDEX_PORT="$(ui_index_port)"
 SOCAT="${UI_HUB_SOCAT:-socat}"
@@ -89,10 +97,10 @@ NODE="${UI_HUB_NODE:-node}"
 PYTHON="${UI_HUB_PYTHON:-python3}"
 
 usage() {
-    sed -n '9,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '9,67p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
-ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$PARKED" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
+ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$PARKED" "$UNSENT" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
 
 # pid_alive — prints the server pid when its pid file names a live process.
 pid_alive() {
@@ -241,6 +249,77 @@ beat_one() {
     esac
 }
 
+# tell_answered <id> -- the card does not wait any more. An index that does not answer
+# hears it at a later heartbeat round (unsent/<id>). Returns what beat_one returns.
+tell_answered() {
+    local rc
+    beat_one "$1" answered; rc=$?
+    if [[ $rc -eq 3 ]]; then : >"$UNSENT/$1"; else rm -f "$UNSENT/$1"; fi
+    return "$rc"
+}
+
+# --- rounds: <design>-r<N> ---------------------------------------------------
+
+# reopen <id> -- the card is asked again: the record that a newer round replaced it goes.
+reopen() {
+    rm -f "$UNSENT/$1"
+    ui_index_superseded "$ARCHIVE/answers/$1.json" >/dev/null && rm -f "$ARCHIVE/answers/$1.json"
+    return 0
+}
+
+# same_asker <card> <card> -- 1 only when two lanes asked from two worktrees: then the two
+# cards share a name, not a design.
+same_asker() {
+    jq -en --slurpfile a "$1" --slurpfile b "$2" '($a[0] // {}) as $a | ($b[0] // {}) as $b
+        | ($a.worktree // "") as $w | ($a.lane // "") as $l
+        | $w == "" or ($b.worktree // "") == "" or $w == $b.worktree or ($l != "" and $l == $b.lane)' >/dev/null
+}
+
+# supersede <id> -- close the older rounds of this card's design that still wait.
+supersede() {
+    local id="$1" base n new="" f card old m ans t
+    [[ "$id" =~ ^(.+)-r([0-9]+)$ ]] || return 0   # an id without a round replaces nothing
+    base="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
+    for f in "$INBOX/$id.json" "$OUTBOX/$id.json" "$ARCHIVE/asked/$id.json" "$ARCHIVE/answers/$id.json"; do
+        if [[ -f "$f" ]]; then new="$f"; break; fi
+    done
+    [[ -n "$new" ]] || return 1
+    for card in "$INBOX/$base.json" "$PARKED/$base.json" "$INBOX/$base"-r*.json "$PARKED/$base"-r*.json; do
+        [[ -f "$card" ]] || continue
+        old="${card##*/}"; old="${old%.json}"
+        if [[ "$old" != "$base" ]]; then
+            m="${old#"$base"-r}"
+            [[ "$m" =~ ^[0-9]+$ ]] || continue
+            (( 10#$m < 10#$n )) || continue
+        fi
+        same_asker "$card" "$new" || continue
+        # the move decides: a Send at the same moment moves the card too
+        mv "$card" "$ARCHIVE/asked/$old.json" 2>/dev/null || continue
+        ans=""
+        for f in "$OUTBOX/$old.json" "$ARCHIVE/answers/$old.json"; do
+            [[ -f "$f" ]] && jq -e --slurpfile c "$ARCHIVE/asked/$old.json" \
+                '(.superseded | not) and (.answered // 0) > ($c[0].created // 0)' "$f" >/dev/null && ans="$f"
+        done
+        if [[ -z "$ans" ]]; then   # else the human answered this card: that stays its answer
+            f="$ARCHIVE/answers/$old.json"
+            # an answer to an earlier card of this id is kept, like a kept fix
+            if [[ -f "$f" ]] && ! ui_index_superseded "$f" >/dev/null; then
+                t="$(jq -r '.answered // 0' "$f")"
+                mv "$f" "$ARCHIVE/answers/$old.fix-$t.json"
+            fi
+            jq --indent 1 --arg by "$id" --argjson t "$(date +%s)" '. + {answered: $t, superseded: $by,
+                selection: "### UI round superseded\n- The round \($by) replaced this one before an answer was sent here."}' \
+                "$ARCHIVE/asked/$old.json" >"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+        fi
+        if ls "$SERVERS"/*.json >/dev/null 2>&1; then
+            bash "$HERE/ui-hub.sh" release --design "$old" --keep-hub </dev/null >/dev/null 2>&1
+        fi
+        ui_index_off || tell_answered "$old"
+        echo "superseded '$old' — the round '$id' replaced it"
+    done
+    return 0
+}
+
 # teardown <reason> -- stop every recorded server and the hub; the cards stay on disk.
 teardown() {
     local f spid hpid
@@ -260,13 +339,18 @@ teardown() {
 # keepalive_tick -- one round of heartbeats; exit 1 after a teardown.
 keepalive_tick() {
     local f id ok=0 lost=0 parked=0 rc first now
+    for f in "$UNSENT"/*; do
+        [[ -f "$f" ]] && tell_answered "${f##*/}"
+    done
     for f in "$INBOX"/*.json; do
         [[ -f "$f" ]] || continue
         id="$(jq -r '.id // empty' "$f")"
         [[ -n "$id" ]] || continue
         beat_one "$id" pending; rc=$?
         case "$rc" in
-            0) ok=1 ;;
+            0) ok=1
+               # answered or replaced while this heartbeat was on its way: that state is the last word
+               [[ ! -f "$f" && ( -f "$OUTBOX/$id.json" || -f "$ARCHIVE/answers/$id.json" ) ]] && tell_answered "$id" ;;
             4) mv -f "$f" "$PARKED/$id.json"
                parked=1
                bash "$HERE/ui-hub.sh" release --design "$id" --keep-hub >/dev/null 2>&1
@@ -476,6 +560,7 @@ case "$cmd" in
         card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" --arg wt "$wt" --arg lane "$lane" \
             '{id: $id, title: $t, blocking: $b, created: $c} + (if $wt != "" then {worktree: $wt} else {} end)
                 + (if $lane != "" then {lane: $lane} else {} end)')"
+        reopen "$did"
         if has_flag --draft "$@"; then
             # D2: served for the gate, not shown. A pending card of this id
             # leaves the hub BEFORE its page changes, so an open hub tab never
@@ -489,6 +574,7 @@ case "$cmd" in
             cp "$html_file" "$HTML/$did.html" || exit 1
             printf '%s' "$card" >"$INBOX/$did.json"
             rm -f "$DRAFTS/$did.json"
+            supersede "$did"
             url="$(check_live)"; live=$?
             echo "asked '$did' — hub: $url"
             [[ $live -eq 0 ]] && index_register "$did"
@@ -512,6 +598,7 @@ case "$cmd" in
             note=" without a passing gate (--force)"
         fi
         jq --indent 1 --argjson c "$(date +%s)" '.created = $c' "$DRAFTS/$did.json" >"$INBOX/$did.json" && rm -f "$DRAFTS/$did.json"
+        supersede "$did"
         url="$(check_live)"; live=$?
         echo "published '$did'$note — hub: $url"
         [[ $live -eq 0 ]] && index_register "$did"
@@ -555,6 +642,11 @@ case "$cmd" in
         fi
         deadline=$((SECONDS + limit))
         until [[ -f "$OUTBOX/$want.json" ]]; do
+            # a newer round replaced it (not when it is asked again): no answer comes
+            if [[ ! -f "$INBOX/$want.json" && ! -f "$DRAFTS/$want.json" ]] && by="$(ui_index_superseded "$ARCHIVE/answers/$want.json")"; then
+                echo "SUPERSEDED $want by $by: no answer comes for $want; wait for $by"
+                exit 0
+            fi
             # D10: a stopped hub never delivers an answer: say so, never wait forever.
             if ! pid_alive >/dev/null; then
                 echo "HUB GONE: the hub is not running, so no answer for $want can arrive -- run: ui-hub.sh start, then wait again"
@@ -567,6 +659,11 @@ case "$cmd" in
             sleep "${UI_HUB_WAIT_TICK:-2}"
         done
         echo "ANSWERED $want" ;;
+    supersede)
+        want=""
+        [[ "${1:-}" == --id ]] && want="${2:-}"
+        if [[ -z "$want" ]]; then echo "usage: ui-hub.sh supersede --id ID" >&2; exit 1; fi
+        if ! supersede "$want"; then echo "no card '$want' on this hub"; exit 1; fi ;;
     serve)
         spid=""; sport=""; design=""; lane=""; node=""
         while [[ $# -gt 0 ]]; do
@@ -677,7 +774,8 @@ case "$cmd" in
         done
         if [[ -z "$want" ]]; then echo "usage: ui-hub.sh beat --id ID [--state pending|answered]" >&2; exit 1; fi
         ui_index_off && { echo "the index is off (UI_INDEX_OFF=1)"; exit 0; }
-        beat_one "$want" "$st"; rc=$?
+        if [[ "$st" == answered ]]; then tell_answered "$want"; else beat_one "$want" "$st"; fi
+        rc=$?
         case "$rc" in
             0) echo "INDEXED $want" ;;
             4) echo "NOT INDEXED $want" ;;

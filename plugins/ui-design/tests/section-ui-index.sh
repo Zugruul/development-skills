@@ -230,7 +230,7 @@ UI_HUB_STATE="$HN" bash "$HUB" keepalive --once >/dev/null
 check "a heartbeat round keeps it so" "answered answered pending" "$(ix_state site-r1) $(ix_state site-r2) $(ix_state site-r3)"
 check "the list says in plain words what happened" "site-r2" "$(ibody "$(ireq GET /api/index)" | jq -r '.entries[] | select(.id == "site-r1") | .answer.lines[0].text')"
 ireq POST /api/restore '{"id":"site-r1"}' >/dev/null
-check "a restore does not make a replaced round wait again" "answered site-r3" "$(ix_state site-r1) $(cd "$HN/inbox" && ls site-* | sed 's/\.json//')"
+check "a restore does not make a replaced round wait again" "answered site-r3" "$(ix_state site-r1) $(jq -r .id "$HN"/inbox/site-*.json)"
 # the index does not answer while the round opens: the next heartbeat round tells it
 UI_INDEX_SEND=false ix_ask site-r4 >/dev/null
 check "no index at that moment: it still holds the old state" pending "$(ix_state site-r3)"

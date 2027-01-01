@@ -266,7 +266,7 @@ check "which a wait finds" "ANSWERED shop-r1" "$(bash "$HUB" wait --id shop-r1 -
 # an answer that the human gave before stays, and a server of a replaced round stops
 bash "$HUB" answers --consume --id shop-r1 >/dev/null
 sp_ask shop-r1 >/dev/null
-( sleep 300 >/dev/null 2>&1 </dev/null & echo "$!" >"$_hubtmp/sp-srv" )
+( sleep 300 >/dev/null 2>&1 & echo "$!" >"$_hubtmp/sp-srv" )
 bash "$HUB" serve --pid "$(cat "$_hubtmp/sp-srv")" --port 4797 --design shop-r1 >/dev/null
 sp_ask shop-r12 >/dev/null
 check "an earlier answer of the human to that round is kept" "Use: Option A" "$(cat "$UI_HUB_STATE/archive/answers"/shop-r1.fix-*.json 2>/dev/null)"
@@ -290,7 +290,7 @@ mv "$UI_HUB_STATE/inbox/left-r10.json" "$UI_HUB_STATE/parked/left-r10.json"
 req POST /api/answer '{"id":"left-r13","selection":"fix this","keep":true}' >/dev/null
 check "a kept answer closes no round" "left-r12,left-r13,left-r14,lefty-r1" "$(sp_pending)"
 req POST /api/answer '{"id":"left-r13","selection":"Use: Option A (as-is, final)"}' >/dev/null
-check "the final answer to r13 closes the older rounds only" "left-r14,lefty-r1" "$(sp_pending)"
+check "the final answer to r13 closes the older rounds only" "=left-r14,lefty-r1" "=$(sp_pending)"
 check "a parked one too" left-r13 "$(jq -r .superseded "$UI_HUB_STATE/archive/answers/left-r10.json" 2>/dev/null)"
 check "the answer to r13 stays" "Use: Option A" "$(bash "$HUB" answers --id left-r13)"
 rm -f "$UI_HUB_STATE"/inbox/*.json
@@ -299,7 +299,7 @@ sp_card() { jq -n --arg id "$1" --arg w "$2" --arg l "$3" '{id: $id, title: $id,
 sp_card login-r1 /wt/a lane-a; sp_card login-r2 /wt/b lane-a; sp_card login-r3 /wt/c lane-c; sp_card login-r4 /wt/b lane-a
 out="$(bash "$HUB" supersede --id login-r4)"
 check "supersede --id closes the older rounds of that lane" "superseded 'login-r1'" "$out"
-check "not one of another lane and worktree" "login-r3,login-r4" "$(sp_pending)"
+check "not one of another lane and worktree" "=login-r3,login-r4" "=$(sp_pending)"
 bash "$HUB" supersede >/dev/null 2>&1; rc=$?
 check_rc "supersede needs --id" 1 "$rc"
 bash "$HUB" supersede --id nope-r9 >/dev/null 2>&1; rc=$?
