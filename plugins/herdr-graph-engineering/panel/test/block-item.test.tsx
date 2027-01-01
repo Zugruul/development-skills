@@ -18,7 +18,7 @@ import {moveButtons, moves, moveTitleRow, type Move} from '../src/model/next-mov
 import {cardLines} from '../src/model/next-move-cells.js';
 import {reasonOf} from '../src/model/reason.js';
 import {openRequests} from '../src/model/requests.js';
-import {DISMISS_MARK, FOCUS_MARK, type Row} from '../src/model/row-model.js';
+import {DISMISS_MARK, FOCUS_MARK, NEEDS_HEADER_ID, type Row} from '../src/model/row-model.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {asksUser, itemButtons} from '../src/model/targets.js';
 import type {Block, GraphNode, Lane, ViewSnapshot} from '../src/model/types.js';
@@ -156,7 +156,7 @@ for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', 
     const snap = at('g1');
     const m = moves(snap, '')[0] as Move;
     // i on the card, x on the folded NEEDS YOU header and a click on [dismiss] are the same press
-    for (const [state, press] of [[INITIAL, {type: 'cardDismiss'}], [START, {type: 'close'}], [INITIAL, {type: 'card', move: m.ref, act: 'dismiss'}]] as const) {
+    for (const [state, press] of [[INITIAL, {type: 'cardDismiss'}], [{...START, cursorId: NEEDS_HEADER_ID}, {type: 'close'}], [INITIAL, {type: 'card', move: m.ref, act: 'dismiss'}]] as const) {
       const ctx = ctxFor(state, snap);
       const [armed, none] = update(state, press, ctx);
       assert.equal(none, null, `${press.type}: the first press sends nothing`);
@@ -172,9 +172,11 @@ for (const [name, b] of [['a refused action', REFUSED], ['a permission prompt', 
       // a question of the same node stays, and keeps the lane under NEEDS YOU
       const both = applyAddressed(at('g1', {asks: [{node: 'impl', agent: AG, text: 'Which port?', gen: 'q'}]}), done.addressed, now);
       assert.deepEqual([moves(both, '').map((x) => x.kind), both.lanes[0]?.section], [['live'], 'needs']);
-      // a node recorded blocked needs the user with or without the dialog, as in the engine
-      const node = at('g1').lanes[0]?.nodes.map((n) => ({...n, status: 'blocked' as const})) ?? [];
-      assert.equal(applyAddressed(at('g1', {nodes: node}), done.addressed, now).lanes[0]?.section, 'needs');
+      // the engine gives the node of a blocked agent the status blocked: that alone never keeps the lane here; another blocked node does
+      const own = snap.lanes[0]?.nodes[0] as GraphNode;
+      const other = {...own, node: 'other', agent: 'claude-other', live: 'blocked', status: 'blocked'} as const;
+      const sectionWith = (nodes: GraphNode[]): string | undefined => applyAddressed(at('g1', {nodes}), done.addressed, now).lanes[0]?.section;
+      assert.deepEqual([sectionWith([{...own, status: 'blocked'}]), sectionWith([own, other])], ['working', 'needs']);
     }
   });
 }

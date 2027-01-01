@@ -9,7 +9,7 @@ import type {AlertRef, Lane, RepoFacts, Section, Server, Terminal, TerminalState
 import type {Intent} from '../state/intent.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
- * 'none': no [x]: a live ask's row in the list (its card has [dismiss], kind 'live'), or an older view's question line. */
+ * 'none': no [x]: the row in the list of a live ask or of an agent that waits in its own pane (its card has [dismiss], kind 'live' or 'block'), or an older view's question line. */
 export type Dismiss =
   // alert: a panel alert's item; [x] hides this occurrence (panel-ui.json), and it has no [start]
   | {readonly kind: 'orch'; readonly session: string; readonly id: number; readonly alert?: AlertRef}
@@ -18,6 +18,8 @@ export type Dismiss =
   | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}
   // an agent's live ask, from its card: [dismiss] hides this ask only (ui-asks.sh dismiss-live); nothing is sent to the agent
   | {readonly kind: 'live'; readonly key: string; readonly node: string; readonly agent: string; readonly gen: string}
+  // an agent that waits in its own pane, from its card: [dismiss] hides this item only (ui-asks.sh dismiss-block); nothing is sent to the agent
+  | {readonly kind: 'block'; readonly key: string; readonly node: string; readonly agent: string; readonly gen: string}
   // a lane's own card (no request): [dismiss] hides it while it is about the same thing (model/lane-next.ts cardId;
   // ui-asks.sh dismiss-card); nothing changes in the lane
   | {readonly kind: 'card'; readonly key: string; readonly id: string}

@@ -6,7 +6,7 @@
 
 import {duration, laneKey, waitsForUser} from './derive.js';
 import {cardDismissed, cardId} from './lane-next.js';
-import {addressedRequestKey, liveAskKey, liveLine} from './requests.js';
+import {addressedRequestKey, blockKey, liveAskKey, liveLine, saidByBlock} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Effect} from '../state/update.js';
 
@@ -21,6 +21,7 @@ export function addressedKey(e: Effect): string | null {
     case 'sendAnswer': return addressedRequestKey(e.lane, e.ref);
     case 'dismiss': return e.target.kind === 'orch' ? `session-need:${e.target.session}:${e.target.id}` : e.target.kind === 'question' ? `lane-question:${e.target.key}:${e.target.id}`
       : e.target.kind === 'live' ? `live-ask:${e.target.key}:${e.target.node}:${e.target.agent}:${e.target.gen}`
+      : e.target.kind === 'block' ? `block:${e.target.key}:${e.target.node}:${e.target.agent}:${e.target.gen}`
       : e.target.kind === 'card' ? `card:${e.target.key}:${e.target.id}` : null;
     default: return null;
   }
@@ -43,6 +44,7 @@ export function reconcile(map: Addressed, snap: ViewSnapshot): Addressed {
   for (const l of snap.lanes) {
     for (const q of l.questions) open.add(`lane-question:${laneKey(l)}:${q.id}`);
     for (const a of l.asks ?? []) open.add(liveAskKey(l, a));
+    for (const b of l.blocks ?? []) open.add(blockKey(l, b));
     // a dismissed lane card: until the view has it, or the card is about something else
     const card = cardId(l);
     if (card !== null && !cardDismissed(l)) open.add(`card:${laneKey(l)}:${card}`);
@@ -69,18 +71,22 @@ export function applyAddressed(snap: ViewSnapshot, map: Addressed, now: number):
 }
 
 function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; how: string} | undefined, now: number): Lane {
-  // the lane's addressable requests, by their key in the map: recorded questions and live asks
+  // the lane's addressable requests, by their key in the map: recorded questions, live asks and agents that wait in their own pane
   const qKey = (id: number): string => `lane-question:${laneKey(l)}:${id}`;
   const items = [
     ...l.questions.map((q) => ({key: qKey(q.id), node: q.node})),
     ...(l.asks ?? []).map((x) => ({key: liveAskKey(l, x), node: x.node})),
+    ...(l.blocks ?? []).map((b) => ({key: blockKey(l, b), node: b.node})),
   ];
   const hidden = items.filter((i) => live(i.key));
   const stale = items.filter((i) => map.has(i.key) && !live(i.key));
   if (!hidden.length && !stale.length) return l;
   const questions = l.questions.filter((q) => !live(qKey(q.id)));
   const asks = l.asks === undefined ? undefined : l.asks.filter((x) => !live(liveAskKey(l, x)));
-  const attention = [...l.attention, ...stale.map((i) => `answer sent ${ago(map.get(i.key)?.at ?? now, now)} ago; still open (the orchestrator has not recorded it)`)];
+  const hiddenBlocks = (l.blocks ?? []).filter((b) => live(blockKey(l, b)));
+  const blocks = l.blocks?.filter((b) => !hiddenBlocks.includes(b));
+  // the engine's own line of a hidden pane item goes with it
+  const attention = [...l.attention.filter((a) => !saidByBlock({blocks: hiddenBlocks}, a)), ...stale.map((i) => `answer sent ${ago(map.get(i.key)?.at ?? now, now)} ago; still open (the orchestrator has not recorded it)`)];
   if (!hidden.length) return {...l, attention};
   const newest = Math.max(...hidden.map((i) => live(i.key)?.at ?? 0));
   const how = live(hidden[0]?.key ?? '')?.how === 'dismissed' ? 'dismissed' : 'answer sent';
@@ -92,9 +98,9 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   // the lane leaves NEEDS YOU only when nothing else needs the user: no open request, no agent
   // blocked on its screen, no node blocked except by a hidden request, no manual intervention
   const askedNodes = new Set(hidden.map((i) => i.node).filter((n) => n !== ''));
-  // a dismissed live ask: its agent may still wait on its screen; that is the ask the user hid
-  const dismissed = new Set((l.asks ?? []).filter((x) => live(liveAskKey(l, x))?.how === 'dismissed').map((x) => x.node));
-  const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual || (l.blocks ?? []).some((b) => b.kind !== 'refused')
+  // a dismissed live ask or pane item: its agent may still wait on its screen; that is what the user hid
+  const dismissed = new Set([...(l.asks ?? []).filter((x) => live(liveAskKey(l, x))?.how === 'dismissed'), ...hiddenBlocks].map((x) => x.node));
+  const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual || (blocks ?? []).some((b) => b.kind !== 'refused')
     || l.nodes.some((n) => (n.live === 'blocked' && !dismissed.has(n.node)) || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
   // the question line as the engine would write it now, never an answered request
@@ -102,5 +108,5 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
     : (asks?.length ?? 0) > 0 ? (asks ?? []).map((x) => liveLine(x.node, x.agent, x.text)).join('; ')
     : oldLive ? l.question : '';
   const questionLive = waiting.length === 0 && ((asks?.length ?? 0) > 0 || oldLive);
-  return {...l, questions, ...(asks === undefined ? {} : {asks}), attention, section, addressedNote: note, question, question_live: questionLive};
+  return {...l, questions, ...(asks === undefined ? {} : {asks}), ...(blocks === undefined ? {} : {blocks}), attention, section, addressedNote: note, question, question_live: questionLive};
 }

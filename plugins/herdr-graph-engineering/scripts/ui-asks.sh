@@ -9,6 +9,10 @@
 #   ui-asks.sh dismiss-live --repo DIR --lane L --node N --agent A --gen G
 #                                                the card's [dismiss] on an agent's live ask: that ask leaves NEEDS YOU.
 #                                                Nothing is sent, answered or recorded on the node; its next ask shows
+#   ui-asks.sh dismiss-block --repo DIR --lane L --node N --agent A --gen G
+#                                                the card's [dismiss] on an agent that waits in its own pane (view.json
+#                                                blocks): that item leaves NEEDS YOU. Nothing is sent and the prompt or
+#                                                dialog stays open in the pane; the agent's next one shows
 #   ui-asks.sh dismiss-card --repo DIR --lane L --card ID
 #                                                the [dismiss] of a lane's own card (a failed, landable, merged or done lane, a
 #                                                NEEDS YOU lane with no question): the card stays away while it is about the same
@@ -23,7 +27,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="ui-asks.sh list [--json] | dismiss --repo DIR --lane L --id ID --created N | dismiss-live --repo DIR --lane L --node N --agent A --gen G | dismiss-card --repo DIR --lane L --card ID"
+USAGE="ui-asks.sh list [--json] | dismiss --repo DIR --lane L --id ID --created N | dismiss-live --repo DIR --lane L --node N --agent A --gen G | dismiss-block --repo DIR --lane L --node N --agent A --gen G | dismiss-card --repo DIR --lane L --card ID"
 cmd="${1:-}"
 [ $# -eq 0 ] || shift
 repo="" lane="" id="" created="" node="" agent="" gen="" card="" as_json=0
@@ -66,11 +70,11 @@ case "$cmd" in
         case "$repo$lane$id" in *[[:cntrl:]]*) die "--repo, --lane and --id are one line each" 2 ;; esac
         keep_dismissed "$repo"$'\t'"$lane"$'\t'"$id"$'\t'"$created"
         echo "DISMISSED $lane $id" ;;
-    dismiss-live)
+    dismiss-live | dismiss-block)
         [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$node" ] && [ -n "$gen" ] || usage "$USAGE"
         case "$repo$lane$node$agent$gen" in *[[:cntrl:]]*) die "--repo, --lane, --node, --agent and --gen are one line each" 2 ;; esac
-        keep_dismissed "$repo"$'\t'"$lane"$'\tlive\t'"$node"$'\t'"$agent"$'\t'"$gen"
-        echo "DISMISSED $lane $node live ask" ;;
+        keep_dismissed "$repo"$'\t'"$lane"$'\t'"${cmd#dismiss-}"$'\t'"$node"$'\t'"$agent"$'\t'"$gen"
+        if [ "$cmd" = dismiss-block ]; then echo "DISMISSED $lane $node pane item"; else echo "DISMISSED $lane $node live ask"; fi ;;
     dismiss-card)
         [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$card" ] || usage "$USAGE"
         case "$repo$lane$card" in *[[:cntrl:]]*) die "--repo, --lane and --card are one line each" 2 ;; esac

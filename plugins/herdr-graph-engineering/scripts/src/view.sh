@@ -778,6 +778,12 @@ view_build() {
         # false for a live ask the user dismissed in the panel (src/uiasks.sh): this node, agent and generation only
         def ask_shown($l): ([$l.root, $l.lane, .node, (.agent // ""), ask_gen(.drift.ask // .drift.ref // ""; .run; .seq)] | join("\t")) as $k
             | any($hidden[]; . == $k) | not;
+        # a node whose agent waits in its own pane (.blocks): the kind and the generation of that item
+        def block_kind: if .drift.kind == "refused" then "refused" elif (.drift.source // "") == "permission-hook" then "permission" else "dialog" end;
+        def block_gen: "\(block_kind):\(.run):\(if (.drift.stamp // "") != "" then .drift.stamp else .seq // "" end)";
+        # true for such a node whose item the user dismissed: this node, agent and generation only
+        def block_hidden($l): ((.drift.kind // "") | IN("refused", "blocked"))
+            and (([$l.root, $l.lane, .node, (.agent // ""), block_gen] | join("\t")) as $k | any($hidden[]; . == $k));
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
@@ -1040,7 +1046,7 @@ view_build() {
           | ([$nodes[] | select(.status != "done" and .status != "skipped") | .node]) as $unfinished
           | $own as $merged
           | ($merged != null) as $is_merged
-          | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
+          | ([$nodes[] | select((.drift.kind != "question" or ask_shown($l)) and (block_hidden($l) | not)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" and ask_words == "" then "\($n): \($ag) asks, and the orchestrator writes its question in words"
                elif .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(ask_words)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
@@ -1057,12 +1063,12 @@ view_build() {
           # the agents that wait for the user in their own pane: a refused action, an open permission prompt, or
           # another open dialog. A dialog whose node has an open question is that question
           | [if $l.closed_file or ($l.state // "") == "closed" then empty else $nodes[] end
-             | select((.drift.kind // "") | IN("refused", "blocked")) | . as $x
-             | (if .drift.kind == "refused" then "refused" elif (.drift.source // "") == "permission-hook" then "permission" else "dialog" end) as $k
+             | select(((.drift.kind // "") | IN("refused", "blocked")) and (block_hidden($l) | not)) | . as $x
+             | block_kind as $k
              | select($k != "dialog" or (any(($l.questions // [])[]; .answer == null and .node == $x.node and waits_for_user($afkids)) | not))
              | {node, agent, kind: $k, action: (if $k == "refused" then .drift.ref else .drift.action // "" end), reason: (.drift.reason // ""),
                 judged: (.drift.judged != false), at: (if $k == "dialog" then "" else .drift.at // .claim.at // "" end), count: (.drift.count // 1),
-                gen: "\($k):\(.run):\(if (.drift.stamp // "") != "" then .drift.stamp else .seq // "" end)"}] as $blocks
+                gen: block_gen}] as $blocks
           # merged with every node done, but an extra done criterion is unmet: not done yet
           | (($l | lstatus) == "open" and $merged != null and ($unfinished | length) == 0
               and any(($l.done_extra // [])[]; .met != true and .superseded == null)) as $held
@@ -1130,7 +1136,7 @@ view_build() {
              elif $st == "done" and ($l | merge_asked or person_asked != null) then "needs"
              elif $st == "done" or $st == "merged" then $st
              # a start that does not end is no work (src/state.sh start_late)
-             elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked") or ($l | start_late) != null then "needs"
+             elif $asked or $user_ask or any($blocks[]; .kind != "refused") or any($nodes[]; .status == "blocked" and (block_hidden($l) | not)) or ($l | start_late) != null then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
           # the section without needs: where the lane goes once the user has answered (the panel
           # moves an addressed lane there before the next tick)
