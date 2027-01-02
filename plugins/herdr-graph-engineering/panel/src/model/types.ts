@@ -598,6 +598,8 @@ export interface Lane {
   readonly closed: string | null;
   /** The id of the lane's last close (view.json close_id; lane.sh close writes it): the CLOSED snapshot hash. */
   readonly close_id?: string;
+  /** How many worktrees the close of a CLOSED lane kept and nobody removed since (view.json kept_worktrees); missing in an older view: none known. */
+  readonly kept_worktrees?: number;
   /** The id of the lane's epic (view.json epic); missing when it has none, or in an older view. */
   readonly epic?: string;
   /** When the lane was made (view.json created); missing in an older view. */

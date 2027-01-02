@@ -17,6 +17,8 @@ Follow "Closed lanes request" in references/closing.md.
 
 Treat it as the user's own request. The scripts are in `../../scripts/`.
 
+`[dispose all worktrees]` (`W`), beside these buttons, sends no request: the panel itself runs `engine.sh dispose-worktree --lane L --repo R --yes` for each closed lane with a kept worktree. Every lane stays in CLOSED. When the user asks for the same in the chat, run that command for each closed lane whose `kept_worktrees` in `view.json` is more than 0; never `lane.sh clear-closed`, which removes lanes from the list.
+
 **The snapshot.** One line `<root>\t<lane>\t<close_id>` per CLOSED lane of the view, sorted bytewise, then the SHA-256 of the lines (each with its newline), lower-case hex; the empty set has the hash of the empty string. `close_id` is the id of one close (written when the lane closes; the engine gives one to an older closed lane). `lane.sh clear-closed` builds the same hash from the lane files (`src/common.sh` `snapshot_hash`; `tests/fixtures/closed-snapshot` holds lines and their hash). A lane closed after the view, a lane replaced by another of the same name, a lane cleared or restored, or another set of repositories gives another hash: then nothing is cleared.
 
 **Counts.** Every count you show comes from a `--dry-run` of the exact command the option runs: its `REPO <repo> <count>` lines and `TOTAL <count> SNAPSHOT <hash>`. Do no arithmetic of your own. Run the chosen option with `--expect-snapshot <that hash>`, so it removes exactly the lanes you showed. `SNAPSHOT DIFFERS` (it prints the counts now), `NO CLOSE ID <repo> <lane>` and `LOCK BUSY <repo>` exit 6 and clear nothing.

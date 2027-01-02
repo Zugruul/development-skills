@@ -56,7 +56,7 @@ export const SectionHeader = memo(function SectionHeader({row, width, selected =
   );
 });
 
-/** [remove some][remove all][configure]: an armed one is a red [confirm?] (bold; NO_COLOR: bold only), a failed one red. */
+/** [dispose all worktrees][remove some][remove all][configure]: an armed one is a red [confirm?] (bold; NO_COLOR: bold only), a failed one red. */
 export function ClosedButtons({parts}: {readonly parts: readonly ClosedPart[]}) {
   return (
     <Text>

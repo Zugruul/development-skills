@@ -79,7 +79,7 @@ test('no lane at all: keep 25 and [configure] from view-repos.json; [configure] 
   const p = closedHeaderParts(h, 90);
   assert.equal([p.left, ...p.right.map((b) => b.text)].join('|'), 'CLOSED (0) · keep 25');
   const bar = ctx.rows.find((r) => r.kind === 'closedbar');
-  assert.equal(bar?.kind === 'closedbar' && closedButtonParts(bar.remove, 90, 0).map((b) => b.text).join('|'), '[configure]', '[configure] at the bottom right');
+  assert.equal(bar?.kind === 'closedbar' && closedButtonParts(bar, 90, 0).map((b) => b.text).join('|'), '[configure]', '[configure] at the bottom right');
   const [armed] = update(INITIAL, {type: 'closedButton', button: 'configure'}, ctx);
   const [, eff] = update(armed as PanelState, {type: 'closedButton', button: 'configure'}, ctx);
   const e = eff as Extract<Effect, {type: 'closedRequest'}>;

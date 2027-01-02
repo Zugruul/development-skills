@@ -25,7 +25,7 @@ import {waitingText} from './flow.js';
 import {laneBadges} from './targets.js';
 import {pauseLine, shownLane, worksText} from './pause.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
-import {closedAvailable, defaultFolded, DISMISS_MARK, foldSign, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, SERVERS_HEADER_ID, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
+import {closedAvailable, defaultFolded, DISMISS_MARK, foldSign, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, SERVERS_HEADER_ID, START_MARK, titleRowId, type ClosedButton, type ClosedHave, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
 
 export {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK};
 export type {ClosedButton, ClosedMarks, Dismiss, Row};
@@ -146,7 +146,7 @@ function headerMin(row: Extract<Row, {kind: 'header'}>): string {
   return row.needs === 'folded' ? `${row.title} (${row.count})${foldSign(row.needs)}` : headerLeft(row);
 }
 
-export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {some: '[remove some]', all: '[remove all]', configure: '[configure]'};
+export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {dispose: '[dispose all worktrees]', some: '[remove some]', all: '[remove all]', configure: '[configure]'};
 /** An armed button: the first click; the second click on it sends (10 columns, shorter than each button). */
 export const CONFIRM_MARK = '[confirm?]';
 export const NO_CLOSED_MARKS: ClosedMarks = {armed: null, state: () => null};
@@ -167,7 +167,7 @@ export interface ClosedPart {
 /**
  * The CLOSED header: its left text and its [collapse]/[expand] with their columns, as drawn. One part
  * drops at a time while the line is too wide, first to go first: " · keep N", "  x clears one", then
- * [collapse]/[expand]; the title never drops. [remove some][remove all][configure] are not on the
+ * [collapse]/[expand]; the title never drops. The CLOSED buttons ([remove all] and the others) are not on the
  * header: they sit at the bottom right of the section (closedButtonParts).
  */
 export function closedHeaderParts(row: Extract<Row, {kind: 'header'}>, width: number): {readonly left: string; readonly right: readonly HeaderPart[]} {
@@ -204,30 +204,33 @@ export function moreText(hidden: number): string {
   return ` … ${hidden} more (Enter shows all)`;
 }
 
+/** The CLOSED buttons of a view, in the order they drop from a line that is too narrow: the longest first, [remove all] last. */
+const closedButtonIds = (have: ClosedHave): readonly ClosedButton[] =>
+  [...(have.dispose ? ['dispose' as const] : []), 'configure', ...(have.remove ? ['some' as const, 'all' as const] : [])];
+
 /** The widest the CLOSED buttons get: a mark (… ✓ ✗) adds one column to a button; [confirm?] is shorter. */
-export function closedButtonsWidth(remove: boolean): number {
-  const ids: ClosedButton[] = remove ? ['some', 'all', 'configure'] : ['configure'];
-  return ids.reduce((n, b) => n + CLOSED_BUTTON_TEXT[b].length + 1, 0);
+export function closedButtonsWidth(have: ClosedHave): number {
+  return closedButtonIds(have).reduce((n, b) => n + CLOSED_BUTTON_TEXT[b].length + 1, 0);
 }
 
 /**
  * The CLOSED buttons with their columns, right-aligned at `width`: on the "… N more" line (`lead`: the
  * columns of its own text), or on a line of their own at the bottom of the section (`lead` 0). Shown left
- * to right [remove some][remove all][configure] (the remove pair only while a CLOSED lane is in view); while
- * too wide, one drops at a time: [configure], [remove some], then [remove all]. A key works when its button does not show.
+ * to right [dispose all worktrees][remove some][remove all][configure] (the first only while a CLOSED lane has
+ * a kept worktree, the remove pair only while a CLOSED lane is in view); while too wide, one drops at a time:
+ * [dispose all worktrees], [configure], [remove some], then [remove all]. A key works when its button does not show.
  */
-export function closedButtonParts(remove: boolean, width: number, lead: number, marks: ClosedMarks = NO_CLOSED_MARKS): readonly ClosedPart[] {
+export function closedButtonParts(have: ClosedHave, width: number, lead: number, marks: ClosedMarks = NO_CLOSED_MARKS): readonly ClosedPart[] {
   const label = (b: ClosedButton): string => {
     if (marks.armed === b) return CONFIRM_MARK;
     const st = marks.state(b);
     const t = CLOSED_BUTTON_TEXT[b];
     return st === 'pending' ? t.replace(']', '…]') : st === 'ok' ? t.replace(']', '✓]') : st === 'fail' ? t.replace(']', '✗]') : t;
   };
-  const drop: ClosedButton[] = remove ? ['configure', 'some', 'all'] : ['configure'];
-  let shown = drop;
+  let shown = closedButtonIds(have);
   const len = (ids: readonly ClosedButton[]): number => ids.reduce((n, b) => n + label(b).length, 0);
   while (shown.length && (lead ? lead + 1 : 0) + len(shown) > width) shown = shown.slice(1);
-  const order = (['some', 'all', 'configure'] as const).filter((b) => shown.includes(b));
+  const order = (['dispose', 'some', 'all', 'configure'] as const).filter((b) => shown.includes(b));
   let at = width - len(order);
   return order.map((b) => {
     const from = at;
@@ -510,10 +513,10 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       continue;
     }
     // the CLOSED buttons: right-aligned on the "more" line, else on their own last line of the section
-    const remove = snap.lanes.some((l) => l.section === 'closed');
-    const onMore = hidden > 0 && 1 + moreText(hidden).length + 1 + closedButtonsWidth(remove) <= opt.width;
-    if (hidden > 0) rows.push({kind: 'more', id: 'more-closed', hidden, ...(onMore ? {buttons: {remove}} : {})});
-    if (!onMore) rows.push({kind: 'closedbar', id: 'closed-bar', remove});
+    const have: ClosedHave = {remove: closedAvailable(snap.lanes, 'all'), dispose: closedAvailable(snap.lanes, 'dispose')};
+    const onMore = hidden > 0 && 1 + moreText(hidden).length + 1 + closedButtonsWidth(have) <= opt.width;
+    if (hidden > 0) rows.push({kind: 'more', id: 'more-closed', hidden, ...(onMore ? {buttons: have} : {})});
+    if (!onMore) rows.push({kind: 'closedbar', id: 'closed-bar', ...have});
   }
   rows.push(...terminalRows(snap, opt, rows.length > 0));
   rows.push(...serverRows(snap, opt, rows.length > 0));

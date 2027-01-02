@@ -135,6 +135,11 @@ VIEW_WINDOW_JQ='def offset_at: floor as $t | ($t | localtime | .[5] |= floor | m
 # each once: engine.sh closed_spaces reads them, and the cache index keeps them for a cached lane
 SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
 
+# KEPT_JQ: the worktree entries of a closed lane's file that its close kept: not released, and the graph's own
+# (no adopted lane, no adopted entry). engine.sh dispose-worktree goes through them, and the view counts them
+# (kept_worktrees), so the panel offers only what that command acts on
+KEPT_JQ='(if .adopted == true then [] else [(.owned // [])[] | select(.kind == "worktree" and (.path // "") != "" and (.adopted // false | not) and (.status | IN("owned", "transferred")))] end)'
+
 # VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
 # none of them keeps the cache. When view_build comes to use a jq program or a function of another file
 # for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
@@ -1284,6 +1289,7 @@ view_build() {
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)
              closed: ($l | closed_at), close_id: ($l.close_id // ""),
+             kept_worktrees: (if ($l | lstatus) == "closed" then ($l | '"$KEPT_JQ"' | length) else 0 end),
              # the last event of the lane: a standup bookkeeping line (lane.sh standup, also the
              # sync of the engine after a pause) only echoes an event already in the history
              nodes: $nodes, last: ([$shown_history[] | select((type == "string" and test("^[^ ]+ standup: ")) | not)][-1] // $l.history[-1] // ""),
@@ -1623,7 +1629,7 @@ MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monito
 # repository, state, closed time, branch, lane file, the pull requests with only the checks the stats
 # popup counts (a roll-up string as it is; of a list, the checks that do not pass, each with name,
 # context, status, conclusion and state), a short idea and reason (200 characters), the last recent
-# line, the questions still open, the close id, the live orchestrators and closed-keep (the CLOSED header's
+# line, the questions still open, the close id, the count of kept worktrees, the live orchestrators and closed-keep (the CLOSED header's
 # request and its snapshot hash), the run times of each node's newest 10 runs (as the panel keeps from
 # view.json, for the slow mark), the stats fields and the cost totals. Its audit lines, decisions, flow, history and node
 # details stay in view.json: the panel reads them from there only while the user has the lane open.
@@ -1638,7 +1644,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner, data,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
-     recent: ((.recent // [])[-1:]), closed, close_id, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step,
+     recent: ((.recent // [])[-1:]), closed, close_id, kept_worktrees, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step,
      prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
        + (if (.checks | type) == "string" then {checks}
           elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))

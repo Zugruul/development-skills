@@ -89,5 +89,28 @@ out="$(wdisp kp --yes)"
 check "a recorded main checkout is kept" "not a linked git worktree" "$out"
 check "the repository is there" "main" "$(git -C "$W_REPO" branch --show-current)"
 
+echo "== worktreedispose: the view says which closed lanes have a kept checkout (the panel's [dispose all worktrees]) =="
+wview() { jq -r --arg l "$1" '[.[] | select(.lane == $l) | .kept_worktrees] | map(tostring) | join(",")' "$W_DIR/${2:-view.json}" 2>&1; }
+wkept va; wkept vb; echo x >"$W_TMP/wt-vb/new.txt"
+mkdir -p "$W_DIR/reports"; echo "the report" >"$W_DIR/reports/va.md"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check_eq "view.json counts the kept checkout of a closed lane" "1 1" "$(wview va) $(wview vb)"
+check_eq "view-panel.json has the same count" "1 1" "$(wview va view-panel.json) $(wview vb view-panel.json)"
+check_eq "a closed lane whose checkout went has none" "0" "$(wview ca)"
+check_eq "an open lane has none" "0" "$(wview on)"
+check_eq "the entries match the contract" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" "$W_DIR/view.json" 2>&1)"
+# the panel's batch: the same command once per lane; one that refuses does not stop the next
+closed_before="$(cd "$W_DIR/closed" && ls ./*.yaml)"
+for x in vb va; do wdisp "$x" --yes >/dev/null; done
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check_eq "the clean checkout is gone, the one with an untracked file stays" "gone there" "$(wthere va) $(wthere vb)"
+check_eq "the view follows" "0 1" "$(wview va view-panel.json) $(wview vb view-panel.json)"
+check_eq "every closed lane file is still there" "$closed_before" "$(cd "$W_DIR/closed" && ls ./*.yaml)"
+check_eq "both lanes are still CLOSED in the view" "closed closed" "$(jq -r '[.[] | select(.lane == "va" or .lane == "vb") | .section] | join(" ")' "$W_DIR/view-panel.json")"
+check_eq "the report stays" "the report" "$(cat "$W_DIR/reports/va.md")"
+yq -i '.adopted = true' "$W_DIR/closed/vb.yaml"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check_eq "an adopted lane's checkout is never the graph's: not counted" "0" "$(wview vb)"
+
 ow_end
-unset -f wkept wdisp wthere wgit wkeeps
+unset -f wview wkept wdisp wthere wgit wkeeps

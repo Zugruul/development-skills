@@ -5996,8 +5996,7 @@ dispose_worktree() {
         else
             rc=6; printf 'KEPT %s: %s\n' "$path" "$why"
         fi
-    done < <(jq -r '(.owned // [])[] | select(.kind == "worktree" and (.path // "") != "" and (.adopted // false | not) and (.status | IN("owned", "transferred")))
-        | [(.n | tostring), (.extra // false | tostring), .path] | join("\u001f")' <<<"$lj")
+    done < <(jq -r "$KEPT_JQ"'[] | [(.n | tostring), (.extra // false | tostring), .path] | join("\u001f")' <<<"$lj")
     [ "$rc" -ne 0 ] || [ "$removed" -eq 1 ] || printf 'NO WORKTREE %s: no worktree of the lane is left on disk; nothing to remove\n' "$n"
     return "$rc"
 }
