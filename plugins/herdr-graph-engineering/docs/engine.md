@@ -164,7 +164,7 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
 
 - For every node recorded as `running`, `status.sh` (and the panel through it) looks at its agent in Herdr.
 - An agent that is blocked, gone, finished, asking, failed or stopped gets an attention line (`!`).
-- Only a question that needs you ([the five reasons](../references/needs-person.md)) or an open permission prompt moves its lane to NEEDS YOU. The orchestrator handles the rest.
+- Only a question that needs you ([the five reasons](../references/needs-person.md)) or an open permission prompt moves its lane to NEEDS YOU. The orchestrator handles the rest. A question that it does not answer or acknowledge within the stuck limit (60 minutes while working, 45 while reviewing) moves the lane there too.
 - **A refused action**: the check of the client refused an action, and the agent ended its turn with no result, step or question. The engine sends that agent one message: leave this action out, do the rest, and name it as not done. Nobody tries the action in another way. The lane shows the last refused action, its time and the count of this turn. It goes when the agent works again.
 - **An open permission prompt** is only yours. Neither the engine nor the orchestrator answers it. Both items have `[focus]` only.
 

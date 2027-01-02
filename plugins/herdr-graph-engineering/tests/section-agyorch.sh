@@ -74,6 +74,28 @@ aost "$(jq -cn --arg s "$AO_EMPTY" '{agents:{orch:{name:null,agent:"agy",agent_s
 ao notify push --session graph >/dev/null 2>&1
 check "notify push recovers unnamed agy orchestrator and delivers when box is empty" "agent prompt graph" "$(cat "$AO_TMP/calls.log")"
 
+echo "== agyorch: the running tasks that agy lists under its box are no draft and no dialog =="
+AO_TASK="  ● [20:41:45] cd /mnt/g/Dev/app && npm run dev ... running"
+AO_FOOT="esc to cancel   auto · Gemini Neon · high · 1 task(s) · /tasks"
+aobox() { # screen -> which of the four checks hold
+    bash -c 'HERE="$1/scripts"; . "$1/scripts/src/common.sh"; . "$1/scripts/src/events.sh"; . "$1/scripts/src/result.sh"
+        o=""; box_empty "$2" agy && o="$o empty"; box_text "$2" agy && o="$o text"; agy_box "$2" && o="$o box"; agy_busy "$2" && o="$o busy"; echo "${o# }"' _ "$PLUGIN" "$1"
+}
+aopanel() { printf '%s\n' "$AO_RULE" "$1" "$AO_RULE" "${@:2}"; }
+check_eq "one task: an empty box, and agy is not busy" "empty box" "$(aobox "$(aopanel ">" "$AO_TASK" "$AO_RULE" "$AO_FOOT")")"
+check_eq "two tasks: the same" "empty box" "$(aobox "$(aopanel ">" "$AO_TASK" "  ○ [20:42:01] sleep 9 ... running" "$AO_RULE" "$AO_FOOT")")"
+check_eq "a draft above the tasks is a draft" "text box" "$(aobox "$(aopanel "> my draft" "$AO_TASK" "$AO_RULE" "$AO_FOOT")")"
+check_eq "a subagent beside the task: busy" "empty box busy" "$(aobox "$(aopanel ">" "$AO_TASK" "$AO_RULE" "$AO_FOOT · 1 subagent(s)")")"
+check_eq "options under the tasks are a dialog" "" "$(aobox "$(aopanel ">" "$AO_TASK" "$AO_RULE" "1. Yes" "2. No")")"
+check_eq "a list with no time is a dialog" "" "$(aobox "$(aopanel ">" "  ● Yes" "  ○ No" "$AO_RULE" "$AO_FOOT")")"
+check_eq "tasks with no closing rule are not known" "" "$(aobox "$(aopanel ">" "$AO_TASK" "$AO_FOOT")")"
+check_eq "tasks with no footer are not known" "" "$(aobox "$(aopanel ">" "$AO_TASK" "$AO_RULE")")"
+rm -f "$AO_TMP/state/herdr-graph/sessions/graph.events.json"
+HERDR_GRAPH_NO_SIGNAL=1 ao notify gate --repo "$AO_REPO" --lane a --node impl >/dev/null 2>&1
+aost "$(jq -cn --arg s "$(aopanel ">" "$AO_TASK" "$AO_RULE" "$AO_FOOT")" '{agents:{orch:{name:"graph",agent:"agy",agent_status:"idle",pane_id:"w8:pJA",tab_id:"w8:t11",workspace_id:"w8",screen:$s}}}')"
+ao notify push --session graph >/dev/null 2>&1
+check "notify push delivers while a task of the agy orchestrator runs" "agent prompt graph" "$(cat "$AO_TMP/calls.log")"
+
 echo "== agyorch: panel-action.sh, resume.sh and popup.sh reach an unnamed agy orchestrator =="
 aost '{"agents":{"orch":{"name":null,"agent":"agy","agent_status":"idle","pane_id":"w8:pJA","tab_id":"w8:t11","workspace_id":"w8"}},"pane_list":[{"pane_id":"w8:pJA","tab_id":"w8:t11"}]}'
 out="$(HERDR_PLUGIN_STATE_DIR="$AO_TMP/pstate" ao panel-action toggle 2>&1)"; rc=$?
@@ -113,5 +135,5 @@ check_rc "stale graph-2 is refused when panes/<pane>.orch names graph" 1 "$rc"
 check_eq "stale graph-2 leaves unnamed pane untouched" "none" "$(jq -r '.agents.orch.name // "none"' "$AO_TMP/state.json")"
 
 rm -rf "${AO_TMP:?}"
-unset -f ao aost
-unset AO_TMP AO_REPO AO_RULE AO_EMPTY AO_DRAFT AO_SUB
+unset -f ao aost aobox aopanel
+unset AO_TMP AO_REPO AO_RULE AO_EMPTY AO_DRAFT AO_SUB AO_TASK AO_FOOT

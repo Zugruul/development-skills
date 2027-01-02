@@ -86,6 +86,30 @@ check "no stuck question on the lane" "0" "$(kl wk '[(.questions // [])[] | sele
 jq '.agents.wk.agent_status = "idle"' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
 check "the agent stops: the age counts again" "DO wk stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 
+echo "== stuck: an agent that ended with a question is not stuck: it waits for its answer =="
+jq '.agents.qa = {name: "claude-qa-impl", pane_id: "w3:p2", agent: "claude", agent_status: "idle", state_change_seq: 1}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
+ks lane new --repo "$K_REPO" --lane qa --pattern solo --idea x --gate true >/dev/null
+ks lane node --repo "$K_REPO" --lane qa --node impl --status running --agent claude-qa-impl >/dev/null 2>&1
+ks report --repo "$K_REPO" --lane qa --node impl --result question --ref "$K_TMP/qa.md" --ask "After you play it, may I start M11?" >/dev/null 2>&1
+K_QT="$(date +%s)"
+kq() { HERDR_GRAPH_CLOCK="$1" ks status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "qa") | "\(.section) \(.asks[0].text // "-")"'; }
+kwait
+out="$(ks engine tick --repo "$K_REPO" --lane qa 2>&1)"
+check_absent "past the limit: no recovery ping" "DO qa stuck" "$out"
+check "the orchestrator is told to answer it" "DO qa answer impl: its agent ended with a question and waits" "$out"
+kwait
+out="$(ks engine tick --repo "$K_REPO" --lane qa 2>&1)"
+check_absent "one more limit: nothing to decide about a stuck agent" "DO qa decide stuck" "$out"
+check "no recovery is on the record" "0" "$(kl qa '[.history[] | select(test("stuck: recovery"))] | length')"
+check_eq "within the limit the orchestrator decides it: not under NEEDS YOU" "working After you play it, may I start M11?" "$(kq "$((K_QT + 5))")"
+check_eq "past the limit with no answer: under NEEDS YOU, in its words" "needs After you play it, may I start M11?" "$(kq "$((K_QT + 90))")"
+K_EVD="$(env XDG_CONFIG_HOME="$K_TMP/config" bash -c 'HERE="$1/scripts"; . "$1/scripts/src/common.sh"; session_dir' _ "$PLUGIN")"
+mkdir -p "$K_EVD"
+ks status --json --repo "$K_REPO" | jq -c '.[] | select(.lane == "qa") | .root as $r | .nodes[] | select(.node == "impl")
+    | {open: {q: {repo: $r, lane: "qa", node, run, ref: .drift.ref, stamp: .drift.stamp, reason: "question", drift: true, deliver: true, first_seen: 1, acked: true}}}' >"$K_EVD/kq.events.json"
+check_eq "the orchestrator acknowledged it: it stays out of NEEDS YOU" "working After you play it, may I start M11?" "$(kq "$((K_QT + 90))")"
+rm -f "${K_EVD:?}/kq.events.json"
+
 echo "== stuck: a lane paused until another lane merges is not stuck =="
 ks lane new --repo "$K_REPO" --lane pu --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane pu --until st >/dev/null 2>&1
@@ -180,4 +204,4 @@ kwait; ks engine tick --repo "$K_REPO" --lane mg >/dev/null 2>&1
 kwait; check "past the limit after the recovery: decided" "DO mg decide stuck: in merged" "$(ks engine tick --repo "$K_REPO" --lane mg 2>&1)"
 check "no question" "0" "$(kl mg '[(.questions // [])[]] | length')"
 rm -rf "$K_TMP"
-unset -f ks kl
+unset -f ks kl kq
