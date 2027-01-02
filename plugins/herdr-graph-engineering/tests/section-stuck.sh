@@ -103,6 +103,7 @@ check_absent "one more limit: nothing to decide about a stuck agent" "DO qa deci
 check "no recovery is on the record" "0" "$(kl qa '[.history[] | select(test("stuck: recovery"))] | length')"
 check_eq "within the limit the orchestrator decides it: not under NEEDS YOU" "working After you play it, may I start M11?" "$(kq "$((K_QT + 5))")"
 check_eq "past the limit with no answer: under NEEDS YOU, in its words" "needs After you play it, may I start M11?" "$(kq "$((K_QT + 90))")"
+# shellcheck disable=SC2016  # the inner shell expands them
 K_EVD="$(env XDG_CONFIG_HOME="$K_TMP/config" bash -c 'HERE="$1/scripts"; . "$1/scripts/src/common.sh"; session_dir' _ "$PLUGIN")"
 mkdir -p "$K_EVD"
 ks status --json --repo "$K_REPO" | jq -c '.[] | select(.lane == "qa") | .root as $r | .nodes[] | select(.node == "impl")
