@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.175.7 — 2027-01-02
+
+- fix(herdr-graph-engineering): a question of an agent reaches an agy orchestrator with a running task, and is never taken for a stuck agent (#1162) (`fb94561b`)
+
 ### v0.175.6 — 2027-01-02
 
 - fix(herdr-graph-engineering): address all in the panel sends grouped action items too (#1161) (`622a0827`)
