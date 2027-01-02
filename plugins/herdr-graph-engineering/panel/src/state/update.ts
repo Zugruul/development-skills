@@ -11,7 +11,7 @@ import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {boardAct, laneNamed, NO_BOARD_UI, type BoardAct, type BoardUi} from '../model/ingest-board.js';
 import {answerable, findRequest, openRequests, PANE_ONLY, refKey, type AnswerRef, type RequestRef} from '../model/requests.js';
-import {closedAvailable, foldSectionOf, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, SERVERS_HEADER_ID, type ClosedButton, type ClosedMarks, type Dismiss, type FoldSection, type Row} from '../model/row-model.js';
+import {closedAvailable, foldSectionOf, ID_SEP, isFoldedNeeds, isSelectable, keptLanes, NEEDS_HEADER_ID, rowLaneKey, SERVERS_HEADER_ID, type ClosedButton, type ClosedMarks, type Dismiss, type FoldSection, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
@@ -218,6 +218,8 @@ export type Effect =
   | {readonly type: 'startLane'; readonly lane: Lane}
   /** [dispose of worktree] of a CLOSED lane, confirmed in the panel: engine.sh dispose-worktree --yes, which keeps a checkout with work in it. */
   | {readonly type: 'disposeWorktree'; readonly lane: Lane}
+  /** [dispose all worktrees] of the CLOSED section, confirmed: the same command, once per lane; no lane leaves CLOSED. */
+  | {readonly type: 'disposeWorktrees'; readonly lanes: readonly Lane[]}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
@@ -425,7 +427,7 @@ export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[],
 export const ARM_MS = 5000;
 /** The status line of a CLOSED request that is not sent. */
 export const NO_CLOSE_ID = 'some CLOSED lanes have no close id; the engine adds them each tick; if this stays, see the engine log (WARN close_id)';
-const REQUEST_OF: Readonly<Record<ClosedButton, ClosedRequest>> = {all: 'remove-all', some: 'remove-some', configure: 'configure'};
+const REQUEST_OF: Readonly<Record<Exclude<ClosedButton, 'dispose'>, ClosedRequest>> = {all: 'remove-all', some: 'remove-some', configure: 'configure'};
 
 /** The CLOSED buttons' marks of a state: the armed one, and each one's running or last outcome. */
 export function closedMarksOf(state: PanelState): ClosedMarks {
@@ -438,9 +440,11 @@ export function closedMarksOf(state: PanelState): ClosedMarks {
 /**
  * A CLOSED button: the first press arms it; the second press sends one request (remove-all and
  * remove-some only while every CLOSED lane in view has a close id), to the live orchestrators in order.
+ * [dispose all worktrees] needs no orchestrator (disposeAll).
  */
 export function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [PanelState, Effect | null] {
   const lanes = [...ctx.lanes.values()];
+  if (button === 'dispose') return disposeAll(state, lanes);
   const facts = ctx.repos;
   if (!closedAvailable(lanes, button, facts)) return [{...state, armed: null, message: button === 'configure' ? 'no CLOSED group' : 'no CLOSED lane to remove'}, null];
   if (state.armed?.button !== button) {
@@ -455,6 +459,19 @@ export function closedButton(state: PanelState, button: ClosedButton, ctx: Conte
   const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes, facts);
   if (platform().utf8Bytes(message) > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
   return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
+}
+
+/** [dispose all worktrees]: every CLOSED lane with a kept worktree, as [remove all] takes every CLOSED lane: what the filter or the fold hides counts too. */
+function disposeAll(state: PanelState, lanes: readonly Lane[]): [PanelState, Effect | null] {
+  const kept = keptLanes(lanes);
+  const off = {...state, armed: null};
+  if (!kept.length) return [{...off, message: 'no closed lane has a kept worktree'}, null];
+  if (state.pending.has('closed:dispose')) return [{...off, message: 'already running'}, null];
+  if (state.armed?.button === 'dispose') return [{...off, message: ''}, {type: 'disposeWorktrees', lanes: kept}];
+  const seq = state.armSeq + 1;
+  const n = kept.reduce((sum, l) => sum + (l.kept_worktrees ?? 0), 0);
+  return [{...state, armed: {button: 'dispose', seq}, armSeq: seq,
+    message: `W again or a click on [confirm?] removes ${n} kept worktree${n === 1 ? '' : 's'}, only where no work would be lost; the lanes stay in CLOSED; Esc cancels`}, null];
 }
 
 /** The live orchestrators that can take the request of [set up epics], in order. */
@@ -484,6 +501,7 @@ export function effectTarget(e: Effect): string {
     case 'doneLane': return `done:${laneKey(e.lane)}`;
     case 'startLane': return `start:lane:${laneKey(e.lane)}`;
     case 'disposeWorktree': return `dispose:${laneKey(e.lane)}`;
+    case 'disposeWorktrees': return 'closed:dispose';
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
     case 'lifecycleMark': return `lifecycle:${e.event}:${laneKey(e.lane)}`;

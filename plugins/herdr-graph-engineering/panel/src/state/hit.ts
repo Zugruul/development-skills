@@ -139,8 +139,8 @@ function closedButtonAt(state: PanelState, line: number, col: number, ctx: Conte
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
-  const parts = target?.kind === 'more' && target.buttons ? closedButtonParts(target.buttons.remove, listWidth, 1 + moreText(target.hidden).length, closedMarksOf(state))
-    : target?.kind === 'closedbar' ? closedButtonParts(target.remove, listWidth, 0, closedMarksOf(state)) : [];
+  const parts = target?.kind === 'more' && target.buttons ? closedButtonParts(target.buttons, listWidth, 1 + moreText(target.hidden).length, closedMarksOf(state))
+    : target?.kind === 'closedbar' ? closedButtonParts(target, listWidth, 0, closedMarksOf(state)) : [];
   return parts.find((p) => col >= p.from && col < p.to)?.id ?? null;
 }
 
@@ -207,7 +207,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = target.buttons.find((x) => col >= x.from && col < x.to);
     return b ? () => update(state, b.intent, ctx) : null;
   }
-  // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
+  // CLOSED's [dispose all worktrees] [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);
   // SERVERS: a click on its header folds or unfolds the section, as on NEEDS YOU's

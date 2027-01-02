@@ -79,14 +79,14 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       return (
         <Box width={width} justifyContent="space-between">
           {text}
-          <ClosedButtons parts={closedButtonParts(row.buttons.remove, width, lead, closed ?? NO_CLOSED_MARKS)} />
+          <ClosedButtons parts={closedButtonParts(row.buttons, width, lead, closed ?? NO_CLOSED_MARKS)} />
         </Box>
       );
     }
     case 'closedbar':
       return (
         <Box width={width} justifyContent="flex-end">
-          <ClosedButtons parts={closedButtonParts(row.remove, width, 0, closed ?? NO_CLOSED_MARKS)} />
+          <ClosedButtons parts={closedButtonParts(row, width, 0, closed ?? NO_CLOSED_MARKS)} />
         </Box>
       );
     default:

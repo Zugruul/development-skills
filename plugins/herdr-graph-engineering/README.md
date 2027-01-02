@@ -294,7 +294,7 @@ The values are in one file for you alone (`~/.local/state/herdr-graph/setups/<id
 2. You merge the pull request on GitHub. With auto-merge on, the orchestrator merges it through `merge.sh`.
 3. The merged lane stays in **DONE**, with its worktree and its agent.
 4. You close the lane in the panel, or say it in the chat. With auto-close on, the engine closes it.
-5. The close closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**.
+5. The close closes the tabs and removes the worktree (never with `--force`). The branch stays. The lane moves to **CLOSED**. A worktree with work that is not saved elsewhere stays on disk. To remove such old worktrees later and keep the lanes in the list, press `W` twice in the panel (`[dispose all worktrees]`), or use `[dispose of worktree]` on one lane.
 
 Nothing is removed without your yes. The exception is auto-close, and only after its checks pass. Full detail: [How a lane ends](docs/lane-end.md).
 

@@ -62,6 +62,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'm': return {type: 'strip'};
     case 'M': return {type: 'stats'};
     case 'V': return {type: 'look'};
+    case 'W': return {type: 'closedButton', button: 'dispose'};
     case 'X': return {type: 'closedButton', button: 'all'};
     case 'K': return {type: 'closedButton', button: 'some'};
     case 'C': return {type: 'closedButton', button: 'configure'};
@@ -191,6 +192,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['i', '[dismiss] of the next move card: press twice (the first shows a red [confirm?]). The card of a lane stays away until its problem changes; the lane goes on as before'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],
   ['X K C', 'CLOSED (bottom right): [remove all], [remove some], [configure]; press twice (the first shows a red [confirm?]): the request goes to a live orchestrator, which asks you how many or the keep limit'],
+  ['W', 'CLOSED (bottom right): [dispose all worktrees], shown while a closed lane has a kept worktree; press twice (the first shows a red [confirm?]): removes the kept worktree of every closed lane, also of those the filter hides; one with unsaved or unpushed work, or with an agent in it, stays; every lane stays in CLOSED'],
   ['S', 'stop → done: a MONITORING lane writes its final report, then moves to DONE (open questions stay); an INGESTION lane moves to DONE, its files stay; a click on its [stop] or its [S stop → done] button too'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the lane flow map or the time view (run bars, lane states and post-PR steps on one axis, │ now), remembered · report tab: the outline · observability tab: the timeline sub-tab'],

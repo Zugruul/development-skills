@@ -442,7 +442,7 @@ async function readLater(run: Reload): Promise<boolean> {
 }
 
 /** The fields that the engine's summary of a closed lane (src/view.sh VIEW_SLIM_JQ) copies as they are and that tell one state of the lane from another. */
-const SAME = ['section', 'base_section', 'state', 'branch', 'owner', 'question_live', 'asks', 'attention', 'closed', 'close_id', 'epic', 'created', 'priority', 'state_since', 'finished', 'manual', 'queue', 'next_step', 'waiting_merge'] as const satisfies readonly (keyof Lane)[];
+const SAME = ['section', 'base_section', 'state', 'branch', 'owner', 'question_live', 'asks', 'attention', 'closed', 'close_id', 'kept_worktrees', 'epic', 'created', 'priority', 'state_since', 'finished', 'manual', 'queue', 'next_step', 'waiting_merge'] as const satisfies readonly (keyof Lane)[];
 /** The fields that it cuts to 200 characters. */
 const CUT = ['idea', 'why', 'question'] as const satisfies readonly (keyof Lane)[];
 

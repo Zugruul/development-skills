@@ -87,6 +87,7 @@ function mockLine(effect: Effect): string {
       case 'doneLane': return `mock: asked ${effect.lane.owner} to mark ${effect.lane.lane} done`;
       case 'startLane': return `mock: lane.sh set --lane ${effect.lane.lane} --key after --value now`;
       case 'disposeWorktree': return `mock: engine.sh dispose-worktree --lane ${effect.lane.lane} --yes`;
+      case 'disposeWorktrees': return `mock: engine.sh dispose-worktree for ${effect.lanes.length} CLOSED lanes`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
@@ -174,6 +175,23 @@ interface RunResult {
 }
 
 const TIMEOUT_MS = 120_000;
+
+/** Why engine.sh dispose-worktree keeps a checkout (its worktree_kept and dispose_checkout), in short words. */
+const KEPT_WHY: readonly (readonly [RegExp, string])[] = [
+  [/: the checkout has uncommitted changes/, 'unsaved changes'],
+  [/: \d+ commit\(s\) not pushed/, 'unpushed commits'],
+  [/: ignored files that are not build output/, 'ignored files'],
+  [/: agent .* works in it|: lane .* records the same checkout/, 'in use'],
+];
+/** The reasons of the kept checkouts ("<path>: <why>"): one reason alone, several with their counts. */
+function keptWhy(kept: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const k of kept) {
+    const why = KEPT_WHY.find(([re]) => re.test(k))?.[1] ?? 'other reason';
+    counts.set(why, (counts.get(why) ?? 0) + 1);
+  }
+  return counts.size === 1 ? [...counts.keys()].join('') : [...counts].map(([why, n]) => `${n} ${why}`).join(', ');
+}
 
 /** A ~/ path with ~ as the home folder; any other target as it is. */
 function expandHome(target: string, home: string | undefined): string {
@@ -411,6 +429,13 @@ export function realEffects(opt: RealEffectsOptions): Effects {
     });
 
   const script = (name: string, args: readonly string[]): Promise<RunResult> => run('bash', [join(opt.scriptsDir, name), ...args]);
+  /** engine.sh dispose-worktree of a CLOSED lane: the folders it removed, those it kept ("<path>: <why>"), and why it failed ('' when it did not). */
+  const disposeWorktree = async ({lane, root}: Lane): Promise<{readonly removed: readonly string[]; readonly kept: readonly string[]; readonly failed: string}> => {
+    const {code, out} = await script('engine.sh', ['dispose-worktree', '--repo', root, '--lane', lane, '--yes']);
+    const said = (start: string): string[] => out.split('\n').filter((l) => l.startsWith(start)).map((l) => cleanText(l.slice(start.length)));
+    const kept = said('KEPT ');
+    return {removed: said(`WORKTREE REMOVED ${lane}: `), kept, failed: code !== 0 && !kept.length ? lastLine(cleanText(out)) || `exit ${code}` : ''};
+  };
   /**
    * Every Herdr call of the panel (multi-server P1): hx.sh checks the storage epoch at this moment
    * (a later one: exit 9, PLUGIN TOO OLD, no call) and runs herdr on the one endpoint hx picks.
@@ -634,13 +659,29 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'disposeWorktree': {
           // confirmed in the panel; the script checks the checkout and never forces: KEPT <path>: <why> (exit 6)
-          const {lane, root} = effect.lane;
-          const {code, out} = await script('engine.sh', ['dispose-worktree', '--repo', root, '--lane', lane, '--yes']);
-          const said = (start: string): string[] => out.split('\n').filter((l) => l.startsWith(start)).map((l) => cleanText(l.slice(start.length)));
-          const kept = said('KEPT ');
-          if (code !== 0) return bad(kept.length ? `worktree of ${lane} not removed: ${kept.join('; ')}` : `could not remove the worktree of ${lane}: ${lastLine(cleanText(out)) || `exit ${code}`}`);
-          const removed = said(`WORKTREE REMOVED ${lane}: `);
+          const {lane} = effect.lane;
+          const {removed, kept, failed} = await disposeWorktree(effect.lane);
+          if (kept.length) return bad(`worktree of ${lane} not removed: ${kept.join('; ')}`);
+          if (failed) return bad(`could not remove the worktree of ${lane}: ${failed}`);
           return ok(removed.length ? `removed ${removed.join(', ')}; the branch stays` : `${lane} has no worktree left: nothing to remove`);
+        }
+        case 'disposeWorktrees': {
+          // one lane after the other, by the command of the single button: a lane that refuses does not stop the next one
+          let removed = 0;
+          let gone = 0;
+          const kept: string[] = [];
+          const failed: string[] = [];
+          for (const lane of effect.lanes) {
+            const r = await disposeWorktree(lane);
+            removed += r.removed.length;
+            kept.push(...r.kept);
+            if (r.failed) failed.push(`${lane.lane}: ${r.failed}`);
+            else if (!r.removed.length && !r.kept.length) gone += 1;
+          }
+          const more = [...(kept.length ? [`${kept.length} skipped: ${keptWhy(kept)}`] : []), ...(gone ? [`${gone} already gone`] : []),
+            ...(failed.length ? [`${failed.length} failed: ${failed[0]}`] : [])];
+          const text = `disposed ${removed} worktree${removed === 1 ? '' : 's'}${more.length ? ` (${more.join('; ')})` : ''}`;
+          return failed.length ? bad(text) : ok(text);
         }
         case 'dismiss': {
           const {target} = effect;

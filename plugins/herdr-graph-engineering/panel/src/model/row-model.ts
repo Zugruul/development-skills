@@ -25,16 +25,25 @@ export type Dismiss =
   | {readonly kind: 'card'; readonly key: string; readonly id: string}
   | {readonly kind: 'none'; readonly key: string};
 
-/** The CLOSED section's buttons: [remove all] (X), [remove some] (K), [configure] (C). */
-export type ClosedButton = 'all' | 'some' | 'configure';
+/** The CLOSED section's buttons: [dispose all worktrees] (W), [remove all] (X), [remove some] (K), [configure] (C). */
+export type ClosedButton = 'dispose' | 'all' | 'some' | 'configure';
+/** Which CLOSED buttons the lanes in view give beside [configure]: the remove pair (a CLOSED lane), [dispose all worktrees] (one with a kept worktree). */
+export interface ClosedHave {
+  readonly remove: boolean;
+  readonly dispose: boolean;
+}
 /** The marks of the CLOSED buttons: the armed one, and each one's running or last outcome. */
 export interface ClosedMarks {
   readonly armed: ClosedButton | null;
   readonly state: (b: ClosedButton) => 'pending' | 'ok' | 'fail' | null;
 }
 
-/** Whether a CLOSED button acts on the lanes in view: remove needs a CLOSED lane, configure a CLOSED header. */
+/** The CLOSED lanes with a kept worktree, by the engine's record (view.json kept_worktrees), also those that the filter or the fold hides. */
+export const keptLanes = (lanes: readonly Lane[]): readonly Lane[] => lanes.filter((l) => l.section === 'closed' && (l.kept_worktrees ?? 0) > 0);
+
+/** Whether a CLOSED button acts on the lanes in view: remove needs a CLOSED lane, dispose one with a kept worktree, configure a CLOSED header. */
 export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?: RepoFacts): boolean {
+  if (b === 'dispose') return keptLanes(lanes).length > 0;
   if (lanes.some((l) => l.section === 'closed')) return true;
   return b === 'configure' && keepSeen(lanes, repos).hint !== null;
 }
@@ -73,11 +82,11 @@ export type Row =
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string; readonly conflict?: true}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly open?: string}
-  /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts); remove: a CLOSED lane is in view. */
-  | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: {readonly remove: boolean}}
+  /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts). */
+  | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: ClosedHave}
   /** The CLOSED buttons on a line of their own, right-aligned, at the bottom of the section: all lanes
    * show (no "more" line), or the "more" line has no room for them. */
-  | {readonly kind: 'closedbar'; readonly id: string; readonly remove: boolean}
+  | ({readonly kind: 'closedbar'; readonly id: string} & ClosedHave)
   /** The column titles under the MONITORING or INGESTION header (model/monitor-cells.ts monitorHead,
    * model/ingest-cells.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
