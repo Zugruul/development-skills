@@ -22,6 +22,7 @@ data model/node-file.ts
 data model/fixture.ts
 data model/start-message.ts
 data model/requests.ts
+data model/address-all.ts
 data model/file-refs.ts
 data model/facts.ts
 data model/monitor.ts

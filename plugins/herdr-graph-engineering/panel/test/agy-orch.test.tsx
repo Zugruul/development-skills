@@ -7,10 +7,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {after, test} from 'node:test';
+import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
+import {splitWidth} from '../src/model/layout.js';
+import {createRowsCache} from '../src/model/rows-cache.js';
 import {startMessage, type StartItem} from '../src/model/start-message.js';
 import type {Lane} from '../src/model/types.js';
 import {realEffects} from '../src/source/effects.js';
+import {sessionNeeds} from '../src/source/live-source.js';
+import {contextFor} from '../src/state/context.js';
+import {INITIAL, update} from '../src/state/hit.js';
 
 const root = mkdtempSync(join(tmpdir(), 'panel-agy-orch-'));
 after(() => rmSync(root, {recursive: true, force: true}));
@@ -141,6 +147,27 @@ test('every other panel-to-orchestrator send recovers an unnamed agy orchestrato
     assert.equal(res.ok, true, `${c.name}: ${res.message}`);
     assert.equal(readState().agents['orch']?.name, 'graph', `${c.name}: renamed`);
     assert.ok((readState().agents['orch']?.last_prompt ?? '').length > 0, `${c.name}: delivered`);
+  }
+});
+
+test('addressAll: key N sends a grouped need and a lane question to an agy orchestrator, named or not, in one message', async () => {
+  const session = {pane: 'w8:pJA', orchestrator: 'graph', needs: [{id: 1280, person: 'access', title: '4 action items from lane arc-rivals-init', text: 'The report', group: true, prompts: ['a', 'b', 'c', 'd']}]};
+  const lanes = [{...lane('checkout-retry'), owner: 'graph'}];
+  const snap = {...FIXTURE, needs: sessionNeeds('graph', JSON.stringify(session)), lanes};
+  const ctx = contextFor(INITIAL, {snap, lanes: new Map(lanes.map((l) => [laneKey(l), l])), columns: 120, paneRows: 40, listWidth: splitWidth(120).list, rowsFor: createRowsCache()});
+  const [, effect] = update(INITIAL, {type: 'addressAll'}, ctx);
+  assert.ok(effect?.type === 'addressAll');
+  const message = effect.sends[0]?.message ?? '';
+  assert.match(message, /^Address all NEEDS YOU items v1\n/);
+  assert.match(message, /#1280 4 action items from lane arc-rivals-init/);
+  for (const name of ['graph', null]) {
+    setup({orch: {name, agent: 'agy', agent_status: 'idle', pane_id: 'w8:pJA', tab_id: 'w8:t11', workspace_id: 'w8'}});
+    writeFileSync(join(sessions, 'graph.json'), JSON.stringify(session));
+    const res = await fx.run(effect);
+    assert.equal(res.ok, true, res.message);
+    assert.match(res.message, /^address all: \d+ items sent to graph$/);
+    assert.equal(readState().agents['orch']?.name, 'graph');
+    assert.equal(readState().agents['orch']?.last_prompt, message, 'the whole message arrived');
   }
 });
 

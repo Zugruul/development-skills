@@ -47,7 +47,7 @@ export type Row =
   /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
   /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
-     /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
+     /** NEEDS YOU: [N address all] has no item to send (model/address-all.ts): it does not show. */ readonly addressOff?: boolean;
      readonly closed?: {readonly keep: string | null}; readonly needs?: SectionFold;
      /** NEEDS YOU folded while no card is drawn (m, a short pane): the current item, shown on the header in place of "on the card above". */ readonly item?: string;
      /** INGESTION: its column titles, at their columns (model/ingest-cells.ts ingestHead), drawn after the title. */ readonly cols?: string}

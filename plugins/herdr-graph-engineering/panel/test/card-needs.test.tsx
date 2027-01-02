@@ -95,7 +95,7 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   const lines = cardText(INITIAL);
   assert.equal(lines.length, 5, 'two or more need you: the also: line, then the rule (the id stands beside the Reason)');
   assert.match(lines[3] ?? '', /^▌ also: ● Bump the version/);
-  assert.match(lines[3] ?? '', /\[N address all \(3\)\]$/, '[N address all (3)] in the place of "then 1 more"');
+  assert.match(lines[3] ?? '', /\[N address all \(2\)\]$/, '[N address all (2)] in the place of "then 1 more": the [send] item is not sent, so not counted');
   assert.match(cardText(run(INITIAL, SHIFT_R)).find((l) => l.startsWith('▌ also:')) ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
   const two: ViewSnapshot = {...SNAP, needs: [need(2, 'Bump the version')]};
   assert.match(cardText(INITIAL, two)[3] ?? '', /^▌ also: checkout-retry/);
