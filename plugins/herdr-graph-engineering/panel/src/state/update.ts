@@ -24,6 +24,7 @@ import {handTarget, laneNeedsStart, needsTarget, reportFiles, type Button} from 
 import {PANE_LINK, type Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
+import {addressItems, laneItem, needItem, requestItem, type OwnedItem} from '../model/address-all.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {fileButtonList, fileTarget} from '../model/file-refs.js';
@@ -740,7 +741,7 @@ export function focusOf(row: Extract<Row, {kind: 'title'}>): Effect | null {
 
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
-  const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
+  const go = ({item, owner}: OwnedItem): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
   // [open]: a ui-design hub decision (a ui request) opens its lane's hub page
   if (row?.kind === 'title' && row.open !== undefined) return [state, {type: 'openUrl', url: row.open}];
   if (row?.kind === 'title' && row.ref?.kind === 'block') return [{...state, message: PANE_ONLY}, null];
@@ -748,9 +749,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     const l = ctx.lanes.get(row.dismiss.key);
     const r = l ? findRequest(l, row.ref) : undefined;
     if (!l || !r) return [{...state, message: 'that request is gone'}, null];
-    if (r.ref.kind === 'question') return go({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
-    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
-    return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
+    const it = requestItem(l, r);
+    return it ? go(it) : [{...state, message: PANE_ONLY}, null];
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     if (row.dismiss.alert) {
@@ -765,53 +765,26 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     if (!n) return [{...state, message: 'that item is gone'}, null];
     // a prepared terminal: the user acts in its pane, no orchestrator can
     if (n.terminal !== undefined) return [state, focusOf(row)];
-    const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
-    return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
-      title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
+    return go(needItem(n, ctx.lanes.values()));
   }
   if (lane && laneNeedsStart(lane)) {
     if (state.handed.has(needsTarget(laneKey(lane)))) return [{...state, message: `${lane.owner} has it already: nothing sent again`}, null];
-    // no open request: the lane's own reasons (a blocked node, manual, a note)
-    const text = [lane.question, ...lane.attention].filter(Boolean).join('\n');
-    return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
+    return go(laneItem(lane));
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
 }
 
 /**
- * [address all]: every open NEEDS YOU item, the same items [start] sends one by one, grouped by the
- * orchestrator that owns it, one message per orchestrator. An orchestrator entry with a prompt (a
- * slash command only the user can type, or a grouped need's [send] lines) is left for the user.
+ * [address all]: every open NEEDS YOU item that [start] hands to an orchestrator (model/address-all.ts),
+ * grouped by the orchestrator that owns it, one message per orchestrator. What only the user can do
+ * (a [send] prompt, a terminal, a pane, the hub) is left for the user.
  */
 export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
+  const all = addressItems(ctx.needs ?? [], ctx.lanes.values());
   const byOwner = new Map<string, StartItem[]>();
-  let ownerless = 0;
-  const add = (item: StartItem, owner: string | undefined): void => {
-    if (!owner) { ownerless++; return; }
-    byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
-  };
-  for (const n of ctx.needs ?? []) {
-    // a panel alert is information for the user, and a prepared terminal waits for the user's own Enter: no orchestrator addresses them
-    if (n.prompts.length || n.group || n.alert || n.terminal !== undefined) continue;
-    const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
-    add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
-      title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? n.session);
-  }
-  for (const l of ctx.lanes.values()) {
-    if (l.section !== 'needs') continue;
-    const reqs = openRequests(l);
-    for (const r of reqs) {
-      // a ui-design hub decision is the user's own pick on the hub: no orchestrator addresses it
-      // and an agent that waits in its own pane (a refused action, a permission prompt) waits for the user alone
-      if (r.ref.kind === 'ui' || r.ref.kind === 'block') continue;
-      if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
-      else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
-      else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
-    }
-    if (!reqs.length) add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: [l.question, ...l.attention].filter(Boolean).join('\n'), since: l.state_since}, l.owner);
-  }
-  if (!byOwner.size) return [{...state, message: ownerless ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : buttonOff({act: 'address', count: 0})}, null];
+  for (const {owner, item} of all) if (owner) byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
+  if (!byOwner.size) return [{...state, message: all.length ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : buttonOff({act: 'address', count: 0})}, null];
   const sends = [...byOwner].map(([owner, items]) => ({owner, count: items.length, message: addressAllMessage(items, now)}));
   return [state, {type: 'addressAll', sends}];
 }

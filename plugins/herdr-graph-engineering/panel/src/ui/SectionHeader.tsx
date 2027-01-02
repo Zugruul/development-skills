@@ -14,7 +14,7 @@ interface Props {
 
 /**
  * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end; NEEDS YOU
- * has [N address all] left of them, grey when no item is for an orchestrator. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
+ * has [N address all] left of them, not shown when no item is for an orchestrator. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
  */
 export const SectionHeader = memo(function SectionHeader({row, width, selected = false}: Props) {
   if (row.section === 'closed') {
@@ -48,7 +48,7 @@ export const SectionHeader = memo(function SectionHeader({row, width, selected =
       </Box>
       {(buttons.length > 0 || all) && (
         <Text>
-          {all && <Text><ButtonText text={all.text} off={row.addressOff === true} />{buttons.length > 0 ? ' ' : ''}</Text>}
+          {all && <Text><ButtonText text={all.text} />{buttons.length > 0 ? ' ' : ''}</Text>}
           {buttons.map((b) => <ButtonText key={b.text} text={b.text} />)}
         </Text>
       )}
