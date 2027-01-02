@@ -307,16 +307,18 @@ background_work() { # client kind, screen text -> 0 when it does
 
 # agy_box SCREEN: 0 when agy shows its input box, or when nothing could be read of the screen. The box is
 # at the bottom: a ">" right under a rule (a "❯" is the prompt of a shell), only the indented lines of a
-# draft, a closing rule, then at most two footer lines. An earlier prompt in the transcript has the same
-# ">" under a rule, but the answer follows it; a menu item or an answer after the closing rule is no footer
+# draft, a closing rule, the list of its running tasks with a rule of its own (if any), then at most two
+# footer lines. An earlier prompt in the transcript has the same ">" under a rule, but the answer follows it; a menu item or an answer after the closing rule is no footer
 agy_box() {
     [ -z "${1//[[:space:]]/}" ] || awk '
         { line = ($0 ~ /^──────────/) }
         rule && /^>( |$)/ { at = "draft"; rule = 0; next }
-        at == "draft" { if (line) { at = "footer"; n = 0 } else if (NF && !/^  /) at = ""; rule = line; next }
-        at == "footer" && NF { if (line || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
+        at == "draft" { if (line) { at = "footer"; n = t = 0 } else if (NF && !/^  /) at = ""; rule = line; next }
+        at == "footer" && !n && t < 2 && /^[ \t]*(●|○) \[[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\] / { t = 1; rule = 0; next }
+        at == "footer" && t == 1 && line { t = 2; rule = 1; next }
+        at == "footer" && NF { if (line || t == 1 || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
         { rule = line }
-        END { exit (at != "footer") }' <<<"$1"
+        END { exit (at != "footer" || (t && !n)) }' <<<"$1"
 }
 # agy_busy SCREEN: 0 when agy goes on by itself though Herdr says idle: a subagent of it runs (the last
 # line), or a text waits in its queue. A task alone, such as a server, does not count: agy takes a text

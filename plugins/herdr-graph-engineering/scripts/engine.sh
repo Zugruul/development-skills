@@ -5070,6 +5070,8 @@ rerun_stale() {
 # In planning, working and reviewing the age alone is no cause while the running node's agent works
 # (Herdr status working): no DO line and no question. An answered stuck question is not asked
 # again for the same run of that node until its agent stops (Herdr status idle, done or blocked).
+# An agent that ended with a question did its part: no ping and no decide stuck, but DO <lane> answer
+# <node>, until it is answered (the view puts that question under NEEDS YOU at the same limit).
 # Test only: HERDR_GRAPH_TEST_SKEW=seconds is added to the clock these ages are read with, so a test
 # moves time forward without a real sleep (default 0).
 steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
@@ -5181,9 +5183,23 @@ stuck() {
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($noted | not) and ($now - $start) >= $clock
                  and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
               then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\(if $st == "planning" then " (planning)" else "" end)\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
-    local kind a b c action agent node steered
+    local kind a b c action agent node steered asks=""
+    # the running node whose agent asked and waits for the answer, when it is the one a ping would go to
+    case "$st" in planning | working | reviewing)
+        view_entry "$n" "{}"
+        case "$VE" in *'"kind":"question"'*)
+            asks="$(jq -r --argjson v "$VE" '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""
+                | select(. as $n | any(($v.nodes // [])[]; .node == $n and .drift.kind == "question"))' <<<"$lj" 2>/dev/null)" ;;
+        esac ;;
+    esac
     while IFS=$'\t' read -r kind a b c; do
         steered=""
+        if [ -n "$asks" ] && [ "$kind" != advice ]; then
+            # the action has no age: the same line at each tick is one event
+            stuck_held "$r" "$n" "$lj" "$(jq -r --arg s "$st" '.[$s] // 3600' <<<"$lim")" ||
+                printf 'DO %s answer %s: its agent ended with a question and waits; read it (status.sh), decide it, record it (decide.sh add), answer the agent\n' "$n" "$asks"
+            continue
+        fi
         # the age alone says nothing while the running node's agent works (Herdr status working),
         # and an answered stuck question is not asked again for the same run until the agent stops
         # (Herdr status idle, done or blocked)

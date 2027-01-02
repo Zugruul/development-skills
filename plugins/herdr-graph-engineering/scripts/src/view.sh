@@ -768,10 +768,18 @@ view_build() {
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
+    # the open question events (src/events.sh) and the stuck limits (as engine.sh stuck_lim): overdue
+    local qev qlim
+    qev="$(cat "$(session_dir)"/*.events.json 2>/dev/null | jq -cs '[.[] | .open? // {} | .[] | select(.reason == "question" and .drift == true)
+        | {repo, lane, node, run: (.run // ""), ref: (.ref // ""), stamp: (.stamp // ""), first_seen, acked: (.acked == true)}]' 2>/dev/null)" || qev='[]'
+    qlim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, monitoring: 3600}
+        + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})
+        | {planning, working, reviewing, monitoring}' 2>/dev/null)" || qlim=""
+    [ -n "$qlim" ] || qlim='{}'
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s,"terms":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)" "$(open_terminals_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s,"terms":%s,"qev":%s,"qlim":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)" "$(open_terminals_json)" "${qev:-[]}" "$qlim") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$PERSON_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ$ASK_WORDS_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden, terms: $terms, qev: $qev, qlim: $qlim} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$PERSON_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ$ASK_WORDS_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -800,6 +808,15 @@ view_build() {
             | $f + (if ($r | test("^/\\S+$")) and (any($f[]; .path == $r) | not) then [{path: $r, kind: "file"}] else [] end);
         # an agent that asks with no words at all is no item of the user: the orchestrator writes its question
         def wordless: .drift.kind == "question" and (.drift | ask_words) == "";
+        # an agent ended with a question, and the stuck limit of the lane state passed with no answer, no ack of the
+        # orchestrator and no recorded question for it: it waits for the user now, whatever reason it names
+        def overdue($l): . as $x | ($qlim[$l.state // "working"]) as $lim
+            | [$qev[] | select(.repo == $l.root and .lane == $l.lane and .node == $x.node and .run == $x.run and .ref == ($x.drift.ref // ""))] as $e
+            | (($x.drift.stamp // "" | tonumber? // fromdateiso8601?) // ([$e[].first_seen | numbers] | min) // ($x.drift.at // "" | fromdateiso8601?)) as $from
+            | .drift.kind == "question" and $lim != null and $from != null and $clock - $from > $lim and ($l.paused // null) == null
+              and (wordless | not) and (any($e[]; .acked and .stamp == ($x.drift.stamp // "")) | not)
+              and (any(($l.questions // [])[]; .answer == null and .node == $x.node and ((.kind // "") | IN("close", "advice") | not)) | not)
+              and (((.drift.ask // "") | startswith("NEED DATA:")) and any(($l.data_requests // [])[]; .node == $x.node) | not);
         # how often a lane went back to node $n (run again after it ended), and the last reason
         # its history gives: a failure, a review asking for changes, or the note of the new run
         def rounds($n):
@@ -1121,8 +1138,8 @@ view_build() {
              else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
           # a live question of an agent that names a reason (NEED ACCESS: ...; src/person.sh); each other one is answered
-          # by the orchestrator, as is a refused action (the engine tells the agent to leave it out)
-          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and ((.drift.ask // "") | test("(^[^A-Za-z]*|\\([0-9]+\\) )NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b"))) as $user_ask
+          # by the orchestrator, as is a refused action (the engine tells the agent to leave it out), until it is overdue
+          | any($nodes[]; .drift.kind == "question" and ask_shown($l) and (((.drift.ask // "") | test("(^[^A-Za-z]*|\\([0-9]+\\) )NEED (ACCESS|CALL|MONEY|SECRET|FINAL|LIMIT|DATA)\\b")) or overdue($l))) as $user_ask
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
           # question for the user, a permission prompt or a blocked node needs the user too
           # a file in closed/ is closed whatever its state; else closed > done > merged > needs >

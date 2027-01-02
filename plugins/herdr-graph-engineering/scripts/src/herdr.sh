@@ -327,12 +327,16 @@ screen() { # target source lines
 
 # Whether the client's input box on this screen (with its styles) is recognisably empty: the last
 # prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule;
-# agy's sits between two rules at the bottom, above at most two footer lines.
+# agy's sits between two rules at the bottom, above at most two footer lines. While tasks run, agy lists
+# them ("● [20:41:45] ... running") and one more rule between the box and that footer.
 # Anything else (a draft, a dialog, an unknown screen) is not: unsure means no push.
 box_empty() { # screen text with ANSI styles, client kind
     printf '%s' "$1" | jq -Rse --arg kind "$2" '
         def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
         def undim: gsub("\u001b\\[2m.*?(\u001b\\[(0|22)?m|$)"; "");
+        # the lines below the box of agy without its task list: only task lines, a rule, then a footer
+        def untask: (map(test("^[ \\t]*(●|○) \\[[0-9]{2}:[0-9]{2}:[0-9]{2}\\] ")) | index(false)) as $n
+            | if ($n // 0) > 0 and length > $n + 1 and (.[$n] | test("^──────────")) then .[($n + 1):] else . end;
         [split("\n")[]] as $lines
         | if $kind == "agy" then
               ([range(0; $lines | length) as $i | select(($lines[$i] | plain | test("^[>❯]( |$)"))
@@ -340,7 +344,7 @@ box_empty() { # screen text with ANSI styles, client kind
               | $at != null
                 and ($lines[$at] | undim | plain | test("^[>❯][\\s\u00a0]*$"))
                 and (($lines[$at + 1] // "") | plain | test("^──────────"))
-                and ([$lines[($at + 2):][] | plain | select(test("\\S"))] as $foot
+                and (([$lines[($at + 2):][] | plain | select(test("\\S"))] | untask) as $foot
                      | ($foot | length) <= 2
                        and all($foot[]; (test("^──────────") or test("^[ \\t]*([0-9]+[.)]|>|❯|›|●|○)")) | not))
           else
@@ -360,10 +364,12 @@ box_text() { # screen text with ANSI styles, client kind
         awk '
             { l = ($0 ~ /^──────────/) }
             r && /^[>❯]( |$)/ { at = "draft"; r = 0; next }
-            at == "draft" { if (l) { at = "footer"; n = 0 } else if (NF && !/^  /) at = ""; r = l; next }
-            at == "footer" && NF { if (l || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
+            at == "draft" { if (l) { at = "footer"; n = t = 0 } else if (NF && !/^  /) at = ""; r = l; next }
+            at == "footer" && !n && t < 2 && /^[ \t]*(●|○) \[[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\] / { t = 1; r = 0; next }
+            at == "footer" && t == 1 && l { t = 2; r = 1; next }
+            at == "footer" && NF { if (l || t == 1 || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
             { r = l }
-            END { exit (at != "footer") }' <<<"$p" && ! box_empty "$1" agy
+            END { exit (at != "footer" || (t && !n)) }' <<<"$p" && ! box_empty "$1" agy
         return
     fi
     # shellcheck disable=SC2001  # a pattern with a class and a repeat
