@@ -30,6 +30,7 @@ import {epicsFocus} from './epics.js';
 import {chosenNode, cursorIndex, isTextPopup, NO_EXTENT, selectedLane, SETUP_TARGET, AFK_OFF_TARGET, setupOff, type Extent, type PanelState} from './update.js';
 import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveId, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
 import {ADDRESS_ALL_TARGET, alsoOf, CARD_FULL_ROWS, cardLines, cardRows, reasonRows, sideExtraRows, type CardLine} from '../model/next-move-cells.js';
+import {addressCount} from '../model/address-all.js';
 import {afkInColumn, afkLayout, afkSide, afkSideRows, withAfkCard} from '../model/afk-card-cells.js';
 import {afkDigest, afkTargets} from '../model/afk.js';
 import type {ReasonLink} from '../model/reason.js';
@@ -122,6 +123,9 @@ export const TOP_TAB_ROWS = 1;
 /** The open lanes and the rows of the epics screen, kept: a move of its cursor changes neither. */
 const openLanes = keepLast(2, openFirst);
 const epicsView = keepLast(2, epicsScreen);
+
+/** The count of the card's [N address all], once per snapshot: a key press does not read every lane again. */
+const addressable = keepLast(2, (snap: ViewSnapshot, lanes: ReadonlyMap<string, Lane>) => addressCount(snap.needs, lanes.values()));
 
 /** The rows of the monitors above the table, and what the cursor stops at there; kept too. */
 const epicsMonitors = keepLast(2, (snap: ViewSnapshot, lanes: ReadonlyMap<string, Lane>, flipped: ReadonlySet<string>, filter: string, width: number) => {
@@ -221,7 +225,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom || serverRow !== null);
   const server = serverRow && layout.detail ? serverPart(state, serverRow, layout.detail) : null;
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen, serversOpen: state.serversOpen});
-  let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
+  let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressCount: addressable(inp.snap, inp.lanes), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
     buttons, ...(afk.place === 'side' ? {side: afkSide(afkOffGrey, digest)} : {})}, afk.mainWidth, afk.place === 'side' ? afk.rows : baseH) : []};
   if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, afkOffGrey, digest)};
   const su = inp.snap.standup;

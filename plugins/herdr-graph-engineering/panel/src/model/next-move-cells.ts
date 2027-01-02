@@ -176,11 +176,10 @@ export function sideExtraRows(m: Move, links: Links, buttons: readonly CardButto
   return n - plain.length + more;
 }
 
-/** The also: line's item: the NEEDS YOU item after the card's (its name, since when), how many more come after it, and how many NEEDS YOU items there are. */
+/** The also: line's item: the NEEDS YOU item after the card's (its name, since when) and how many more come after it. */
 export interface CardAlso {
   readonly move: Move;
   readonly more: number;
-  readonly count: number;
 }
 
 /** The also: line of the card on move `index`: the tier 1 move after it (wrapping), else the first; null with fewer than two tier 1 moves. */
@@ -189,7 +188,7 @@ export function alsoOf(ms: readonly Move[], index: number): CardAlso | null {
   if (t1.length < 2) return null;
   const at = t1.indexOf(ms[index] as Move);
   const move = (at >= 0 ? t1[(at + 1) % t1.length] : t1[0]) as Move;
-  return {move, more: t1.length - (at >= 0 ? 2 : 1), count: t1.length};
+  return {move, more: t1.length - (at >= 0 ? 2 : 1)};
 }
 
 /** What the card shows: the moves, the current one and its buttons, the snapshot's now; and for the empty line the filter and the working lanes. */
@@ -207,6 +206,8 @@ export interface CardView {
   readonly links?: ReadonlyMap<string, ReasonLink>;
   /** The mark of [N address all] on the also: line ("…" while it runs, ✓ or ✗ after): label in, button text out (model/targets.ts markedLabel). */
   readonly addressAll?: (label: string) => string;
+  /** How many items [N address all] sends (model/address-all.ts addressCount); 0 or missing: the also: line has no button. */
+  readonly addressCount?: number;
   /** The AFK lines (model/afk-card-cells.ts afkSide), one a row, right-aligned in the right column under the counter and the id. */
   readonly side?: readonly CardSeg[];
 }
@@ -368,12 +369,14 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const lead = '▌ also: ';
   const name = `${also.move.name}${alsoAge ? ` · ${alsoAge}` : ''}`;
   // [N address all (8)] at the right, where "then N more" was: with the count while the name still fits whole, else
-  // without it while some of the name fits, else none (key N still works)
+  // without it while some of the name fits, else none (key N still works);
+  // none too when no item is for an orchestrator
   const mark = view.addressAll ?? ((label: string): string => `[${label}]`);
-  const withCount = mark(`${ADDRESS_ALL_LABEL} (${also.count})`);
+  const count = view.addressCount ?? 0;
+  const withCount = mark(`${ADDRESS_ALL_LABEL} (${count})`);
   const plain = mark(ADDRESS_ALL_LABEL);
   const alsoW = 2 + avail;
-  const all = lead.length + name.length + 1 + withCount.length <= alsoW ? withCount : lead.length + Math.min(name.length, 12) + 1 + plain.length <= alsoW ? plain : '';
+  const all = !count ? '' : lead.length + name.length + 1 + withCount.length <= alsoW ? withCount : lead.length + Math.min(name.length, 12) + 1 + plain.length <= alsoW ? plain : '';
   const what = fit(name, Math.max(0, alsoW - lead.length - all.length - (all ? 1 : 0)));
   const gap = Math.max(1, alsoW - lead.length - what.length - all.length);
   const allIntent: Intent = {type: 'addressAll'};

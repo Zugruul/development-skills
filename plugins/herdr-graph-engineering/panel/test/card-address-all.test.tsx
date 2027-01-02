@@ -1,5 +1,5 @@
 // [N address all] on the next move card: at the right of the also: line, where "then N more" was, only with
-// two or more NEEDS YOU items, with the count while it fits. A press sends the same one message per
+// two or more NEEDS YOU items, with the count of what it sends while it fits. A press sends the same one message per
 // orchestrator as the NEEDS YOU header's [N address all], with an items: line that names every item by its
 // id, title and source; a second press while it runs sends nothing.
 import assert from 'node:assert/strict';

@@ -12,6 +12,7 @@ import {SECTION_COLOR} from './tones.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
+import {addressCount} from './address-all.js';
 import {laneReason, openRequests, refKey, requestLine, saidByBlock} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
 import {checkFailed, checkFailedLine} from './monitor-check.js';
@@ -235,27 +236,25 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
   });
 }
 
-/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert, a terminal, a decision of the ui-design hub or an agent that waits in its own pane. */
-function addressable(snap: ViewSnapshot): boolean {
-  return snap.needs.some((n) => !n.prompts.length && !n.group && !n.alert && n.terminal === undefined)
-    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui' && r.ref.kind !== 'block')); });
-}
-
 /** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
 export const ADDRESS_ALL_MARK = '[N address all]';
 /** The [collapse] [expand] labels a header has, in order. */
 function foldMarks(row: Extract<Row, {kind: 'header'}>): {readonly open: boolean; readonly text: string}[] {
   return [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
 }
+/** Whether a header shows [N address all]: NEEDS YOU, with an item to send, and wide enough. */
+function showsAddressAll(row: Extract<Row, {kind: 'header'}>, width: number): boolean {
+  return row.section === 'needs' && row.addressOff !== true && headerMin(row).length + 1 + ADDRESS_ALL_MARK.length <= width;
+}
 /** The columns the fold labels of a non-CLOSED header take at the right end, or 0 when they do not fit (NEEDS YOU: next to [address all]). */
 function foldWidth(row: Extract<Row, {kind: 'header'}>, width: number): number {
   const len = foldMarks(row).reduce((n, m) => n + m.text.length, 0);
-  const all = row.section === 'needs' && headerMin(row).length + 1 + ADDRESS_ALL_MARK.length <= width ? ADDRESS_ALL_MARK.length + 1 : 0;
+  const all = showsAddressAll(row, width) ? ADDRESS_ALL_MARK.length + 1 : 0;
   return len && headerLeft(row).length + 1 + all + len <= width ? len : 0;
 }
-/** The columns of the NEEDS YOU header's [address all] (left of [collapse][expand], else right-aligned at `width`), or null: another header, or too narrow. */
+/** The columns of the NEEDS YOU header's [address all] (left of [collapse][expand], else right-aligned at `width`), or null: another header, no item to send (addressOff), or too narrow. */
 export function addressAllButton(row: Extract<Row, {kind: 'header'}>, width: number): {readonly text: string; readonly from: number; readonly to: number} | null {
-  if (row.section !== 'needs' || headerMin(row).length + 1 + ADDRESS_ALL_MARK.length > width) return null;
+  if (!showsAddressAll(row, width)) return null;
   const fold = foldWidth(row, width);
   const to = fold ? width - fold - 1 : width;
   return {text: ADDRESS_ALL_MARK, from: to - ADDRESS_ALL_MARK.length, to};
@@ -469,7 +468,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const foldedNeeds = section === 'needs' && opt.needsOpen === false;
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
       collapse: !foldedNeeds && folds.some((f) => !f), expand: !foldedNeeds && folds.some((f) => f),
-      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'ingestion' ? {cols: ingestHead(opt.width)} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const, ...(addressable(snap) ? {} : {addressOff: true})} : {})});
+      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'ingestion' ? {cols: ingestHead(opt.width)} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const, ...(addressCount(snap.needs, snap.lanes) ? {} : {addressOff: true})} : {})});
     if (foldedNeeds) continue;
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
     for (const n of needs) {
