@@ -77,6 +77,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.176.0 — 2027-01-02
+
+- feat(herdr-graph-engineering): dispose all worktrees of the closed lanes, and keep every lane in CLOSED (#1163) (`4f01137b`)
+
 ### v0.175.7 — 2027-01-02
 
 - fix(herdr-graph-engineering): a question of an agent reaches an agy orchestrator with a running task, and is never taken for a stuck agent (#1162) (`fb94561b`)
