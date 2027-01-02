@@ -56,8 +56,8 @@ const texts = (row: Header, width: number): string => {
 function buttonLine(rows: readonly Row[], width: number, marks: ClosedMarks = NO_CLOSED_MARKS): {readonly line: number; readonly row: Row; readonly parts: readonly ClosedPart[]} {
   const line = rows.findIndex((r) => (r.kind === 'more' && r.buttons) || r.kind === 'closedbar');
   const row = rows[line] as Row;
-  const parts = row.kind === 'more' && row.buttons ? closedButtonParts(row.buttons.remove, width, 1 + moreText(row.hidden).length, marks)
-    : row.kind === 'closedbar' ? closedButtonParts(row.remove, width, 0, marks) : [];
+  const parts = row.kind === 'more' && row.buttons ? closedButtonParts(row.buttons, width, 1 + moreText(row.hidden).length, marks)
+    : row.kind === 'closedbar' ? closedButtonParts(row, width, 0, marks) : [];
   return {line, row, parts};
 }
 const armedMarks = (armed: PanelState['armed']): ClosedMarks => ({armed: armed?.button ?? null, state: () => null});
