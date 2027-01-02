@@ -2,7 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "herdr-graph-engineering",
     "displayName": "Herdr Graph Engineering",
-    "version": "0.175.7",
+    "version": "0.176.0",
     "description": "Graph engineering on Herdr: one orchestrator chat runs each idea as a lane (a worktree running a small graph of agent, gate and person steps) until its definition of done, and comes to you only when a lane needs you. Requires the herdr plugin, jq, yq and git.",
     "suggestedPrompts": [
         "Start the graph orchestrator.",
